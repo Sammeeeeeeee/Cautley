@@ -44,6 +44,7 @@ const val OWN = "own"
 const val TILE = "tile"
 val STYLES = listOf(ONE, REAL, OWN, TILE)
 private val SHAPES = setOf(ONE, OWN, TILE)
+private const val THIN = "thin"
 
 /** A picture from a pack, chosen by hand for one app. */
 data class Chosen(val pack: String, val picture: String)
@@ -55,6 +56,7 @@ class Art(val image: ImageBitmap, private val style: String, private val tone: T
     fun draw(scope: DrawScope, x: Float, y: Float, size: Float, palette: Palette) = with(scope) {
         when (style) {
             ONE -> put(x, y, size * .73f, palette.text)
+            THIN -> put(x, y, size, palette.text)
             OWN -> put(x, y, size * .84f, tone.own(palette.dark))
             TILE -> {
                 withTransform({
@@ -69,7 +71,7 @@ class Art(val image: ImageBitmap, private val style: String, private val tone: T
 
     /** The plate spreads to fill [at] with the icon in its middle. A bare shape floods with the app's own colour. */
     fun open(scope: DrawScope, at: androidx.compose.ui.geometry.Rect, corner: CornerRadius, icon: Float, t: Float, palette: Palette) = with(scope) {
-        val bare = style == ONE || style == OWN
+        val bare = style == ONE || style == OWN || style == THIN
         val spread = if (bare) smooth(0f, .12f, t) else 1f
         val colour = if (style == TILE) tone.tile(palette.dark) else plate
         drawRoundRect(
@@ -82,7 +84,7 @@ class Art(val image: ImageBitmap, private val style: String, private val tone: T
         val y = at.center.y
         if (!bare) return@with draw(scope, x, y, icon, palette)
         val over = if (plate.luminance() > .45f) Tint(0xFF111114) else Tint.White
-        put(x, y, icon * .73f, androidx.compose.ui.graphics.lerp(if (style == ONE) palette.text else tone.own(palette.dark), over, smooth(0f, .25f, t)))
+        put(x, y, if (style == THIN) icon else icon * .73f, androidx.compose.ui.graphics.lerp(if (style == OWN) tone.own(palette.dark) else palette.text, over, smooth(0f, .25f, t)))
     }
 
     private fun DrawScope.put(x: Float, y: Float, size: Float, colour: Tint?) = withTransform({
@@ -124,31 +126,28 @@ class Icons(private val context: Context) {
     fun pack(name: String): Pack? = packs.getOrPut(name) { runCatching { Pack(context, name) }.getOrNull() }
 
     /** One picture from a pack, as the pack drew it. */
-    fun picture(chosen: Chosen): Bitmap? = pack(chosen.pack)?.picture(chosen.picture)?.let(::asDrawn)
+    fun picture(chosen: Chosen): Art? = pack(chosen.pack)?.picture(chosen.picture)?.let(::asDrawn)?.let { packed(it, Tone(0f, 0f), Tint.Transparent) }
+
+    private fun packed(picture: Bitmap, tone: Tone, plate: Tint) = Art(picture.asImageBitmap(), if (picture.isThin()) THIN else REAL, tone, plate)
 
     private fun asDrawn(icon: Drawable) =
         if (icon is AdaptiveIconDrawable) whole(icon) else draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }
 
     fun art(info: LauncherActivityInfo, style: String, chosen: Chosen? = null): Art {
-        val own = chosen?.let { pack(it.pack)?.picture(it.picture) }
-        if (own != null) {
-            val picture = asDrawn(own)
-            return Art(if (style in SHAPES) singleColour(own) else picture.asImageBitmap(), if (style in SHAPES) style else REAL, tone(picture), plate(picture))
-        }
         val icon = info.getIcon(0)
         val whole = whole(icon)
         val tone = tone(whole)
         val plate = plate(whole)
+        val own = chosen?.let { pack(it.pack)?.picture(it.picture) }
+        if (own != null) return if (style in SHAPES) Art(singleColour(own), style, tone(asDrawn(own)), plate) else packed(asDrawn(own), tone, plate)
         return when (style) {
             ONE, OWN, TILE -> Art(singleColour(icon), style, tone, plate)
             REAL -> Art(whole.asImageBitmap(), style, tone, plate)
-            else -> Art(packed(info, style) ?: whole.asImageBitmap(), style, tone, plate)
+            else -> packed(pack(style)?.icon(info.componentName)?.let(::asDrawn) ?: whole, tone, plate)
         }
     }
 
     fun sample(pack: String): Art = whole(context.packageManager.getApplicationIcon(pack)).let { Art(it.asImageBitmap(), REAL, tone(it), plate(it)) }
-
-    private fun packed(info: LauncherActivityInfo, name: String) = pack(name)?.icon(info.componentName)?.let(::asDrawn)?.asImageBitmap()
 
     /** The app's own icon, cut to one shape. An old icon that is a plate already grows to fill it. A bare logo gets a pale one. */
     private fun whole(icon: Drawable): Bitmap {
@@ -203,6 +202,19 @@ class Icons(private val context: Context) {
         if (weight[most] < pixels.size / 7 * .003f) return Tone(0f, 0f)
         return Tone(sqrt(a[most] * a[most] + b[most] * b[most]) / weight[most], hue(a[most], b[most]))
     }
+}
+
+/** Thin art in white or black alone is made for one wallpaper. It takes the colour of the text instead. */
+private fun Bitmap.isThin(): Boolean {
+    var white = 0
+    var black = 0
+    for (it in pixels()) if (Color.alpha(it) > 128) {
+        val r = Color.red(it)
+        val g = Color.green(it)
+        val b = Color.blue(it)
+        if (minOf(r, g, b) > 225) white++ else if (maxOf(r, g, b) < 30) black++ else return false
+    }
+    return (white == 0) != (black == 0) && white + black < SIZE * SIZE / 2
 }
 
 private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

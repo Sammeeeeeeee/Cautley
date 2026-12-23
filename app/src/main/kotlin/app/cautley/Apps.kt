@@ -187,7 +187,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         Pack.installed(context).flatMap { name -> icons.pack(name)?.all.orEmpty().map { Chosen(name, it) } }
     }
 
-    suspend fun picture(chosen: Chosen) = withContext(Dispatchers.IO) { icons.picture(chosen)?.asImageBitmap() }
+    suspend fun picture(chosen: Chosen) = withContext(Dispatchers.IO) { icons.picture(chosen) }
 
     fun open(app: App, from: Rect, options: Bundle?) = runCatching {
         launcher.startMainActivity(app.info.componentName, app.info.user, from, options)

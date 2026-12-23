@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -74,9 +73,9 @@ fun Wardrobe(app: App, apps: Apps, choices: Choices, palette: Palette, done: () 
                 Hanger("Its own icon", false, palette, { wear(null) }) { own?.draw(this, center.x, center.y, 48 * density, palette) }
             }
             items(shown.orEmpty(), key = { "${it.pack}/${it.picture}" }) { icon ->
-                val image by produceState<ImageBitmap?>(null, icon) { value = apps.picture(icon) }
+                val image by produceState<Art?>(null, icon) { value = apps.picture(icon) }
                 Hanger(icon.picture.replace('_', ' '), icon == worn, palette, { wear(icon) }) {
-                    image?.let { cover(it, Size(48 * density, 48 * density), Offset(center.x - 24 * density, center.y - 24 * density)) }
+                    image?.draw(this, center.x, center.y, 48 * density, palette)
                 }
             }
         }
