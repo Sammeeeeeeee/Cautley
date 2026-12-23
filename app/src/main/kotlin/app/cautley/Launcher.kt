@@ -97,11 +97,13 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -403,11 +405,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         if (!Lock.now()) motion.moveSettings(true)
     }
 
+    /** Only asked for while something moves. At rest the screen may slow down as it likes. */
+    val fastest = remember(LocalConfiguration.current) { view.display?.supportedModes?.maxOf { it.refreshRate } ?: 0f }
     val seen by animateFloatAsState(if (pictures.ready) 1f else 0f, spring(1f, 600f))
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = seen }
+            .preferredFrameRate(fastest)
             .onSizeChanged {
                 stage.size = it.toSize()
                 if (stage.usualKeyboard == 0f) stage.usualKeyboard = it.height * .36f

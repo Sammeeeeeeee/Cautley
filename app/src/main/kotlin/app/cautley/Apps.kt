@@ -56,6 +56,8 @@ class App(val info: LauncherActivityInfo) {
     val id: String = info.componentName.flattenToShortString() + info.user.hashCode()
     /** Its data and its icon are still here, but the app itself has to be downloaded again. */
     val archived = Build.VERSION.SDK_INT >= 35 && info.applicationInfo.isArchived
+    /** When it was put on the phone, unless it came with it. */
+    val installed = if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) info.firstInstallTime else null
     val waiting get() = Notices.waiting[Notices.owner(packageName, info.user)] ?: 0
 }
 
@@ -65,8 +67,13 @@ class Apps(private val context: Context, private val choices: Choices) {
     private val known = ConcurrentHashMap<String, App>()
     private val icons = Icons(context)
     private val opens = Opens(prefs)
+    /** Counted for every app that comes, goes or changes. The list is only made again after one of those. */
+    private var changes = 0
+    private var listed = -1
+    private var profiles = emptyList<UserHandle>()
 
-    /** Everything on the phone, most used first. What is hidden is in no other list. */
+    /** Everything on the phone, by name and most used first. What is hidden is in no other list. */
+    private var named = emptyList<App>()
     private var ranked = emptyList<App>()
     var hidden by mutableStateOf(emptyList<App>())
         private set
@@ -90,7 +97,11 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** The last one to be opened, until the home screen is back. */
     var latest: App? = null
 
-    fun watch(changed: () -> Unit): () -> Unit {
+    fun watch(load: () -> Unit): () -> Unit {
+        fun changed() {
+            changes++
+            load()
+        }
         val callback = object : LauncherApps.Callback() {
             override fun onPackageAdded(name: String, user: UserHandle) = changed()
             override fun onPackageChanged(name: String, user: UserHandle) = changed()
@@ -114,38 +125,52 @@ class Apps(private val context: Context, private val choices: Choices) {
     }
 
     suspend fun refresh() {
-        val found = withContext(Dispatchers.Default) {
-            launcher.profiles
-                .flatMap { launcher.getActivityList(null, it) }
-                .filter { it.componentName.packageName != context.packageName }
-                .map { info -> known.getOrPut(info.version) { App(info) } }
+        val seen = changes
+        val (people, found) = withContext(Dispatchers.Default) {
+            launcher.profiles.let { it to if (seen == listed && it == profiles) named else list(it) }
         }
-        val time = withContext(Dispatchers.IO) { time() }
+        listed = seen
+        profiles = people
+        named = found
+        val (time, allowed) = withContext(Dispatchers.IO) { time() to allowed() }
         ranked = found.sortedByDescending { if (it.info.user == Process.myUserHandle()) time[it.packageName] ?: 0 else 0 }
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
         opens.start(ranked.filter { (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
-        usageAllowed = allowed()
+        usageAllowed = allowed
         sort()
         draw()
     }
 
-    private fun sort() {
-        val (unseen, seen) = ranked.partition { it.id in choices.hidden }
+    private fun list(people: List<UserHandle>): List<App> {
         val order = Collator.getInstance()
-        hidden = unseen.sortedWith { a, b -> order.compare(a.name, b.name) }
-        all = seen.sortedWith { a, b -> order.compare(a.name, b.name) }
-        fresh = seen.filter { it.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
-            .sortedByDescending { it.info.firstInstallTime }.take(8)
-        used = seen
-        opened = seen.sortedByDescending { opens.of(it.id) }
+        val here = people
+            .flatMap { launcher.getActivityList(null, it) }
+            .filter { it.componentName.packageName != context.packageName }
+            .associateBy { it.version }
+        // The icons of apps that have gone, or have been updated since, go with them.
+        known.keys.retainAll(here.keys)
+        return here.map { (version, info) -> known.getOrPut(version) { App(info) } }.sortedWith { a, b -> order.compare(a.name, b.name) }
+    }
+
+    private fun sort() {
+        val (unseen, seen) = named.partition { it.id in choices.hidden }
+        hidden = unseen
+        all = seen
+        used = ranked.filter { it.id !in choices.hidden }
+        fresh = used.filter { it.installed != null }.sortedByDescending { it.installed }.take(8)
+        opened = used.sortedByDescending { opens.of(it.id) }
         arrange()
     }
 
-    /** Favourites first, then whatever is opened most from here. */
+    /** Favourites first, then whatever is opened most from here. Android is only asked for the usual ones if those are too few. */
     private fun arrange() {
         val favourites = choices.favourites.mapNotNull { id -> all.find { it.id == id } }
-        val often = opened.filter { opens.of(it.id) > 0 }
-        val ranked = (favourites + often + usual() + used).distinctBy(App::id)
+        val ranked = sequence {
+            yieldAll(favourites)
+            yieldAll(opened.filter { opens.of(it.id) > 0 })
+            yieldAll(usual())
+            yieldAll(used)
+        }.distinctBy(App::id).take(TOP).toList()
         val slots = settle(prefs.getString("top", null)?.split('\n').orEmpty(), ranked.map(App::id))
         prefs.edit { putString("top", slots.joinToString("\n")) }
         dock = slots.map { id -> ranked.first { it.id == id } }
@@ -167,7 +192,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         dock.forEach { draw(it, true) }
         // Half the phone, so that the wallpaper and the home screen need not wait.
         val some = Dispatchers.Default.limitedParallelism((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2))
-        (used + hidden).forEach { launch(some) { draw(it, false) } }
+        (used + hidden).forEach { if (it.list == null || it.styles.second != list) launch(some) { draw(it, false) } }
     }
 
     /** One app in any style, to choose between them. A pack shows its own icon. */
@@ -235,8 +260,6 @@ class Apps(private val context: Context, private val choices: Choices) {
     fun details(app: App, from: Rect) =
         runCatching { launcher.startAppDetailsActivity(app.info.componentName, app.info.user, from, null) }
 
-    fun isFavourite(app: App) = app.id in choices.favourites
-
     /** With the dock full of favourites, a new one has to take the place of [instead]. */
     suspend fun favourite(app: App, instead: App? = null) {
         val now = choices.favourites
@@ -255,7 +278,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     fun place(app: App, slot: Int) {
         val slots = (dock - app).toMutableList().apply { add(slot.coerceAtMost(size), app) }
         prefs.edit { putString("top", slots.joinToString("\n", transform = App::id)) }
-        if (!isFavourite(app)) choices.favourites += app.id
+        if (app.id !in choices.favourites) choices.favourites += app.id
         arrange()
     }
 
