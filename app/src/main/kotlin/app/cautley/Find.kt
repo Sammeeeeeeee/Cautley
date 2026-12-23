@@ -14,19 +14,23 @@ fun words(name: String) = name.replace(HUMP, " ").split(BREAK).map(::plain).filt
 const val SURE = 2f
 
 /** How well a name answers what was typed: 0 is best, [SURE] and up are likely slips of the thumb, null is no match. */
-fun match(name: String, words: List<String>, query: String): Float? = when {
+fun match(name: String, words: List<String>, query: String) = sure(name, words, query) ?: guess(name, words, query)
+
+fun sure(name: String, words: List<String>, query: String): Float? = when {
     name == query -> 0f
     name.startsWith(query) || words.any { it.startsWith(query) } -> 1f
     words.joinToString("") { it.take(1) }.startsWith(query) || query in name -> 1.5f
-    query.length < 3 -> null
-    else -> {
-        val slip = (words + words.joinToString("") + name).minOf { slips(query, it) }
-        val most = if (query.length < 6) 1f else 2f
-        when {
-            slip <= most -> SURE + slip
-            skips(query, words.joinToString("")) -> SURE + most
-            else -> null
-        }
+    else -> null
+}
+
+fun guess(name: String, words: List<String>, query: String): Float? {
+    if (query.length < 3) return null
+    val slip = (words + words.joinToString("") + name).minOf { slips(query, it) }
+    val most = if (query.length < 6) 1f else 2f
+    return when {
+        slip <= most -> SURE + slip
+        skips(query, words.joinToString("")) -> SURE + most
+        else -> null
     }
 }
 

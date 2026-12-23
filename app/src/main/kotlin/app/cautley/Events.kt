@@ -1,17 +1,20 @@
 package app.cautley
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,15 +24,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,54 +80,78 @@ private fun Context.nextEvents(now: Long): List<Event> = runCatching {
     }
 }.getOrNull().orEmpty()
 
-/** One small line standing on the clock. */
+/** One small line standing on the clock: the next alarm, and the next things in the calendar. */
 @Composable
-fun Events(now: Long, visits: Int, on: Boolean, stage: Stage, palette: Palette) {
+fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Palette) {
     val context = LocalContext.current
     var events by remember { mutableStateOf(emptyList<Event>()) }
-    LaunchedEffect(now, visits, on) {
-        events = if (on && context.may(Manifest.permission.READ_CALENDAR)) withContext(Dispatchers.IO) { context.nextEvents(now) } else emptyList()
+    var alarm by remember { mutableStateOf<AlarmManager.AlarmClockInfo?>(null) }
+    LaunchedEffect(now, visits, choices.events, choices.alarm) {
+        alarm = if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
+        events = if (choices.events && context.may(Manifest.permission.READ_CALENDAR)) withContext(Dispatchers.IO) { context.nextEvents(now) } else emptyList()
     }
-    if (events.isEmpty() || stage.size.height == 0f) return
+    if (events.isEmpty() && alarm == null || stage.size.height == 0f) return
     val style = Label.copy(color = palette.text)
-    Row(
-        Modifier
-            .graphicsLayer { stage.withClock(this) }
-            .layout { measurable, constraints ->
-                val it = measurable.measure(constraints)
-                layout(it.width, it.height) { it.place(0, (stage.clock.top - 8 * stage.dp - it.height).toInt()) }
+    Layout(
+        {
+            alarm?.let {
+                val time = context.at(it.triggerTime)
+                Row(
+                    Modifier.semantics { contentDescription = "Alarm" }
+                        .clickable(null, null) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Canvas(Modifier.size(15.dp)) { bell(palette.text) }
+                    BasicText(time, Modifier.padding(start = 6.dp), style.copy(fontWeight = FontWeight.SemiBold), softWrap = false, maxLines = 1)
+                }
             }
-            .padding(start = Dp(stage.clock.left / stage.dp))
-            .width(Dp(stage.clock.width / stage.dp)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        events.forEachIndexed { i, event ->
-            BasicText(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(context.at(event.begin)) }
-                    append("  ${event.title}")
-                },
-                // The first takes what it needs. The second makes do with the rest, or waits its turn.
-                Modifier
-                    .then(if (i == 0) Modifier else Modifier.weight(1f, fill = false).layout { text, room ->
-                        val it = text.measure(room)
-                        layout(it.width, it.height) { if (room.maxWidth > 120 * stage.dp) it.place(0, 0) }
-                    })
-                    .clickable(null, null) {
-                        context.go(
-                            Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
-                                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
-                                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),
-                        )
-                    }
-                    .padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
-                if (i == 0) style else style.copy(color = palette.quiet),
-                overflow = TextOverflow.Ellipsis,
-                softWrap = false,
-                maxLines = 1,
-            )
+            events.forEachIndexed { i, event ->
+                BasicText(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(context.at(event.begin)) }
+                        append("  ${event.title}")
+                    },
+                    Modifier
+                        .clickable(null, null) {
+                            context.go(
+                                Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
+                                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
+                                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),
+                            )
+                        }
+                        .padding(vertical = 8.dp),
+                    if (i == 0) style else style.copy(color = palette.quiet),
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    maxLines = 1,
+                )
+            }
+        },
+        Modifier.graphicsLayer { stage.withClock(this) },
+    ) { parts, room ->
+        val gap = (16 * stage.dp).toInt()
+        var x = stage.clock.left.toInt()
+        val end = stage.clock.right.toInt()
+        // Each takes what it needs. One that would be cut to nothing waits its turn.
+        val placed = parts.mapIndexedNotNull { i, part ->
+            if (i > 0 && end - x < 120 * stage.dp) return@mapIndexedNotNull null
+            val it = part.measure(Constraints(maxWidth = (end - x).coerceAtLeast(0)))
+            (it to x).also { _ -> x += it.width + gap }
+        }
+        layout(room.maxWidth, placed.maxOfOrNull { it.first.height } ?: 0) {
+            placed.forEach { (it, x) -> it.place(x, (stage.clock.top - 8 * stage.dp - it.height).toInt()) }
         }
     }
+}
+
+private fun DrawScope.bell(colour: Color) {
+    val wide = size.width
+    val line = wide * .1f
+    fun at(x: Float, y: Float) = Offset(x * wide, y * wide)
+    drawCircle(colour, wide * .36f, at(.5f, .55f), style = Stroke(line))
+    drawPath(Path().apply { moveTo(wide * .5f, wide * .36f); lineTo(wide * .5f, wide * .56f); lineTo(wide * .62f, wide * .64f) }, colour, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawLine(colour, at(.06f, .2f), at(.22f, .07f), line, StrokeCap.Round)
+    drawLine(colour, at(.94f, .2f), at(.78f, .07f), line, StrokeCap.Round)
 }
 
 private fun Context.at(time: Long): String {

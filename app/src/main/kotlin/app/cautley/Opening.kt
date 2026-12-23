@@ -1,13 +1,13 @@
 package app.cautley
 
 import android.app.ActivityOptions
-import android.content.Context
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.Message
 import android.content.ComponentName
 import android.content.Intent
 import android.os.UserHandle
+import android.view.View
 import android.window.SplashScreen
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,10 +21,18 @@ import androidx.compose.ui.geometry.lerp
 /** An app on its way from its icon to the whole screen. */
 class Opening(val art: Art?, val from: Rect)
 
-/** Android keeps its own icon-to-app animation for the launcher the phone came with, so this one is drawn here. */
-fun Context.opening(): Bundle = ActivityOptions.makeCustomAnimation(this, R.anim.enter, R.anim.stay)
-    .setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_ICON)
-    .toBundle()
+/**
+ * Android keeps its own icon-to-app animation for the launcher the phone came with, and skips any that others make up.
+ * It does let an app grow out of a rectangle. This one has the screen's proportions, so nothing is squashed on the way.
+ */
+fun View.opening(from: Rect): Bundle {
+    val wide = from.width
+    val tall = wide * height / width.coerceAtLeast(1)
+    val at = from.center - Offset(wide, tall) / 2f
+    return ActivityOptions.makeScaleUpAnimation(this, at.x.toInt(), at.y.toInt(), wide.toInt(), tall.toInt())
+        .setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_ICON)
+        .toBundle()
+}
 
 @Composable
 fun Grow(opening: Opening?, grown: () -> Float, corner: Float, stage: Stage, palette: Palette) = Canvas(Modifier.fillMaxSize()) {

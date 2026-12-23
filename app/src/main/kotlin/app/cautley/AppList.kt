@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,19 +35,25 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
@@ -57,6 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -64,7 +73,7 @@ import kotlin.math.roundToInt
 const val DOCKED = 44f
 
 /** What a tap or a long press on an app does. The rectangle is where it was on screen. */
-class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit)
+class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit, val let: () -> Unit)
 
 /**
  * Every other app, most used first. The first four rows are left empty: the dock's own icons travel up into them.
@@ -215,14 +224,21 @@ class Place {
 }
 
 /** The four most used apps: a row of icons in the dock, and the first rows of the list. */
-class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float)
+class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float, val count: () -> TextLayoutResult?, val counted: () -> Float)
 
 @Composable
-fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage: Stage): List<Top> {
+fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, counting: Boolean, stage: Stage): List<Top> {
     val measurer = rememberTextMeasurer()
     val scales = pressed.map { source ->
         val down by source.collectIsPressedAsState()
         animateFloatAsState(if (down) .86f else 1f, spring(.5f, 900f))
+    }
+    // The last number stays in its bubble while the bubble goes.
+    val counts = List(TOP) { i ->
+        val now = if (counting) apps.getOrNull(i)?.waiting ?: 0 else 0
+        val last = remember { mutableStateOf<TextLayoutResult?>(null) }
+        if (now > 0) last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Count) }
+        last to animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))
     }
     val width = ((stage.size.width - stage.words - MARGIN * stage.dp).roundToInt()).coerceAtLeast(0)
     return remember(apps, stage, width) {
@@ -231,7 +247,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage:
                 app.name, Body, TextOverflow.Ellipsis, maxLines = 1,
                 constraints = Constraints(maxWidth = width),
             )
-            Top(app, name) { scales[i].value }
+            Top(app, name, { scales[i].value }, { counts[i].first.value }, { counts[i].second.value })
         }
     }
 }
@@ -243,31 +259,33 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage:
 @Composable
 fun TopApps(
     top: List<Top>, onGlass: Boolean, latest: App?, searching: () -> Float,
-    list: LazyListState, stretch: Stretch, stage: Stage, palette: Palette,
+    list: LazyListState, stretch: Stretch, carry: Carry, stage: Stage, colours: Colours,
 ) = Canvas(Modifier.fillMaxSize()) {
+    val palette = colours.at(stage.paged)
     val scrolled = list.layoutInfo.run {
         visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 }?.let { it.offset - viewportStartOffset - beforeContentPadding } ?: -100_000
     }
-    top.forEachIndexed { i, it ->
+    for ((i, it) in top.withIndex().sortedBy { it.value.app === carry.app }) {
         val open = stage.motion.rowOpen(i * .6f)
         val rest = stage.first + i * stage.row + scrolled.coerceAtLeast(-(stage.first + 5 * stage.row).toInt()) + stage.stretched(i.toFloat(), stretch)
-        val seat = stage.seat(i)
+        val seat = stage.seat(i) + carry.at(i, it.app)
         val y = lerp(seat.y, rest, open)
         val x = lerp(seat.x, stage.column, smooth(.08f, .94f, open)) - searching() * size.width
         val near = open.coerceIn(0f, 1f)
         // The app just closed lands in its place with a bounce. The others are nudged by it.
         val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i))
-        val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back, 1f, near)
-        if (y < -stage.row) return@forEachIndexed
+        val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back * carry.size(it.app), 1f, near)
+        if (y < -stage.row) continue
         val inDock = open < .45f
         if (onGlass) {
             if (inDock) clipRect(top = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
-            return@forEachIndexed
+            it.count()?.let { count -> bubble(count, x + icon * .36f, y - icon * .34f, it.counted() * (1 - smooth(.05f, .3f, open)) * stage.landed(i), palette) }
+            continue
         }
         if (inDock) clipRect(bottom = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
         else icon(it.app.home, it.app.list, open, x, y, icon, palette)
         val told = smooth(.62f, .98f, open)
-        if (told <= 0) return@forEachIndexed
+        if (told <= 0) continue
         // The name comes out from behind the icon, with a soft edge.
         val soft = 48 * stage.dp
         val edge = told * (it.name.size.width + soft)
@@ -278,10 +296,24 @@ fun TopApps(
     }
 }
 
+/** How many notifications an app has, on the corner of its icon. */
+private fun DrawScope.bubble(count: TextLayoutResult, x: Float, y: Float, grown: Float, palette: Palette) {
+    if (grown < .02f) return
+    val tall = 19 * density
+    val wide = max(tall, count.size.width + 11 * density)
+    withTransform({
+        translate(x, y)
+        scale(grown, grown, Offset.Zero)
+    }) {
+        drawRoundRect(palette.ink, Offset(-wide / 2, -tall / 2), Size(wide, tall), CornerRadius(tall / 2))
+        drawText(count, if (palette.ink.luminance() > .3f) Color(0xFF111114) else Color.White, Offset(-count.size.width / 2f, -count.size.height / 2f))
+    }
+}
+
 /** What a finger can hit where [TopApps] draws: icons in the dock while closed, rows of the list while open. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, side: Dp, modifier: Modifier, taps: Taps) {
+private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, side: Dp, modifier: Modifier, taps: Taps, carry: Carry? = null) {
     val place = remember { Place() }
     Box(
         modifier
@@ -289,15 +321,36 @@ private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, s
             .combinedClickable(
                 source,
                 indication = null,
-                onLongClick = { taps.hold(app, place.bounds) },
+                onLongClick = { taps.hold(app, place.bounds) }.takeIf { carry == null },
                 onClick = { taps.open(app, place.bounds) },
-            ),
+            )
+            .then(if (carry == null) Modifier else Modifier.pointerInput(app) {
+                // Held still, the icon opens its menu. Moved, it leaves the menu behind.
+                var moved = Offset.Zero
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        moved = Offset.Zero
+                        taps.hold(app, place.bounds)
+                    },
+                    onDragEnd = carry::drop,
+                    onDragCancel = carry::drop,
+                ) { change, by ->
+                    change.consume()
+                    moved += by
+                    if (carry.app === app) carry.move(by)
+                    else if (moved.getDistance() > 10.dp.toPx()) {
+                        taps.let()
+                        carry.lift(app)
+                        carry.move(moved)
+                    }
+                }
+            }.semantics { onLongClick { taps.hold(app, place.bounds); true } }),
         Alignment.CenterStart,
     ) { Box(icon.size(side).onGloballyPositioned { place.at = it }) }
 }
 
 @Composable
-fun DockTargets(top: List<Top>, pressed: List<MutableInteractionSource>, stage: Stage, taps: Taps) = top.forEachIndexed { i, it ->
+fun DockTargets(top: List<Top>, pressed: List<MutableInteractionSource>, stage: Stage, taps: Taps, carry: Carry) = top.forEachIndexed { i, it ->
     val half = stage.touch / 2
     Target(
         it.app, pressed[i], Modifier.offset(Dp(half / stage.dp - DOCKED / 2)), DOCKED.dp,
@@ -305,5 +358,6 @@ fun DockTargets(top: List<Top>, pressed: List<MutableInteractionSource>, stage: 
             .offset { IntOffset((stage.slot(i) - half).roundToInt(), (stage.dockY - half).roundToInt()) }
             .size(Dp(stage.touch / stage.dp)),
         taps,
+        carry,
     )
 }

@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.app.AlarmManager
 import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -35,6 +36,10 @@ class Visit {
     var calls by mutableIntStateOf(0)
     /** Whether it was already in front when last asked for. */
     var already = false
+    /** Something of the phone's own lies over it, such as the notification panel. */
+    var covered by mutableStateOf(false)
+    /** An app has been opened from here, and nobody has been back since. */
+    var gone = false
     /** Where an app's icon is on the home screen, if it has one there. */
     var where: (ComponentName) -> Rect? = { null }
 }
@@ -48,8 +53,8 @@ class MainActivity : ComponentActivity() {
     private val visit = Visit()
     private var loading: Job? = null
     private var unwatch = {}
-    private var started = 0L
-    private var covered = 0L
+    private var unhear = {}
+    private var left = 0L
 
     private val clock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -66,16 +71,17 @@ class MainActivity : ComponentActivity() {
         widgets = Widgets(this, choices)
         unwatch = apps.watch(::load)
         lifecycleScope.launch { pictures.load(dark) }
+        unhear = music.watch()
         setContent { Launcher(apps, choices, pictures, music, widgets, visit) }
     }
 
     override fun onStart() {
         super.onStart()
-        started = SystemClock.uptimeMillis()
         visit.now = System.currentTimeMillis()
         val ticks = IntentFilter(Intent.ACTION_TIME_TICK).apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
         }
         registerReceiver(clock, ticks)
         widgets.start()
@@ -84,13 +90,16 @@ class MainActivity : ComponentActivity() {
         load()
     }
 
-    /** The home gesture itself may take the focus for a moment. An open notification panel holds it for longer. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) covered = SystemClock.uptimeMillis()
+        visit.covered = !hasFocus
+        if (hasFocus) visit.gone = false else left = SystemClock.uptimeMillis()
     }
 
-    private fun since(time: Long) = SystemClock.uptimeMillis() - time
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        visit.gone = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
 
     override fun onResume() {
         super.onResume()
@@ -109,8 +118,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!intent.hasCategory(Intent.CATEGORY_HOME)) return
         answer(intent, visit.where)
-        visit.already = since(started) > 700 && (hasWindowFocus() || since(covered) < 700)
+        // The gesture takes the focus as the finger sets off, and only asks for home once it lifts.
+        visit.already = !visit.gone && (hasWindowFocus() || SystemClock.uptimeMillis() - left < GESTURE)
+        visit.gone = false
         visit.calls++
     }
 
@@ -122,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         unwatch()
+        unhear()
         super.onDestroy()
     }
 
@@ -131,6 +144,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val GESTURE = 1500
         /** Outlives a home screen that Android rebuilds halfway through. */
         val BACKGROUND = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }

@@ -2,21 +2,32 @@ package app.cautley
 
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageInstaller
+import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Process
+import androidx.annotation.RequiresApi
 import android.os.UserHandle
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -26,6 +37,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 
 const val TOP = 4
+private const val ARCHIVE = "app.cautley.ARCHIVE"
+
+class Shortcut(val info: ShortcutInfo, val icon: ImageBitmap?) {
+    val name = info.shortLabel?.toString().orEmpty()
+}
 
 class App(val info: LauncherActivityInfo) {
     /** Drawn in the background, so a name can show before its icon does. */
@@ -38,6 +54,9 @@ class App(val info: LauncherActivityInfo) {
     val initial = key.firstOrNull { it.isLetterOrDigit() }?.takeIf(Char::isLetter)?.uppercaseChar() ?: '#'
     val packageName: String get() = info.componentName.packageName
     val id: String = info.componentName.flattenToShortString() + info.user.hashCode()
+    /** Its data and its icon are still here, but the app itself has to be downloaded again. */
+    val archived = Build.VERSION.SDK_INT >= 35 && info.applicationInfo.isArchived
+    val waiting get() = Notices.waiting[Notices.owner(packageName, info.user)] ?: 0
 }
 
 class Apps(private val context: Context, private val choices: Choices) {
@@ -47,6 +66,11 @@ class Apps(private val context: Context, private val choices: Choices) {
     private val icons = Icons(context)
     private val opens = Opens(prefs)
 
+    /** Everything on the phone, most used first. What is hidden is in no other list. */
+    private var ranked = emptyList<App>()
+    var hidden by mutableStateOf(emptyList<App>())
+        private set
+
     /** By name. */
     var all by mutableStateOf(emptyList<App>())
         private set
@@ -55,6 +79,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         private set
     /** By how often they are opened from here. */
     var opened by mutableStateOf(emptyList<App>())
+        private set
+    /** The last few to be installed. */
+    var fresh by mutableStateOf(emptyList<App>())
         private set
     var dock by mutableStateOf(emptyList<App>())
         private set
@@ -71,29 +98,47 @@ class Apps(private val context: Context, private val choices: Choices) {
             override fun onPackagesAvailable(names: Array<String>, user: UserHandle, replacing: Boolean) = changed()
             override fun onPackagesUnavailable(names: Array<String>, user: UserHandle, replacing: Boolean) = changed()
         }
+        // Android answers a request to archive with a question for the user.
+        val question = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, 0) != PackageInstaller.STATUS_PENDING_USER_ACTION) return
+                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { context.go(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
         launcher.registerCallback(callback)
-        return { launcher.unregisterCallback(callback) }
+        context.registerReceiver(question, IntentFilter(ARCHIVE), Context.RECEIVER_NOT_EXPORTED)
+        return {
+            launcher.unregisterCallback(callback)
+            context.unregisterReceiver(question)
+        }
     }
 
     suspend fun refresh() {
         val found = withContext(Dispatchers.Default) {
-            val order = Collator.getInstance()
             launcher.profiles
                 .flatMap { launcher.getActivityList(null, it) }
                 .filter { it.componentName.packageName != context.packageName }
                 .map { info -> known.getOrPut(info.version) { App(info) } }
-                .sortedWith { a, b -> order.compare(a.name, b.name) }
         }
         val time = withContext(Dispatchers.IO) { time() }
-        val ranked = found.sortedByDescending { if (it.info.user == Process.myUserHandle()) time[it.packageName] ?: 0 else 0 }
+        ranked = found.sortedByDescending { if (it.info.user == Process.myUserHandle()) time[it.packageName] ?: 0 else 0 }
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
         opens.start(ranked.filter { (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
         usageAllowed = allowed()
-        all = found
-        used = ranked
-        opened = ranked.sortedByDescending { opens.of(it.id) }
-        arrange()
+        sort()
         draw()
+    }
+
+    private fun sort() {
+        val (unseen, seen) = ranked.partition { it.id in choices.hidden }
+        val order = Collator.getInstance()
+        hidden = unseen.sortedWith { a, b -> order.compare(a.name, b.name) }
+        all = seen.sortedWith { a, b -> order.compare(a.name, b.name) }
+        fresh = seen.filter { it.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
+            .sortedByDescending { it.info.firstInstallTime }.take(8)
+        used = seen
+        opened = seen.sortedByDescending { opens.of(it.id) }
+        arrange()
     }
 
     /** Favourites first, then whatever is opened most from here. */
@@ -108,32 +153,84 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     suspend fun draw() = withContext(Dispatchers.Default) {
         val (home, list) = choices.homeIcons to choices.listIcons
+        val chosen = choices.icons
         fun draw(app: App, docked: Boolean) {
             if (docked && (app.home == null || app.styles.first != home)) {
-                app.home = icons.art(app.info, home)
+                app.home = icons.art(app.info, home, chosen[app.id])
                 app.styles = home to app.styles.second
             }
             if (app.list == null || app.styles.second != list) {
-                app.list = icons.art(app.info, list)
+                app.list = icons.art(app.info, list, chosen[app.id])
                 app.styles = app.styles.first to list
             }
         }
         dock.forEach { draw(it, true) }
         // Half the phone, so that the wallpaper and the home screen need not wait.
         val some = Dispatchers.Default.limitedParallelism((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2))
-        used.forEach { launch(some) { draw(it, false) } }
+        (used + hidden).forEach { launch(some) { draw(it, false) } }
     }
 
     /** One app in any style, to choose between them. A pack shows its own icon. */
     suspend fun sample(app: App, style: String) = withContext(Dispatchers.Default) {
-        if (style in STYLES) icons.art(app.info, style) else runCatching { icons.pack(style) }.getOrNull()
+        if (style in STYLES) icons.art(app.info, style) else runCatching { icons.sample(style) }.getOrNull()
     }
+
+    /** Gives [app] another icon, or its own back. */
+    suspend fun dress(app: App, icon: Chosen?) {
+        choices.icons = if (icon == null) choices.icons - app.id else choices.icons + (app.id to icon)
+        app.styles = "" to ""
+        draw()
+    }
+
+    /** Every picture in every pack on the phone. */
+    suspend fun pictures() = withContext(Dispatchers.IO) {
+        Pack.installed(context).flatMap { name -> icons.pack(name)?.all.orEmpty().map { Chosen(name, it) } }
+    }
+
+    suspend fun picture(chosen: Chosen) = withContext(Dispatchers.IO) { icons.picture(chosen)?.asImageBitmap() }
 
     fun open(app: App, from: Rect, options: Bundle?) = runCatching {
         launcher.startMainActivity(app.info.componentName, app.info.user, from, options)
         opens.add(app.id)
         latest = app
     }.isSuccess
+
+    /** What an app offers to do straight away. Only the home app may ask. */
+    suspend fun shortcuts(app: App): List<Shortcut> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ask = LauncherApps.ShortcutQuery().setPackage(app.packageName).setActivity(app.info.componentName)
+                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC)
+            launcher.getShortcuts(ask, app.info.user).orEmpty().filter(ShortcutInfo::isEnabled)
+                .sortedWith(compareBy({ !it.isDeclaredInManifest }, ShortcutInfo::getRank)).take(4)
+                .map { Shortcut(it, runCatching { launcher.getShortcutIconDrawable(it, 0)?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun open(app: App, shortcut: Shortcut, from: Rect, options: Bundle?) = runCatching {
+        launcher.startShortcut(shortcut.info, from, options)
+        opens.add(app.id)
+    }.isSuccess
+
+    fun mayRemove(app: App) = app.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0
+
+    suspend fun mayArchive(app: App) = Build.VERSION.SDK_INT >= 35 && app.info.user == Process.myUserHandle() && !app.archived &&
+        withContext(Dispatchers.IO) { runCatching { context.packageManager.isAppArchivable(app.packageName) }.getOrDefault(false) }
+
+    /** Frees its space, and keeps its data and its place here. */
+    @RequiresApi(35)
+    fun archive(app: App) = runCatching {
+        val answer = PendingIntent.getBroadcast(
+            context, 0, Intent(ARCHIVE).setPackage(context.packageName), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        context.packageManager.packageInstaller.requestArchive(app.packageName, answer.intentSender)
+    }
+
+    suspend fun hide(app: App, away: Boolean) {
+        choices.hidden = if (away) choices.hidden + app.id else choices.hidden - app.id
+        if (away) choices.favourites -= app.id
+        sort()
+        draw()
+    }
 
     fun details(app: App, from: Rect) =
         runCatching { launcher.startAppDetailsActivity(app.info.componentName, app.info.user, from, null) }
@@ -152,6 +249,14 @@ class Apps(private val context: Context, private val choices: Choices) {
         }
         arrange()
         draw()
+    }
+
+    /** Dragged to a place in the dock, an app is there to stay. */
+    fun place(app: App, slot: Int) {
+        val slots = (dock - app).toMutableList().apply { add(slot.coerceAtMost(size), app) }
+        prefs.edit { putString("top", slots.joinToString("\n", transform = App::id)) }
+        if (!isFavourite(app)) choices.favourites += app.id
+        arrange()
     }
 
     val full get() = choices.favourites.count { id -> all.any { it.id == id } } >= TOP

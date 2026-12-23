@@ -10,26 +10,39 @@ import org.xmlpull.v1.XmlPullParser
 /** An icon pack: an app with a list of which of its pictures belongs to which app. */
 class Pack(context: Context, val name: String) {
     private val from = context.packageManager.getResourcesForApplication(name)
-    private val pictures = HashMap<String, String>()
-
-    init {
-        val listed = from.getIdentifier("appfilter", "xml", name)
-        if (listed != 0) from.getXml(listed).use(::read)
-        else from.assets.open("appfilter.xml").use { read(Xml.newPullParser().apply { setInput(it, null) }) }
-    }
-
-    private fun read(list: XmlPullParser) {
-        while (list.next() != XmlPullParser.END_DOCUMENT) {
-            if (list.eventType != XmlPullParser.START_TAG || list.name != "item") continue
-            val app = list.getAttributeValue(null, "component") ?: continue
-            val picture = list.getAttributeValue(null, "drawable") ?: continue
-            val component = ComponentName.unflattenFromString(app.substringAfter('{').substringBefore('}')) ?: continue
-            pictures.putIfAbsent(component.flattenToString(), picture)
+    private val pictures by lazy {
+        HashMap<String, String>().apply {
+            runCatching {
+                read("appfilter") { list, picture ->
+                    val app = list.getAttributeValue(null, "component") ?: return@read
+                    val component = ComponentName.unflattenFromString(app.substringAfter('{').substringBefore('}')) ?: return@read
+                    putIfAbsent(component.flattenToString(), picture)
+                }
+            }
         }
     }
 
-    fun icon(app: ComponentName): Drawable? {
-        val id = from.getIdentifier(pictures[app.flattenToString()] ?: return null, "drawable", name)
+    /** Every picture in it, by name. The list by app is ten times as long, so it only stands in for a missing one. */
+    val all by lazy {
+        val names = LinkedHashSet<String>()
+        runCatching { read("drawable") { _, picture -> names += picture } }
+        names.ifEmpty { pictures.values.toSet() }.toList()
+    }
+
+    private fun read(file: String, item: (XmlPullParser, String) -> Unit) {
+        fun all(list: XmlPullParser) {
+            while (list.next() != XmlPullParser.END_DOCUMENT) if (list.eventType == XmlPullParser.START_TAG && list.name == "item")
+                list.getAttributeValue(null, "drawable")?.let { item(list, it) }
+        }
+        val listed = from.getIdentifier(file, "xml", name)
+        if (listed != 0) from.getXml(listed).use(::all)
+        else from.assets.open("$file.xml").use { all(Xml.newPullParser().apply { setInput(it, null) }) }
+    }
+
+    fun icon(app: ComponentName): Drawable? = pictures[app.flattenToString()]?.let(::picture)
+
+    fun picture(called: String): Drawable? {
+        val id = from.getIdentifier(called, "drawable", name)
         return if (id == 0) null else runCatching { from.getDrawable(id, null) }.getOrNull()
     }
 

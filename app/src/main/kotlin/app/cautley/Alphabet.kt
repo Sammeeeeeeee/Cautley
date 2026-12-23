@@ -41,8 +41,23 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** The last stop on the rail: not a letter, but a way into search. */
+/** The last two stops on the rail are no letters: what was installed lately, and the way into search. */
+const val NEW = '\u2913'
 const val SEARCH = '\u2315'
+
+/** Something that has just landed. */
+private fun DrawScope.landed(x: Float, y: Float, size: Float, colour: Color, tall: Float) = withTransform({
+    translate(x, y)
+    scale(1f, tall, Offset.Zero)
+}) {
+    val line = size * LINE * 1.15f
+    fun draw(vararg at: Pair<Float, Float>) = at.toList().zipWithNext { a, b ->
+        drawLine(colour, Offset(a.first, a.second) * size, Offset(b.first, b.second) * size, line, StrokeCap.Round)
+    }
+    draw(0f to -.38f, 0f to .14f)
+    draw(-.22f to -.07f, 0f to .15f, .22f to -.07f)
+    draw(-.3f to .38f, .3f to .38f)
+}
 
 fun DrawScope.magnifier(x: Float, y: Float, size: Float, colour: Color, tall: Float = 1f) = withTransform({
     translate(x, y)
@@ -65,6 +80,7 @@ fun Letters(stage: Stage, palette: Palette) {
         val big = Body.copy(fontSize = (44 * stage.dp).toSp())
         fun letter(char: Char, x: Float, y: Float, wide: Float, tall: Float, colour: Color) {
             if (char == SEARCH) return magnifier(x, y, 30 * stage.dp * wide, colour, tall / wide)
+            if (char == NEW) return landed(x, y, 30 * stage.dp * wide, colour, tall / wide)
             val text = measurer.measure(char.toString(), big)
             withTransform({
                 translate(x, y)

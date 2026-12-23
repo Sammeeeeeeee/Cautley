@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -41,6 +43,10 @@ const val REAL = "real"
 const val OWN = "own"
 const val TILE = "tile"
 val STYLES = listOf(ONE, REAL, OWN, TILE)
+private val SHAPES = setOf(ONE, OWN, TILE)
+
+/** A picture from a pack, chosen by hand for one app. */
+data class Chosen(val pack: String, val picture: String)
 
 private const val SIZE = 160
 
@@ -95,8 +101,12 @@ fun DrawScope.icon(from: Art?, to: Art?, turned: Float, x: Float, y: Float, size
     clipPath(hole) { to.draw(this, x, y, size * (.7f + .3f * t), palette) }
 }
 
-/** The square with soft sides that every icon with a plate is cut to, one unit from its middle. */
-private val SHAPE = Path().apply {
+/** The square with soft sides that every icon with a plate is cut to, one unit from its middle. Samsung has its own. */
+private val SHAPE = if (Build.MANUFACTURER == "samsung") AdaptiveIconDrawable(null, null).run {
+    bounds = Rect(0, 0, 200, 200)
+    android.graphics.Path(iconMask).apply { transform(android.graphics.Matrix().apply { setTranslate(-100f, -100f); postScale(.01f, .01f) }) }
+        .asComposePath()
+} else Path().apply {
     for (i in 0 until 96) {
         val a = i * 2 * PI / 96
         val x = (abs(cos(a)).pow(2 / 4.8) * sign(cos(a))).toFloat()
@@ -108,9 +118,23 @@ private val SHAPE = Path().apply {
 
 /** Draws any app in any style. */
 class Icons(private val context: Context) {
-    private var pack: Pack? = null
+    private val packs = HashMap<String, Pack?>()
 
-    fun art(info: LauncherActivityInfo, style: String): Art {
+    @Synchronized
+    fun pack(name: String): Pack? = packs.getOrPut(name) { runCatching { Pack(context, name) }.getOrNull() }
+
+    /** One picture from a pack, as the pack drew it. */
+    fun picture(chosen: Chosen): Bitmap? = pack(chosen.pack)?.picture(chosen.picture)?.let(::asDrawn)
+
+    private fun asDrawn(icon: Drawable) =
+        if (icon is AdaptiveIconDrawable) whole(icon) else draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }
+
+    fun art(info: LauncherActivityInfo, style: String, chosen: Chosen? = null): Art {
+        val own = chosen?.let { pack(it.pack)?.picture(it.picture) }
+        if (own != null) {
+            val picture = asDrawn(own)
+            return Art(if (style in SHAPES) singleColour(own) else picture.asImageBitmap(), if (style in SHAPES) style else REAL, tone(picture), plate(picture))
+        }
         val icon = info.getIcon(0)
         val whole = whole(icon)
         val tone = tone(whole)
@@ -122,32 +146,40 @@ class Icons(private val context: Context) {
         }
     }
 
-    fun pack(name: String): Art = whole(context.packageManager.getApplicationIcon(name)).let { Art(it.asImageBitmap(), REAL, tone(it), plate(it)) }
+    fun sample(pack: String): Art = whole(context.packageManager.getApplicationIcon(pack)).let { Art(it.asImageBitmap(), REAL, tone(it), plate(it)) }
 
-    @Synchronized
-    private fun packed(info: LauncherActivityInfo, name: String): ImageBitmap? {
-        val from = pack?.takeIf { it.name == name } ?: runCatching { Pack(context, name) }.getOrNull()?.also { pack = it }
-        val icon = from?.icon(info.componentName) ?: return null
-        if (icon is AdaptiveIconDrawable) return whole(icon).asImageBitmap()
-        return draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }.asImageBitmap()
-    }
+    private fun packed(info: LauncherActivityInfo, name: String) = pack(name)?.icon(info.componentName)?.let(::asDrawn)?.asImageBitmap()
 
-    /** The app's own icon, cut to one shape. An old icon with a shape of its own gets a pale plate. */
+    /** The app's own icon, cut to one shape. An old icon that is a plate already grows to fill it. A bare logo gets a pale one. */
     private fun whole(icon: Drawable): Bitmap {
         val shape = android.graphics.Path(SHAPE.asAndroidPath()).apply {
             transform(android.graphics.Matrix().apply { setScale(SIZE / 2f, SIZE / 2f); postTranslate(SIZE / 2f, SIZE / 2f) })
         }
         if (icon is AdaptiveIconDrawable) return draw { withClip(shape) { layers(icon) } }
         val bare = draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }
-        val pixels = bare.pixels()
-        val full = pixels.count { Color.alpha(it) > 250 } > pixels.size * .93f
+        val plate = plateOf(bare.pixels())
         return draw {
             withClip(shape) {
-                if (!full) drawColor(tone(bare).pale)
-                val inset = if (full) 0 else (SIZE * .13f).toInt()
-                drawBitmap(bare, null, Rect(inset, inset, SIZE - inset, SIZE - inset), Paint(Paint.FILTER_BITMAP_FLAG))
+                val inset = if (plate != null) 0 else (SIZE * .13f).toInt()
+                drawColor(plate?.second ?: tone(bare).pale)
+                drawBitmap(bare, plate?.first, Rect(inset, inset, SIZE - inset, SIZE - inset), Paint(Paint.FILTER_BITMAP_FLAG))
             }
         }
+    }
+
+    /** Where the icon is, and the colour of its rim, if it is nearly as solid as a disc or a square. */
+    private fun plateOf(pixels: IntArray): Pair<Rect, Int>? {
+        val solid = pixels.indices.filter { Color.alpha(pixels[it]) > 230 }
+        if (solid.size < SIZE * SIZE * .3f) return null
+        val box = Rect(solid.minOf { it % SIZE }, solid.first() / SIZE, solid.maxOf { it % SIZE } + 1, solid.last() / SIZE + 1)
+        if (solid.size < box.width() * box.height() * .74f || abs(box.width() - box.height()) > SIZE * .06f) return null
+        val rim = box.width() / 14
+        val sides = listOf(
+            box.centerX() to box.top + rim, box.centerX() to box.bottom - 1 - rim,
+            box.left + rim to box.centerY(), box.right - 1 - rim to box.centerY(),
+        ).map { (x, y) -> pixels[y * SIZE + x] }
+        fun mean(part: (Int) -> Int) = sides.sumOf(part) / sides.size
+        return box to Color.rgb(mean(Color::red), mean(Color::green), mean(Color::blue))
     }
 
     /** The colour at the edge of an icon, for the window it opens into. */

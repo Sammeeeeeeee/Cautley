@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -15,11 +17,13 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.edit
 import androidx.core.graphics.scale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +39,9 @@ class Track(val title: String, val artist: String, val length: Long, val from: S
 /** Whatever is playing on the phone, whichever app plays it. Listens only while the home screen shows. */
 class Music(private val context: Context, private val scope: CoroutineScope) {
     private val manager = context.getSystemService(MediaSessionManager::class.java)
-    private val ears = ComponentName(context, Ears::class.java)
+    private val ears = ComponentName(context, Notices::class.java)
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
     private var player: MediaController? = null
     private var state by mutableStateOf<PlaybackState?>(null)
     private var drawing: Job? = null
@@ -47,6 +53,14 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     var cover by mutableStateOf<Cover?>(null)
         private set
     val playing get() = state?.state in PLAYING
+    /** Whether [track] can be controlled, or is only what was playing last. */
+    var live by mutableStateOf(false)
+        private set
+    var headphones by mutableStateOf(false)
+        private set
+    /** Counted each time headphones are put on. */
+    var plugged by mutableIntStateOf(0)
+        private set
 
     private val changes = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(now: PlaybackState?) { state = now }
@@ -54,6 +68,27 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
         override fun onSessionDestroyed() = choose()
     }
     private val sessions = MediaSessionManager.OnActiveSessionsChangedListener { choose(it.orEmpty()) }
+
+    fun watch(): () -> Unit {
+        val outputs = object : AudioDeviceCallback() {
+            private var first = true
+            override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
+                // The first call only says what was there already.
+                if (added.any(::worn)) {
+                    headphones = true
+                    if (!first) plugged++
+                }
+                first = false
+            }
+            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+                headphones = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::worn)
+            }
+        }
+        audio.registerAudioDeviceCallback(outputs, null)
+        return { audio.unregisterAudioDeviceCallback(outputs) }
+    }
+
+    private fun worn(device: AudioDeviceInfo) = device.isSink && device.type in WORN
 
     fun start() {
         allowed = context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(ears)
@@ -76,6 +111,7 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
             best?.registerCallback(changes)
         }
         state = best?.playbackState
+        live = best != null
         show(best?.metadata)
     }
 
@@ -88,7 +124,7 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
                 it.getLong(MediaMetadata.METADATA_KEY_DURATION),
                 player?.packageName.orEmpty(),
             )
-        }
+        }?.also { prefs.edit { putString("track", listOf(it.title, it.artist, it.from).joinToString("\n")) } } ?: last()
         drawing?.cancel()
         drawing = scope.launch {
             val image = withContext(Dispatchers.IO) { song?.let(::picture) }
@@ -96,6 +132,9 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
             if (image != null || track?.title != before?.title || track?.from != before?.from) cover = image
         }
     }
+
+    /** What was playing last. Play starts it again. */
+    private fun last() = prefs.getString("track", null)?.split('\n')?.takeIf { it.size == 3 }?.let { Track(it[0], it[1], 0, it[2]) }
 
     private fun picture(song: MediaMetadata): Cover? = runCatching {
         val image = song.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
@@ -123,7 +162,7 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     fun toggle() {
         val controls = player?.transportControls
         when {
-            controls == null -> context.getSystemService(AudioManager::class.java).run {
+            controls == null -> audio.run {
                 dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
                 dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
             }
@@ -135,6 +174,10 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     fun next() { player?.transportControls?.skipToNext() }
 
     private companion object {
+        val WORN = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID,
+        )
         val PLAYING = setOf(
             PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
             PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,

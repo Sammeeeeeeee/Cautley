@@ -7,6 +7,8 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
 import android.util.SparseIntArray
@@ -17,11 +19,20 @@ import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.children
 import androidx.core.view.isVisible
+import kotlin.math.roundToInt
 
 /** Other apps' widgets, in the order they sit in the stack. */
 class Widgets(private val activity: ComponentActivity, private val choices: Choices) {
@@ -30,6 +41,10 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
     private val manager = AppWidgetManager.getInstance(activity)
     private var adding = 0
+
+    /** Counted each time one joins the stack. */
+    var added by mutableIntStateOf(0)
+        private set
 
     private val allow = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) setUp() else drop()
@@ -41,20 +56,57 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
     fun label(info: AppWidgetProviderInfo): String = info.loadLabel(activity.packageManager)
 
-    fun available() = manager.installedProviders
+    /** Only the one another app asks for, if one does. */
+    fun available() = asked?.getAppWidgetProviderInfo(activity)?.let(::listOf) ?: manager.installedProviders
         .filter { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
 
     fun tall(id: Int) = choices.widgets[id] ?: 0
 
+    /** How many places it takes on an ordinary home screen. */
+    fun cells(info: AppWidgetProviderInfo): Pair<Int, Int> {
+        if (info.targetCellWidth > 0 && info.targetCellHeight > 0) return info.targetCellWidth to info.targetCellHeight
+        val density = activity.resources.displayMetrics.density
+        fun cells(size: Int) = ((size / density + 30) / 70).roundToInt().coerceIn(1, 5)
+        return cells(info.minWidth) to cells(info.minHeight)
+    }
+
+    /** Its size in dp in those places. */
+    fun natural(info: AppWidgetProviderInfo) = cells(info).let { (x, y) -> Size(x * 84f, y * 92f) }
+
+    /** A widget as its app means it to be seen before it is added, drawn afresh in Cautley's colours. Not every app has one. */
+    fun preview(info: AppWidgetProviderInfo, palette: Palette): (() -> View)? {
+        val home = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
+        val sent = asked?.extras?.getParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, RemoteViews::class.java)
+        val made = sent ?: if (Build.VERSION.SDK_INT >= 35 && info.generatedPreviewCategories and home != 0)
+            runCatching { manager.getWidgetPreview(info.provider, info.profile, home) }.getOrNull() else null
+        val views = made ?: if (info.previewLayout != 0) RemoteViews(info.provider.packageName, info.previewLayout) else return null
+        return {
+            Bare(activity).apply {
+                // A preview is drawn by its app, and a mistake there must not reach the home screen.
+                runCatching {
+                    setAppWidget(-1, info)
+                    setPadding(0, 0, 0, 0)
+                    dress(palette)
+                    updateAppWidget(views)
+                }
+            }
+        }
+    }
+
+    fun image(info: AppWidgetProviderInfo): ImageBitmap? = runCatching { info.loadPreviewImage(activity, 0)?.toBitmap()?.asImageBitmap() }.getOrNull()
+
+    private fun Bare.dress(palette: Palette) {
+        setColorResources(colours(palette))
+        setOnLightBackground(!palette.dark)
+        light = if (palette.dark == activity.resources.configuration.isNightModeActive) !palette.dark else null
+    }
+
     /** In Cautley's colours and straight on the glass, if the widget allows it. */
     fun view(id: Int, width: Float, palette: Palette): View {
         val info = info(id) ?: return View(activity)
-        val night = activity.resources.configuration.isNightModeActive
         return (host.createView(activity, id, info) as Bare).apply {
             setPadding(0, 0, 0, 0)
-            setColorResources(colours(palette))
-            setOnLightBackground(!palette.dark)
-            light = if (palette.dark == night) !palette.dark else null
+            dress(palette)
             settle()
             updateAppWidgetSize(Bundle(), listOf(SizeF(width, tall(id).toFloat())))
         }
@@ -95,8 +147,10 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
 
     private fun keep() {
         val wants = (info(adding)?.minHeight ?: 0) / activity.resources.displayMetrics.density
+        asked?.runCatching { accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, adding) }) }
         choices.widgets += adding to (SIZES.firstOrNull { it >= wants - 8 } ?: SIZES.last())
         adding = 0
+        added++
     }
 
     private fun drop() {
@@ -116,6 +170,9 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     companion object {
         private const val SET_UP = 7
         val SIZES = listOf(64, 128, 212)
+
+        /** A widget another app wants to add here, until it is added or the page is closed. */
+        var asked by mutableStateOf<LauncherApps.PinItemRequest?>(null)
     }
 }
 

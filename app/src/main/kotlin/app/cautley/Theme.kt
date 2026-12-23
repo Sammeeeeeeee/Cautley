@@ -3,8 +3,10 @@ package app.cautley
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.TextStyle
@@ -26,13 +28,29 @@ import kotlin.math.sin
 data class Palette(val ground: Color, val ink: Color, val text: Color, val dark: Boolean, val photo: Boolean = false) {
     val quiet get() = text.copy(alpha = .6f)
     val faint get() = text.copy(alpha = .16f)
+
+    fun towards(other: Palette, t: Float) = when {
+        t <= 0f || this == other -> this
+        t >= 1f -> other
+        else -> Palette(lerp(ground, other.ground, t), lerp(ink, other.ink, t), lerp(text, other.text, t), if (t < .5f) dark else other.dark, photo)
+    }
+}
+
+/** What stands on the wallpaper has to be clear of it. Everything on a page is as light or dark as the phone. */
+class Colours(val home: Palette, val page: Palette) {
+    fun at(paged: Float) = home.towards(page, paged)
 }
 
 /** The wallpaper picks the hue; lightness and strength are ours, so it never goes muddy. */
 @Composable
-fun palette(picture: Picture?): Palette =
-    if (picture != null) palette(picture.accent, picture.dark, photo = true)
-    else palette(colorResource(android.R.color.system_accent1_500), isSystemInDarkTheme())
+fun colours(picture: Picture?): Colours {
+    val night = isSystemInDarkTheme()
+    val accent = picture?.accent ?: colorResource(android.R.color.system_accent1_500)
+    return remember(picture, accent, night) {
+        val page = palette(accent, night)
+        Colours(if (picture == null) page else palette(picture.accent, picture.dark, photo = true), page)
+    }
+}
 
 fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
     val lab = accent.convert(ColorSpaces.Oklab)
@@ -125,6 +143,8 @@ private val Text = FontFamily(
 val Title = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, letterSpacing = (-.025).em)
 val Body = TextStyle(fontFamily = Text, fontSize = 18.sp, letterSpacing = (-.01).em)
 val Label = TextStyle(fontFamily = Text, fontSize = 15.sp)
+/** The number in a bubble on an icon. */
+val Count = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
 
 /** Everything on the ground starts this far in. Glass reaches out to [SIDE]. */
 const val MARGIN = 24

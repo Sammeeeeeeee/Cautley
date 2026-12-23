@@ -1,23 +1,27 @@
 **New**
-- **Dock**: your favourites first (hold an app to add it), then what you open most from here
-- **Dock chevron**: a music player and your widgets, one swipe apart. It opens by itself when music plays, and shows the album cover when closed
-- **Real widgets**: any widget on the phone, in Cautley's colours where the widget allows it
-- **Wallpapers**: one for light, one for dark. Colours follow
-- **Icons**: four styles and icon packs, set separately for the home screen and the list
-- **Apps open from their icon**, and home bounces when you come back
-- **Search**: forgives typos, and puts what you open most first. Nothing found? Ask Claude or search the web
-- **Home from home** opens search. **Double tap** locks. **Hold** opens Settings
-- **Next events** above the clock
+- **Widgets**: a new page to add them. Search, one shelf for each app, and previews
+- **Hold an app**: its shortcuts, then Favourite, Icon, Hide, Info and Uninstall. Hidden apps are in Settings
+- **Icon**: search your icon packs and give one app another picture
+- **Dock**: hold and drag to arrange it. Icons show how many notifications wait
+- **Headphones**: connect them and the player opens, ready to play
+- **Archive** in the hold menu removes an app but keeps its data. Tap its icon to bring it back (Android 15 and up)
+- **Add widget** buttons in other apps now work
+- **Next alarm** beside your next events
+- **Recently installed** has its own stop in the alphabet, between # and search
 
 **Better**
-- Bigger icons, sharper text, one set of margins, softer fades
-- The swipe-up list is ordered by how much you use each app
-- Letters with many apps scroll instead of being squashed
-- Sliding down near an edge brings the alphabet, not notifications
-- Sliding inward no longer opens an app
-- Letters no longer freeze half way
+- Your Android wallpaper shows. To bend it in the glass, turn on "Glass bends the wallpaper" in Settings
+- Settings and the lists follow the phone's light or dark mode, not the photo
+- Apps grow out of their icon
+- The home screen sinks as you pull the notification panel, and springs back when you let go
+- Icons in the list have your phone's own shape
+- The dot and the letter bubble appear as soon as your finger leaves the screen
 
-### Permissions
-Music needs notification access. Double tap needs accessibility. Next events need the calendar. Turn each on in Cautley's Settings.
+**Fixed**
+- Home from home opens search
+- Back works in Settings and in the list. One swipe is enough, also with the keyboard up
 
-Android blocks the first two, and usage access, for apps installed from outside a store. Try the switch once. If it is refused, open App info for Cautley, then ⋮, then "Allow restricted settings", and try again.
+### After you update
+Allow notification access once more, in Cautley's Settings. Music and the counts need it.
+
+If Android refuses a switch, open App info for Cautley, then ⋮, then "Allow restricted settings", and try again.

@@ -42,6 +42,9 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
             return size.height - lerp(now, max(now, usualKeyboard), motion.waiting)
         }
 
+    /** How far from the wallpaper to a page we are. */
+    val paged get() = max(smooth(0f, .5f, motion.open), smooth(0f, .5f, motion.out))
+
     /** The dock at rest. */
     val dockWide get() = 2 * min(size.width / 2 - SIDE * dp, 220 * dp)
 

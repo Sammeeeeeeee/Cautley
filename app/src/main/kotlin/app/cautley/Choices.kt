@@ -15,14 +15,27 @@ class Choices(context: Context) {
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")
+    var alarm by flag("alarm")
     var music by flag("music")
+    var counts by flag("counts")
     var lock by flag("lock")
+    private var unseen by text("hidden", "")
+    private var changed by text("icons", "")
     private var pinned by text("favourites", "")
     private var stacked by text("widgets", "")
 
     var favourites: List<String>
         get() = pinned.split('\n').filter(String::isNotEmpty)
         set(value) { pinned = value.joinToString("\n") }
+
+    var hidden: Set<String>
+        get() = unseen.lines().filter(String::isNotEmpty).toSet()
+        set(value) { unseen = value.joinToString("\n") }
+
+    /** The icons chosen by hand, by app. */
+    var icons: Map<String, Chosen>
+        get() = changed.lines().map { it.split('\t') }.filter { it.size == 3 }.associate { (app, pack, picture) -> app to Chosen(pack, picture) }
+        set(value) { changed = value.entries.joinToString("\n") { (app, it) -> "$app\t${it.pack}\t${it.picture}" } }
 
     /** Each widget in the dock, in order, and how tall it is in dp. */
     var widgets: Map<Int, Int>

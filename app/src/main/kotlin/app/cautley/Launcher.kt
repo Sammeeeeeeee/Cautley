@@ -10,6 +10,11 @@ import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +28,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -55,6 +61,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +78,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -129,7 +137,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val night = isSystemInDarkTheme()
     val picture = pictures.of(night)
-    val palette = palette(picture)
+    val colours = colours(picture)
+    val palette = colours.home
+    val page = colours.page
     val now = visit.now
 
     val ime = WindowInsets.ime
@@ -152,9 +162,13 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val sure = !typed || found.isNotEmpty() && isSure(found[0], query.text.toString())
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
-    val groups = remember(apps.all) { apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })).toMap() }
-    val top = rememberTop(apps.dock, pressed, stage)
+    val groups = remember(apps.all) {
+        apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
+    }
+    val top = rememberTop(apps.dock, pressed, choices.counts, stage)
+    val carry = remember(stage) { Carry(scope, stage, apps) { view.performHapticFeedback(TICK) } }
     var held by remember { mutableStateOf<Held?>(null) }
+    var chosen by remember { mutableStateOf(Page()) }
     var opening by remember { mutableStateOf<Opening?>(null) }
     val grown = remember { Animatable(0f) }
     val ids = choices.widgets.keys.toList()
@@ -180,7 +194,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
 
     val taps = remember {
         fun open(app: App, art: Art?, from: Rect) {
-            if (!apps.open(app, from.pixels(), context.opening())) return
+            if (!apps.open(app, from.pixels(), view.opening(from))) return
+            visit.gone = true
+            // Android only asks whether to bring it back.
+            if (app.archived) return
             opening = Opening(art, from)
             scope.launch {
                 grown.snapTo(0f)
@@ -192,10 +209,17 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             hold = { app, from ->
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 keyboard?.hide()
-                held = Held(app)
-                stage.held = from
-                motion.moveMenu(true)
+                scope.launch {
+                    val offers = apps.shortcuts(app)
+                    val archivable = apps.mayArchive(app)
+                    // By now it may be on its way along the dock instead.
+                    if (carry.app != null) return@launch
+                    held = Held(app, offers, archivable)
+                    stage.held = from
+                    motion.moveMenu(true)
+                }
             },
+            let = { motion.moveMenu(false) },
         )
     }
 
@@ -209,6 +233,31 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         motion.reset()
         motion.leave()
         list.scrollToItem(0)
+    }
+    LaunchedEffect(motion.settingsOpen) {
+        if (motion.settingsOpen) return@LaunchedEffect
+        focus.clearFocus()
+        snapshotFlow { motion.settings }.first { it < .01f }
+        chosen = Page()
+        Widgets.asked = null
+    }
+    LaunchedEffect(Widgets.asked) {
+        if (Widgets.asked == null) return@LaunchedEffect
+        chosen = Page(widgets = true)
+        motion.moveSettings(true)
+    }
+    LaunchedEffect(visit.arrivals, night) { pictures.look(night) }
+    LaunchedEffect(visit.covered) { if (visit.covered) motion.sink() else motion.rise() }
+    LaunchedEffect(stage) {
+        // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
+        snapshotFlow { Triple(stage.size, motion.listOpen || motion.settingsOpen || motion.menuOpen, if (motion.lettersOpen) motion.side else 0) }.collect { (size, page, side) ->
+            val edge = (EDGE * stage.dp).toInt()
+            val (wide, tall) = size.width.toInt() to size.height.toInt()
+            view.systemGestureExclusionRects = if (page) emptyList() else listOfNotNull(
+                PixelRect(0, 0, edge, tall).takeIf { side <= 0 },
+                PixelRect(wide - edge, 0, wide, tall).takeIf { side >= 0 },
+            )
+        }
     }
     LaunchedEffect(visit.arrivals) {
         stage.source = top.indexOfFirst { it.app === apps.latest }.coerceAtLeast(0)
@@ -243,11 +292,28 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             if (motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
         }
     }
-    LaunchedEffect(palette.dark) {
+    LaunchedEffect(music.plugged) {
+        if (music.plugged == 0 || !choices.music || !music.headphones) return@LaunchedEffect
+        dismissed = false
+        pager.requestScrollToPage(0)
+        motion.moveCard(true)
+    }
+    // A new widget is shown at once, in its place.
+    LaunchedEffect(widgets.added) {
+        if (widgets.added == 0) return@LaunchedEffect
+        motion.moveSettings(false)
+        pager.requestScrollToPage(choices.widgets.size)
+        motion.moveCard(true)
+    }
+    LaunchedEffect(music.headphones) {
+        if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
+    }
+    val dark = if (motion.listOpen || motion.lettersOpen || motion.settingsOpen) page.dark else palette.dark
+    LaunchedEffect(dark) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
-            isAppearanceLightStatusBars = !palette.dark
-            isAppearanceLightNavigationBars = !palette.dark
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
     }
     SideEffect {
@@ -272,15 +338,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }
     }
     LaunchedEffect(list.isScrollInProgress) {
-        if (list.isScrollInProgress) return@LaunchedEffect
-        delay(200)
-        motion.surface()
-    }
-    LaunchedEffect(motion.letter) {
-        if (motion.letter == null) return@LaunchedEffect
-        delay(2000)
-        motion.letGo()
-        view.performHapticFeedback(POP)
+        if (!list.isScrollInProgress) motion.surface()
     }
     LaunchedEffect(stage) {
         snapshotFlow { imeTarget.getBottom(density) to ime.getBottom(density) }.collect { (target, height) ->
@@ -290,7 +348,13 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.release()
         }
     }
-    PredictiveBackHandler(motion.listOpen || motion.lettersOpen || motion.menuOpen || motion.settingsOpen) { progress ->
+    // Without this, Android would close the home screen and build it again.
+    BackHandler {
+        if (!motion.cardOpen) return@BackHandler
+        dismissed = music.playing
+        motion.moveCard(false)
+    }
+    PredictiveBackHandler(motion.lettersOpen || motion.menuOpen || motion.settingsOpen) { progress ->
         try {
             if (motion.menuOpen) {
                 progress.collect {}
@@ -300,18 +364,33 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 progress.collect { motion.dragSettings(1 - it.progress * .12f) }
                 return@PredictiveBackHandler motion.moveSettings(false)
             }
-            if (motion.listOpen) {
-                motion.grab()
-                var before = 0f
-                progress.collect { motion.drag((before - it.progress) * .15f); before = it.progress }
-                motion.move(false)
-            } else {
-                progress.collect {}
-                motion.hideLetters()
-            }
+            progress.collect {}
+            motion.hideLetters()
         } catch (_: CancellationException) {
-            if (motion.settingsOpen) motion.moveSettings(true) else if (motion.listOpen) motion.move(true)
+            if (motion.settingsOpen) motion.moveSettings(true)
         }
+    }
+
+    // The keyboard would take the first swipe back for itself. Over it, one is enough to leave the list.
+    val leaving = motion.listOpen && !motion.menuOpen && !motion.settingsOpen
+    DisposableEffect(leaving) {
+        val dispatcher = view.findOnBackInvokedDispatcher()
+        if (!leaving || dispatcher == null) return@DisposableEffect onDispose {}
+        val back = if (Build.VERSION.SDK_INT < 34) OnBackInvokedCallback { motion.move(false) } else object : OnBackAnimationCallback {
+            private var before = 0f
+            override fun onBackStarted(event: BackEvent) {
+                before = 0f
+                motion.grab()
+            }
+            override fun onBackProgressed(event: BackEvent) {
+                motion.drag((before - event.progress) * .15f)
+                before = event.progress
+            }
+            override fun onBackInvoked() = motion.move(false)
+            override fun onBackCancelled() = motion.move(true)
+        }
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, back)
+        onDispose { dispatcher.unregisterOnBackInvokedCallback(back) }
     }
 
     val corner = remember(view) {
@@ -323,27 +402,30 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         if (!Lock.now()) motion.moveSettings(true)
     }
 
+    val seen by animateFloatAsState(if (pictures.ready) 1f else 0f, spring(1f, 600f))
     Box(
         Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = seen }
             .onSizeChanged {
                 stage.size = it.toSize()
                 if (stage.usualKeyboard == 0f) stage.usualKeyboard = it.height * .36f
-                val side = (EDGE * stage.dp).toInt()
-                view.systemGestureExclusionRects =
-                    listOf(PixelRect(0, 0, side, it.height), PixelRect(it.width - side, 0, it.width, it.height))
             }
             .pointerInput(stage) {
                 awaitEachGesture {
                     // The edge asks first. Otherwise a finger resting there becomes a long press, and the letters stop following it.
                     val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
-                    if (motion.listOpen || motion.menuOpen || motion.settingsOpen) return@awaitEachGesture
+                    if (motion.listOpen || motion.menuOpen || motion.settingsOpen) {
+                        // A sideways swipe is Android's way back, never a tap on what it passes.
+                        awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                        return@awaitEachGesture
+                    }
                     val side = if (down.position.x > size.width / 2) 1 else -1
                     val inward = if (side > 0) size.width - down.position.x else down.position.x
                     val onDock = !motion.lettersOpen && down.position.y > stage.glass.top
                     val beside = motion.open < .05f && !onDock && stage.letters.isNotEmpty()
                     val rail = if (motion.lettersOpen && motion.side == side) 64 else EDGE
-                    if (beside && inward < rail * stage.dp) {
+                    if (beside && inward < rail * stage.dp && (!motion.lettersOpen || motion.side == side)) {
                         down.consume()
                         return@awaitEachGesture letters(down.id, down.position, side, stage, view)
                     }
@@ -378,10 +460,18 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                         verticalDrag(start.id) {
                             pulled += it.positionChange().y
                             it.consume()
-                            if (pulled > 40 * stage.dp && !shown) {
+                            if (shown) return@verticalDrag
+                            motion.sink(pulled / (90 * stage.dp))
+                            if (pulled > 40 * stage.dp) {
                                 shown = true
                                 context.showNotifications()
+                                motion.sink()
                             }
+                        }
+                        scope.launch {
+                            // The panel springs them back when it closes. If it never came, nothing else will.
+                            if (shown) delay(700)
+                            if (!visit.covered) motion.rise()
                         }
                         return@awaitEachGesture
                     }
@@ -402,14 +492,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 .fillMaxSize()
                 .graphicsLayer {
                     clip = true
-                    if (stage.size.height > 0) renderEffect = glass.over(stage, palette)
+                    if (stage.size.height > 0) renderEffect = glass.over(stage, colours, picture?.sharp != null)
                 },
         ) {
-            Backdrop(picture, stage, palette)
+            Backdrop(picture, stage, page)
             Clock(now, stage, palette)
             Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                AppList(found, top, pressed, typed, searching::value, list, stretch, stage, palette, taps)
-                TopApps(top, false, apps.latest, searching::value, list, stretch, stage, palette)
+                AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
+                TopApps(top, false, apps.latest, searching::value, list, stretch, carry, stage, colours)
             }
             // Above the list, which would otherwise take every touch while it is closed.
             if (!motion.listOpen) {
@@ -431,20 +521,20 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 ClockTarget(now, stage, lock.takeIf { choices.lock }) { motion.moveSettings(true) }
                 Ask(apps, visit.isHome, stage, palette)
             }
-            Events(now, visit.arrivals, choices.events, stage, palette)
-            LetterApps(groups, stage, palette, taps)
+            Events(now, visit.arrivals, choices, stage, palette)
+            LetterApps(groups, stage, page, taps)
         }
-        TopApps(top, true, apps.latest, searching::value, list, stretch, stage, palette)
-        Letters(stage, palette)
-        if (!motion.listOpen && !motion.lettersOpen) DockTargets(top, pressed, stage, taps)
-        Search(query, field, stage, palette, if (typed && !sure) query.text.toString() else null) {
+        TopApps(top, true, apps.latest, searching::value, list, stretch, carry, stage, colours)
+        Letters(stage, page)
+        if (!motion.listOpen && !motion.lettersOpen) DockTargets(top, pressed, stage, taps, carry)
+        Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null) {
             found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
         }
         SearchTarget(stage)
         Floor(
             pager, music, widgets, ids, stage, palette,
             open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
-            add = { motion.moveSettings(true) },
+            add = { chosen = Page(widgets = true); motion.moveSettings(true) },
             closed = { dismissed = music.playing },
         )
         if (!motion.listOpen && !motion.lettersOpen) Box(
@@ -458,13 +548,16 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     dismissed = !motion.cardOpen && music.playing
                 },
         )
-        Menu(held, apps, choices, stage, palette) { app, instead ->
+        Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
+            motion.moveMenu(false)
+            if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
+        }, { chosen = Page(it); motion.moveSettings(true) }) { app, instead ->
             motion.moveMenu(false)
             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, stage, palette)
-        Grow(opening, grown::value, corner, stage, palette)
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
+        Grow(opening, grown::value, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }
 }
 
@@ -486,7 +579,9 @@ private suspend fun AwaitPointerEventScope.letters(finger: PointerId, from: Offs
         follow(it.position)
     }
     currentEvent.changes.find { it.id == finger }?.let { follow(it.position) }
-    if (motion.letter == SEARCH) motion.move(true)
+    if (motion.letter == SEARCH) return motion.move(true)
+    motion.letGo()
+    view.performHapticFeedback(POP)
 }
 
 @Composable
@@ -647,6 +742,7 @@ private class Pull(private val stage: Stage, private val stretch: Stretch, priva
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
+        motion.surface()
         if (!pulling) return Velocity.Zero
         pulling = false
         motion.settle(-available.y / stage.travel)

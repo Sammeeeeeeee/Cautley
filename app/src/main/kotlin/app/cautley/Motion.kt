@@ -103,6 +103,20 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { back.animateTo(1f, spring(.52f, 210f)) }
     }
 
+    /** Pulling the notification panel down pushes the clock and the dock down with it, by [far] of the way. */
+    fun sink(far: Float) {
+        scope.launch { back.snapTo(1 - SUNK * tanh(far)) }
+    }
+
+    fun sink() {
+        scope.launch { back.animateTo(1 - SUNK, spring(.8f, 260f)) }
+    }
+
+    /** The panel is let go, and they spring back up. */
+    fun rise() {
+        if (back.targetValue != 1f || back.value != 1f && !back.isRunning) arrive()
+    }
+
     /** Where the finger has it. Several moves can come in one frame, before the first has landed. */
     private var pulled: Float? = null
 
@@ -177,7 +191,7 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { under.animateTo(1f, spring(1f, 260f)) }
     }
 
-    /** The list has stopped: search waits in a bubble. */
+    /** The finger has left the list: search waits in a bubble. */
     fun surface() {
         if (tucked) scope.launch { under.animateTo(0f, spring(.58f, 380f)) }
     }
@@ -215,7 +229,7 @@ class Motion(private val scope: CoroutineScope) {
         kick(26f)
     }
 
-    /** The drop has been still for long enough: its neck snaps and the rail slips away. */
+    /** The finger has left the letters: the drop's neck snaps and the rail slips away. */
     fun letGo() {
         scope.launch { loose.animateTo(1f, spring(.48f, 170f)) }
         kick(-34f)
@@ -244,6 +258,8 @@ class Motion(private val scope: CoroutineScope) {
         hold.snapTo(0f)
     }
 }
+
+private const val SUNK = .8f
 
 /** Remembers where a value has just been, so that one thing can follow another a moment later. */
 class Trail(private val now: () -> Float) {

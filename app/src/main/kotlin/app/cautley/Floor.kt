@@ -199,7 +199,7 @@ private fun Playing(music: Music, stage: Stage, palette: Palette, open: (String,
     val context = LocalContext.current
     val track = music.track
     if (!music.allowed) return Box(
-        Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null) { context.askForEars() }, Alignment.Center,
+        Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null) { context.askForNotices() }, Alignment.Center,
     ) { BasicText("Show what is playing", style = Body.copy(color = palette.text)) }
     Box(Modifier.fillMaxWidth().height(ROOM.dp)) {
         Row(Modifier.fillMaxSize().padding(start = if (track == null || music.cover == null) 24.dp else 87.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -221,9 +221,9 @@ private fun Playing(music: Music, stage: Stage, palette: Palette, open: (String,
             val wide = Dp(stage.pitch * .8f / stage.dp)
             val paused by animateFloatAsState(if (music.playing) 0f else 1f, spring(.6f, 500f))
             Press(if (music.playing) "Pause" else "Play", wide, music::toggle) { play(21 * density, paused, palette.text) }
-            if (track != null) Press("Next", wide, music::next) { skip(18 * density, palette.text) }
+            if (music.live) Press("Next", wide, music::next) { skip(18 * density, palette.text) }
         }
-        if (track != null) Wave(music, palette, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).height(12.dp))
+        if (music.live) Wave(music, palette, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).height(12.dp))
     }
 }
 
@@ -275,9 +275,9 @@ private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
     }
 }
 
-fun android.content.Context.askForEars() {
+fun android.content.Context.askForNotices() {
     val one = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, android.content.ComponentName(this, Ears::class.java).flattenToString())
+        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, android.content.ComponentName(this, Notices::class.java).flattenToString())
     if (!go(one)) go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 }
 

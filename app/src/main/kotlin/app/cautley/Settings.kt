@@ -14,10 +14,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -61,7 +59,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
@@ -69,11 +66,14 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** What the page is open at: everything, or only an icon for one app, or only widgets. */
+class Page(val app: App? = null, val widgets: Boolean = false)
+
 /** Everything there is to choose, on one page that slides over the home screen. */
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets,
-    visits: Int, stage: Stage, palette: Palette,
+    visits: Int, page: Page, stage: Stage, palette: Palette, open: (App) -> Unit,
 ) {
     val motion = stage.motion
     if (!motion.settingsOpen && motion.settings < .001f) return
@@ -99,7 +99,9 @@ fun Settings(
             .background(palette.ground)
             .clickable(null, null) {},
     ) {
-        if (picking) return@Box Picker(widgets, apps, stage, palette) { picking = false }
+        if (page.app != null) return@Box Wardrobe(page.app, apps, choices, palette) { motion.moveSettings(false) }
+        if (picking) androidx.activity.compose.BackHandler { picking = false }
+        if (picking || page.widgets) return@Box Shelves(widgets, apps, palette)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
                 .padding(start = MARGIN.dp, end = MARGIN.dp, top = 40.dp, bottom = MARGIN.dp),
@@ -108,7 +110,7 @@ fun Settings(
             Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
                 val ratio = (stage.size.width / stage.size.height).coerceIn(.4f, .8f) * 1.32f
                 for (night in listOf(false, true)) Wallpaper(
-                    pictures.of(night), night, if (night) pictures.night != null else pictures.day != null, palette,
+                    pictures.of(night), night, night && pictures.night != null, palette,
                     Modifier.weight(1f).aspectRatio(ratio),
                     choose = {
                         dark = night
@@ -116,6 +118,11 @@ fun Settings(
                     },
                     remove = { pictures.remove(night) },
                 )
+            }
+            // Only a wallpaper set in Android needs this. One chosen here is ours to read.
+            if (pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true) Toggle("Glass bends the wallpaper", pictures.readable, palette) {
+                val all = Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+                if (!context.go(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${context.packageName}".toUri()))) context.go(Intent(all))
             }
             val packs = remember(visits) { Pack.installed(context) }
             val sample = apps.dock.firstOrNull()
@@ -127,22 +134,8 @@ fun Settings(
                 choices.listIcons = it
                 scope.launch { apps.draw() }
             }
-            Line("Dock", palette, Modifier.padding(top = 16.dp)) {
-                Row(Modifier.offset(x = 9.dp)) { apps.dock.forEach { app ->
-                    val pinned = app.id in choices.favourites
-                    val lift by animateFloatAsState(if (pinned) 1f else 0f, spring(.5f, 500f))
-                    Canvas(
-                        Modifier.size(46.dp, 56.dp)
-                            .semantics { contentDescription = if (pinned) "${app.name}, favourite" else app.name }
-                            .clickable(null, null) { scope.launch { apps.favourite(app) } },
-                    ) {
-                        app.home?.draw(this, center.x, center.y - 5 * density * lift, 34 * density, palette)
-                        if (lift > .01f) drawCircle(palette.ink, 2.5f * density * lift, Offset(center.x, size.height - 8 * density))
-                    }
-                } }
-            }
             var listed by remember { mutableStateOf(false) }
-            Column(Modifier.animateContentSize(spring(.8f, 500f))) {
+            Column(Modifier.padding(top = 16.dp).animateContentSize(spring(.8f, 500f))) {
                 Line("Widgets", palette, Modifier.clickable(null, null) { if (choices.widgets.isEmpty()) picking = true else listed = !listed }) {
                     BasicText("${choices.widgets.size + 1}", style = Body.copy(color = palette.quiet))
                 }
@@ -167,15 +160,38 @@ fun Settings(
                     Line("Add a widget", palette, Modifier.padding(start = GAP.dp).clickable(null, null) { picking = true }) {}
                 }
             }
+            var unseen by remember { mutableStateOf(false) }
+            if (apps.hidden.isNotEmpty()) Column(Modifier.animateContentSize(spring(.8f, 500f))) {
+                Line("Hidden apps", palette, Modifier.clickable(null, null) { unseen = !unseen }) {
+                    BasicText("${apps.hidden.size}", style = Body.copy(color = palette.quiet))
+                }
+                if (unseen) apps.hidden.forEach { app ->
+                    Row(Modifier.fillMaxWidth().height(60.dp).clickable(null, null) { open(app) }, verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(40.dp)) { app.list?.draw(this, center.x, center.y, size.width, palette) }
+                        BasicText(app.name, Modifier.weight(1f).padding(start = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+                        Canvas(
+                            Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = "Show ${app.name} again" }
+                                .clickable(null, null) { scope.launch { apps.hide(app, false) } }.padding(13.dp),
+                        ) { eye(palette.text, shut = false) }
+                    }
+                }
+            }
             val mayRead = remember(visits, choices.events) { context.may(Manifest.permission.READ_CALENDAR) }
             Spacer(Modifier.height(16.dp))
             Toggle("Next events", choices.events && mayRead, palette) {
                 if (mayRead) choices.events = it else calendar.launch(Manifest.permission.READ_CALENDAR)
             }
+            Toggle("Next alarm", choices.alarm, palette) { choices.alarm = it }
+            Toggle("Notification counts", choices.counts && music.allowed, palette) {
+                if (music.allowed) choices.counts = it else {
+                    choices.counts = true
+                    context.askForNotices()
+                }
+            }
             Toggle("Music opens itself", choices.music && music.allowed, palette) {
                 if (music.allowed) choices.music = it else {
                     choices.music = true
-                    context.askForEars()
+                    context.askForNotices()
                 }
             }
             Toggle("Double tap to lock", choices.lock && Lock.allowed, palette) {
@@ -207,10 +223,15 @@ private fun Wallpaper(
         .clickable(null, null, onClick = choose),
 ) {
     Canvas(Modifier.fillMaxSize()) {
-        if (picture != null) cover(picture.sharp, size) else drawRect(if (night) Color(0xFF17171B) else Color(0xFFDFE1EA))
+        val sharp = picture?.sharp
+        val plain = if (picture?.dark ?: night) Color(0xFF17171B) else Color(0xFFDFE1EA)
+        if (sharp != null) cover(sharp, size) else drawRect(if (picture == null) plain else lerp(plain, picture.accent, .35f))
         val sign = if (picture?.dark ?: night) Color.White else Color(0xFF17171B)
         val at = Offset(24 * density, size.height - 24 * density)
-        if (night) moon(at, 9 * density, sign) else sun(at, 9 * density, sign)
+        // On a photo it needs a disc of its own.
+        if (sharp != null) drawCircle(palette.ground, 13 * density, at)
+        val shown = if (sharp != null) palette.text else sign
+        if (night) moon(at, 8 * density, shown) else sun(at, 8 * density, shown)
         if (picture == null) {
             val arm = 9 * density
             drawLine(sign, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
@@ -272,41 +293,6 @@ private fun Toggle(name: String, on: Boolean, palette: Palette, change: (Boolean
             drawRoundRect(
                 Color.White, Offset(x - r - stretch / 2, size.height / 2 - r), Size(2 * r + stretch, 2 * r), CornerRadius(r),
             )
-        }
-    }
-}
-
-/** Every widget on the phone, by app. */
-@Composable
-private fun Picker(widgets: Widgets, apps: Apps, stage: Stage, palette: Palette, done: () -> Unit) {
-    val context = LocalContext.current
-    androidx.activity.compose.BackHandler(onBack = done)
-    val all = remember {
-        val names = HashMap<String, String>()
-        widgets.available().map { info ->
-            val app = names.getOrPut(info.provider.packageName) {
-                runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(info.provider.packageName, 0)).toString() } }
-                    .getOrDefault(info.provider.packageName)
-            }
-            Triple(app, widgets.label(info), info)
-        }.sortedWith(compareBy({ it.first.lowercase() }, { it.second }))
-    }
-    val icons = remember(apps.all) { apps.all.associateBy(App::packageName) }
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentPadding = PaddingValues(vertical = 20.dp)) {
-        items(all) { (app, name, info) ->
-            Row(
-                Modifier.fillMaxWidth().height(Dp(stage.row / stage.dp)).clickable(null, null) {
-                    widgets.add(info)
-                    done()
-                }.padding(horizontal = MARGIN.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Canvas(Modifier.size(ICON.dp)) { icons[info.provider.packageName]?.list?.draw(this, center.x, center.y, size.width, palette) }
-                Column(Modifier.padding(start = GAP.dp)) {
-                    BasicText(name, style = Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                    if (app != name) BasicText(app, style = Label.copy(color = palette.quiet), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                }
-            }
         }
     }
 }
