@@ -82,10 +82,10 @@ class Apps(private val context: Context) {
     }
 
     fun open(app: App, from: Rect, options: Bundle?) =
-        launcher.startMainActivity(app.info.componentName, app.info.user, from, options)
+        runCatching { launcher.startMainActivity(app.info.componentName, app.info.user, from, options) }
 
     fun details(app: App, from: Rect) =
-        launcher.startAppDetailsActivity(app.info.componentName, app.info.user, from, null)
+        runCatching { launcher.startAppDetailsActivity(app.info.componentName, app.info.user, from, null) }
 
     private fun draw(app: App) {
         if (app.icon == null) app.icon = icons.getOrPut(app.info.version) { singleColour(app.info.getIcon(0)) }

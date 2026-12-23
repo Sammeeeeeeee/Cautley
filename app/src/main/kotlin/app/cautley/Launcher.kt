@@ -3,7 +3,6 @@ package app.cautley
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.app.role.RoleManager
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect as PixelRect
@@ -320,26 +319,30 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
                 }
                 .background(palette.ground),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .combinedClickable(
-                        null,
-                        indication = null,
-                        onLongClickLabel = "Wallpaper",
-                        onLongClick = { context.go(Intent(Intent.ACTION_SET_WALLPAPER)) },
-                        onClick = motion::hideLetters,
-                    )
-                    .semantics {
-                        customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
-                    },
-            )
             Clock(now, stage, palette)
-            ClockTarget(now, stage)
-            Ask(apps, isHome, stage, palette)
             Box(Modifier.fillMaxSize().nestedScroll(pull)) {
                 AppList(found, top, pressed, typed, searching::value, list, stretch, stage, palette, taps)
                 TopApps(top, false, searching::value, list, stretch, stage, palette)
+            }
+            // Above the list, which would otherwise take every touch while it is closed.
+            if (!motion.listOpen) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = (if (motion.lettersOpen) 56 else EDGE).dp)
+                        .combinedClickable(
+                            null,
+                            indication = null,
+                            onLongClickLabel = "Wallpaper",
+                            onLongClick = { context.go(Intent(Intent.ACTION_SET_WALLPAPER)) },
+                            onClick = motion::hideLetters,
+                        )
+                        .semantics {
+                            customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
+                        },
+                )
+                ClockTarget(now, stage)
+                Ask(apps, isHome, stage, palette)
             }
             LetterApps(groups[motion.letter].orEmpty(), stage, palette, taps)
             Fade(stage, palette)
@@ -447,8 +450,9 @@ private fun SearchTarget(stage: Stage) {
 private fun ClockTarget(now: Long, stage: Stage) {
     val context = LocalContext.current
     val motion = stage.motion
-    if (stage.size.height == 0f || motion.listOpen || motion.lettersOpen) return
-    val at = stage.clock
+    if (stage.size.height == 0f || motion.lettersOpen) return
+    val edge = EDGE * stage.dp
+    val at = stage.clock.run { copy(left = maxOf(left, edge), right = minOf(right, stage.size.width - edge)) }
     Box(
         Modifier
             .offset { IntOffset(at.left.roundToInt(), at.top.roundToInt()) }
@@ -468,7 +472,7 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
         !apps.usageAllowed -> "Show my most used apps"
         else -> return
     }
-    if (stage.motion.listOpen || stage.motion.lettersOpen) return
+    if (stage.motion.lettersOpen) return
     BasicText(
         text,
         Modifier
@@ -524,12 +528,8 @@ private val POP = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTU
 
 private fun Rect.pixels() = PixelRect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
 
-private fun Context.go(intent: Intent) = try {
-    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    true
-} catch (_: ActivityNotFoundException) {
-    false
-}
+/** A launcher that crashes stops being the home app, so nothing that fails to open may bring it down. */
+private fun Context.go(intent: Intent) = runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
 /** There is no public call for this; every launcher does it this way. */
 @SuppressLint("WrongConstant", "PrivateApi")
