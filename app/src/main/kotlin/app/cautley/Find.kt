@@ -38,11 +38,11 @@ fun guess(name: String, words: List<String>, query: String): Float? {
 fun search(apps: List<App>, typed: String): List<App> {
     val query = plain(typed)
     if (query.isEmpty()) return apps
-    val found = apps.mapNotNull { app -> match(app.key, app.words, query)?.let { it to app } }.sortedBy { it.first }
-    return found.filter { it.first < SURE || found[0].first >= SURE }.map { it.second }
+    fun by(how: (String, List<String>, String) -> Float?) = apps.mapNotNull { app -> how(app.key, app.words, query)?.let { it to app } }
+    return by(::sure).ifEmpty { by(::guess) }.sortedBy { it.first }.map { it.second }
 }
 
-fun isSure(app: App, typed: String) = (match(app.key, app.words, plain(typed)) ?: SURE) < SURE
+fun isSure(app: App, typed: String) = sure(app.key, app.words, plain(typed)) != null
 
 /** The fewest wrong, missing, extra or swapped letters between [typed] and the start of [word]. */
 private fun slips(typed: String, word: String): Float {

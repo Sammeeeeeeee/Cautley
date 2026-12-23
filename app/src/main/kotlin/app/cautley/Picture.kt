@@ -93,6 +93,8 @@ class Pictures(private val context: Context) {
         if (now == seen) return@withContext
         seen = now
         val photo = if (readable && manager.wallpaperInfo == null) runCatching { manager.drawable?.toBitmap() }.getOrNull() else null
+        // Android would hold on to all of it for as long as we run.
+        manager.forgetLoadedWallpaper()
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
             val main = listOfNotNull(it.primaryColor, it.secondaryColor, it.tertiaryColor).map { Color(it.toArgb()) }
             val (ink, veil) = stand(main, dark)
@@ -170,7 +172,9 @@ class Pictures(private val context: Context) {
         val (dark, veil) = stand(behind, night)
         val shade = Paint().apply { color = (if (dark) Color.Black else Color.White).copy(alpha = veil).toArgb() }
         fun Bitmap.veiled() = if (veil == 0f) this else copy(Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawPaint(shade) }
-        return Picture(photo.veiled().asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent(WallpaperColors.fromBitmap(photo)), dark)
+        // Straight to where the screen is drawn from. Otherwise the first frame has to take it there, and there are two of it.
+        val sharp = photo.veiled().run { copy(Bitmap.Config.HARDWARE, false) ?: this }
+        return Picture(sharp.asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent(WallpaperColors.fromBitmap(photo)), dark)
     }
 }
 

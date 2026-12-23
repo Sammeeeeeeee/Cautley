@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -76,7 +77,8 @@ fun Settings(
     visits: Int, page: Page, stage: Stage, palette: Palette, open: (App) -> Unit,
 ) {
     val motion = stage.motion
-    if (!motion.settingsOpen && motion.settings < .001f) return
+    val shown by remember { derivedStateOf { motion.settingsOpen || motion.settings >= .001f } }
+    if (!shown) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }

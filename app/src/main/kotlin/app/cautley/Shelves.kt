@@ -72,7 +72,12 @@ import kotlin.math.roundToInt
 
 private const val TALL = 148f
 
-private class Shelf(val name: String, val art: () -> Art?, val widgets: List<Pair<String, AppWidgetProviderInfo>>) {
+private class Shelf(val name: String, val art: () -> Art?, val widgets: List<Kind>) {
+    val key = plain(name)
+    val words = words(name)
+}
+
+private class Kind(val name: String, val info: AppWidgetProviderInfo) {
     val key = plain(name)
     val words = words(name)
 }
@@ -88,7 +93,7 @@ fun Shelves(widgets: Widgets, apps: Apps, palette: Palette) {
             val known = apps.all.associateBy(App::packageName)
             widgets.available().groupBy { it.provider.packageName }.map { (from, infos) ->
                 val name = known[from]?.name ?: runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(from, 0)).toString() } }.getOrDefault(from)
-                Shelf(name, { known[from]?.list }, infos.map { widgets.label(it) to it }.sortedBy { it.first })
+                Shelf(name, { known[from]?.list }, infos.map { Kind(widgets.label(it), it) }.sortedBy(Kind::name))
             }.sortedBy(Shelf::key)
         }
     }
@@ -99,7 +104,7 @@ fun Shelves(widgets: Widgets, apps: Apps, palette: Palette) {
         val found = shelves.mapNotNull { shelf ->
             val whole = match(shelf.key, shelf.words, typed)
             if (whole != null && whole < SURE) return@mapNotNull whole to shelf
-            val some = shelf.widgets.filter { (name) -> (match(plain(name), words(name), typed) ?: SURE) < SURE }
+            val some = shelf.widgets.filter { sure(it.key, it.words, typed) != null }
             if (some.isNotEmpty()) 1f to Shelf(shelf.name, shelf.art, some) else whole?.let { it to shelf }
         }.sortedBy { it.first }
         found.filter { it.first < SURE || found[0].first >= SURE }.map { it.second }
@@ -115,7 +120,7 @@ fun Shelves(widgets: Widgets, apps: Apps, palette: Palette) {
             Modifier.fillMaxSize(), list,
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
         ) {
-            items(shown, key = { it.name + it.widgets.first().second.provider }) { shelf ->
+            items(shown, key = { it.name + it.widgets.first().info.provider }) { shelf ->
                 Column(Modifier.animateItem().padding(bottom = 28.dp)) {
                     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
                         Canvas(Modifier.size(32.dp)) { shelf.art()?.draw(this, center.x, center.y, size.width, palette) }
@@ -125,7 +130,7 @@ fun Shelves(widgets: Widgets, apps: Apps, palette: Palette) {
                         )
                     }
                     LazyRow(contentPadding = PaddingValues(horizontal = MARGIN.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(shelf.widgets, key = { it.second.provider.flattenToString() + it.first }) { (name, info) -> Sample(name, info, shelf, widgets, palette) }
+                        items(shelf.widgets, key = { it.info.provider.flattenToString() + it.name }) { Sample(it.name, it.info, shelf, widgets, palette) }
                     }
                 }
             }
@@ -168,10 +173,12 @@ private fun Sample(name: String, info: AppWidgetProviderInfo, shelf: Shelf, widg
     val scale by animateFloatAsState(if (pressed) .95f else 1f, spring(.5f, 700f))
     val natural = remember(info) { widgets.natural(info) }
     val live = remember(info, palette) { widgets.preview(info, palette) }
-    val image by produceState<ImageBitmap?>(null, info) { if (live == null) value = withContext(Dispatchers.IO) { widgets.image(info) } }
-    val picture = image
+    val image by produceState<Pair<ImageBitmap, Float?>?>(null, info) {
+        if (live == null) value = withContext(Dispatchers.IO) { widgets.image(info)?.let { it to it.bare() } }
+    }
+    val picture = image?.first
     // One made to stand on a wallpaper is as pale as this page, or as dark.
-    val lost = remember(picture, palette.dark) { picture?.bare()?.let { it > .5f != palette.dark } == true }
+    val lost = image?.second?.let { it > .5f != palette.dark } == true
     val shape = if (live == null && picture != null) Size(picture.width.toFloat(), picture.height.toFloat()) else natural
     val inner = TALL - 24
     val wide = (inner * shape.width / shape.height + 24).coerceIn(TALL, 300f)
