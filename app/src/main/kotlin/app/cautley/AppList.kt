@@ -273,13 +273,13 @@ fun TopApps(
         val x = lerp(seat.x, stage.column, smooth(.08f, .94f, open)) - searching() * size.width
         val near = open.coerceIn(0f, 1f)
         // The app just closed lands in its place with a bounce. The others are nudged by it.
-        val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i))
+        val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i)) * stage.aside(i)
         val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back * carry.size(it.app), 1f, near)
         if (y < -stage.row) continue
         val inDock = open < .45f
         if (onGlass) {
             if (inDock) clipRect(top = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
-            it.count()?.let { count -> bubble(count, x + icon * .36f, y - icon * .34f, it.counted() * (1 - smooth(.05f, .3f, open)) * stage.landed(i), palette) }
+            it.count()?.let { count -> bubble(count, x + icon * .36f, y - icon * .34f, it.counted() * (1 - smooth(.05f, .3f, open)) * stage.landed(i) * stage.aside(i), palette) }
             continue
         }
         if (inDock) clipRect(bottom = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }

@@ -169,7 +169,7 @@ private class Back(private val motion: Motion, private val wide: Float, private 
 private fun Chevron(pager: PagerState, music: Music, stage: Stage, palette: Palette) = Canvas(Modifier.fillMaxSize()) {
     val motion = stage.motion
     val dp = stage.dp
-    val here = (1 - smooth(0f, .2f, motion.open)) * lerp(.6f, 1f, stage.landed(TOP))
+    val here = (1 - smooth(0f, .2f, motion.open)) * lerp(.6f, 1f, stage.landed(TOP)) * stage.aside(TOP)
     if (here <= .01f) return@Canvas
     val t = motion.card.coerceIn(0f, 1f)
     val seat = stage.seat(TOP)

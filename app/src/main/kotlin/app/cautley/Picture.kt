@@ -11,11 +11,15 @@ import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Environment
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas as Drawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,9 +27,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -33,6 +39,7 @@ import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,7 +52,15 @@ import kotlin.math.roundToInt
  * A wallpaper, a blurred copy for behind lists, and what to colour the launcher with.
  * Android shows the phone's own wallpaper to everyone but lets few read it. Unread, it has no copies, and shows through instead.
  */
-class Picture(val sharp: ImageBitmap?, val soft: ImageBitmap?, val accent: Color, val dark: Boolean, val veil: Float = 0f)
+class Picture(
+    val sharp: ImageBitmap?, val soft: ImageBitmap?, val accent: Color, val dark: Boolean, val veil: Float = 0f,
+    /** Its next strongest colour, if it has another worth the name. */
+    val second: Color? = null,
+) {
+    /** What stands out from it, once somebody wants to know. */
+    var subject by mutableStateOf<Subject?>(null)
+    var search by mutableStateOf(Search.Looking)
+}
 
 /** The phone's wallpaper, or a picture chosen here for the day, and if wanted another for dark mode. */
 class Pictures(private val context: Context) {
@@ -55,6 +70,8 @@ class Pictures(private val context: Context) {
         private set
     var night by mutableStateOf<Picture?>(null)
         private set
+    /** What the one for the day turns into in dark mode, if it does. */
+    private var late by mutableStateOf<Picture?>(null)
     private var phone by mutableStateOf<Picture?>(null)
     private var seen: Any? = null
     private val turn = Mutex()
@@ -67,13 +84,13 @@ class Pictures(private val context: Context) {
     var readable by mutableStateOf(true)
         private set
 
-    fun of(dark: Boolean) = (if (dark) night ?: day else day) ?: phone
-    private fun file(dark: Boolean) = File(context.filesDir, if (dark) "night.jpg" else "day.jpg")
+    fun of(dark: Boolean) = (if (dark) night ?: late ?: day else day) ?: phone
+    private fun file(name: String) = File(context.filesDir, "$name.jpg")
+    private fun kept(name: String) = File(context.filesDir, "$name.subject")
 
     suspend fun load(darkFirst: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
-        for (dark in listOf(darkFirst, !darkFirst)) {
-            val found = file(dark).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, dark) }
-            if (dark) night = found else day = found
+        for (name in if (darkFirst) listOf("night", "late", "day") else listOf("day", "night", "late")) {
+            set(name, file(name).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, name != "day") })
             if (of(darkFirst) != null) ready = true
         }
     } }
@@ -96,7 +113,7 @@ class Pictures(private val context: Context) {
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
             val main = listOfNotNull(it.primaryColor, it.secondaryColor, it.tertiaryColor).map { Color(it.toArgb()) }
             val (ink, veil) = stand(main, dark)
-            Picture(null, null, accent(it), ink, veil)
+            Picture(null, null, accent(it), ink, veil, main.map { Lab(it.toArgb()) to it }.find { (lab, _) -> lab.chroma > .05f && apart(lab.hue, Lab(accent(it).toArgb()).hue) > 40 }?.second)
         }
         ready = true
     } }
@@ -109,24 +126,82 @@ class Pictures(private val context: Context) {
     }
 
     /** Keeps the middle of the photo at [uri], at the size of the screen. */
-    suspend fun choose(uri: Uri, dark: Boolean, width: Int, height: Int) = withContext(Dispatchers.IO) {
+    suspend fun choose(uri: Uri, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.IO) {
         runCatching {
-            val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                val cover = max(width / info.size.width.toFloat(), height / info.size.height.toFloat())
-                val wide = (info.size.width * cover).roundToInt().coerceAtLeast(width)
-                val tall = (info.size.height * cover).roundToInt().coerceAtLeast(height)
-                decoder.setTargetSize(wide, tall)
-                decoder.crop = android.graphics.Rect(0, 0, width, height).apply { offset((wide - width) / 2, (tall - height) / 2) }
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-            file(dark).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-            picture(photo, dark).let { if (dark) night = it else day = it }
+            val photo = middle(ImageDecoder.createSource(context.contentResolver, uri), width, height)
+            if (!dark) forget("late")
+            hang(if (dark) "night" else "day", photo)
+            came(dark, null)
         }.isSuccess
+    } }
+
+    /** Takes one that came with the launcher. Those that are drawn bring another for dark mode. */
+    suspend fun choose(wall: Wall, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.Default) {
+        val names = if (dark) listOf("night") else if (wall.photo == 0) listOf("late", "day") else listOf("day")
+        val made = names.map { it to wall.paint(context, it != "day", width, height) }
+        // By now somebody may have moved on to the next.
+        ensureActive()
+        came(dark, wall)
+        for ((name, it) in made) hang(name, it.first) { search = if (it.second == null) Search.Nothing else Search.Found; subject = it.second }
+        if (!dark && "late" !in names) forget("late")
+        for ((name, it) in made) {
+            finder.keep(it.second, kept(name))
+            prefs.edit { putString(kept(name).name, "${file(name).lastModified()}") }
+        }
+    } }
+
+    /** Shows a photo at once, and then keeps it. */
+    private fun hang(name: String, photo: Bitmap, known: Picture.() -> Unit = {}) {
+        set(name, picture(photo, name != "day").apply(known))
+        file(name).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
     }
 
+    private fun set(name: String, picture: Picture?) = when (name) {
+        "day" -> day = picture
+        "night" -> night = picture
+        else -> late = picture
+    }
+
+    private fun forget(name: String) {
+        file(name).delete()
+        set(name, null)
+    }
+
+    /** Which of ours it is, if it is one. */
+    fun wall(dark: Boolean) = if (dark) nightly else daily
+    private var daily by mutableStateOf(named("dayWall"))
+    private var nightly by mutableStateOf(named("nightWall"))
+    private fun named(key: String) = prefs.getString(key, null).let { was -> Wall.entries.find { it.name == was } }
+    private fun came(dark: Boolean, wall: Wall?) {
+        if (dark) nightly = wall else daily = wall
+        prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
+    }
+
+    /** Finds out what stands out from the wallpaper, for the clock to go behind. */
+    suspend fun seek(dark: Boolean) {
+        val picture = of(dark) ?: return
+        val sharp = picture.sharp ?: return
+        if (picture.search != Search.Looking) return
+        withContext(Dispatchers.Default) {
+            val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else "day"
+            val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
+            val kept = kept(name)
+            // What was found in the photo before this one is of no use.
+            if (prefs.getString(kept.name, null) != of) {
+                kept.delete()
+                prefs.edit { putString(kept.name, of) }
+            }
+            val (search, subject) = finder.find(sharp.asAndroidBitmap(), kept) ?: return@withContext
+            picture.subject = subject
+            picture.search = search
+        }
+    }
+    private val finder by lazy { Finder(context) }
+
     fun remove(dark: Boolean) {
-        file(dark).delete()
-        if (dark) night = null else day = null
+        forget(if (dark) "night" else "day")
+        if (!dark) forget("late")
+        came(dark, null)
     }
 
     /**
@@ -134,8 +209,8 @@ class Pictures(private val context: Context) {
      * With a picture for dark mode alone, the phone keeps its own for the day.
      */
     suspend fun share(dark: Boolean) = withContext(Dispatchers.IO) {
-        val day = file(false).takeIf(File::exists) ?: return@withContext
-        val from = file(dark).takeIf(File::exists) ?: day
+        val day = file("day").takeIf(File::exists) ?: return@withContext
+        val from = (if (dark) listOf("night", "late") else emptyList()).map(::file).find(File::exists) ?: day
         val key = from.name + from.lastModified()
         if (prefs.getString("shared", null) == key) return@withContext
         runCatching {
@@ -170,9 +245,30 @@ class Pictures(private val context: Context) {
         val (dark, veil) = stand(behind, night)
         val shade = Paint().apply { color = (if (dark) Color.Black else Color.White).copy(alpha = veil).toArgb() }
         fun Bitmap.veiled() = if (veil == 0f) this else copy(Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawPaint(shade) }
-        return Picture(photo.veiled().asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent(WallpaperColors.fromBitmap(photo)), dark)
+        val accent = accent(WallpaperColors.fromBitmap(photo))
+        return Picture(photo.veiled().asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue))
     }
 }
+
+/** The strongest colour of [image] that is clearly not [first], if there is enough of it. */
+private fun second(image: Bitmap, first: Float): Color? {
+    val a = FloatArray(24)
+    val b = FloatArray(24)
+    val much = FloatArray(24)
+    for (y in 0 until image.height) for (x in 0 until image.width) {
+        val lab = Lab(image.getPixel(x, y))
+        if (lab.chroma < .04f) continue
+        val bin = (lab.hue / 15).toInt().coerceAtMost(23)
+        a[bin] += lab.a * lab.chroma
+        b[bin] += lab.b * lab.chroma
+        much[bin] += lab.chroma
+    }
+    val best = much.indices.filter { much[it] > 0 && apart(hue(a[it], b[it]), first) > 40 }.maxByOrNull { much[it] } ?: return null
+    return oklch(.6f, .15f, hue(a[best], b[best])).takeIf { much[best] > image.width * image.height * .0012f }
+}
+
+/** How far apart two hues are, either way round. */
+private fun apart(one: Float, other: Float) = kotlin.math.abs((one - other + 540) % 360 - 180)
 
 /** Three passes of a plain average in each direction come close to a soft lens. */
 private fun blur(image: Bitmap): Bitmap {
@@ -212,21 +308,54 @@ fun DrawScope.cover(image: ImageBitmap, area: Size, zoom: Float = 1f, alpha: Flo
     }) { drawImage(image, alpha = alpha, filterQuality = FilterQuality.Medium) }
 }
 
-/** Behind everything: the wallpaper, which goes quiet behind a list, in the light or the dark of the [page]. */
+/** How far the wallpaper has gone quiet behind a list, and how close it has come. */
+val Stage.quiet get() = max(smooth(0f, .7f, motion.open), smooth(0f, .8f, motion.out))
+val Stage.zoom get() = lerp(1.05f, 1f, motion.arrived.coerceAtMost(1f)) + quiet * .04f
+
+/** Behind everything: the wallpaper or, as far as it is [bare], the [ground]. It goes quiet behind a list, in the light or the dark of the [page]. */
 @Composable
-fun Backdrop(picture: Picture?, stage: Stage, page: Palette) = Drawing(Modifier.fillMaxSize()) {
-    val motion = stage.motion
-    val quiet = max(smooth(0f, .7f, motion.open), smooth(0f, .8f, motion.out))
-    val zoom = lerp(1.05f, 1f, motion.arrived.coerceAtMost(1f)) + quiet * .04f
+fun Backdrop(picture: Picture?, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette) {
+    // The next one comes up through the one before it.
+    val seen = remember { arrayOf(picture, null) }
+    if (seen[0] !== picture) {
+        seen[1] = seen[0]
+        seen[0] = picture
+    }
+    val come = remember(picture) { Animatable(if (seen[1]?.sharp == null) 1f else 0f) }
+    LaunchedEffect(picture) {
+        come.animateTo(1f, tween(450))
+        seen[1] = null
+    }
+    Drawing(Modifier.fillMaxSize()) {
+        val before = seen[1]?.sharp
+        if (before != null && come.value < 1) translate(0f, -stage.lift) { cover(before, size, stage.zoom) }
+        behind(picture, bare(), stage, page, if (before == null) 1f else come.value)
+        if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
+    }
+}
+
+private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float) {
+    val quiet = stage.quiet
+    if (bare == 1f) return drawRect(page.ground)
     val sharp = picture?.sharp
     val soft = picture?.soft
     if (sharp == null || soft == null) {
         if (picture != null) drawRect(if (picture.dark) Color.Black else Color.White, alpha = picture.veil)
-        return@Drawing drawRect(page.ground, alpha = .92f * quiet)
+        return drawRect(page.ground, alpha = .92f * quiet)
     }
-    if (quiet < 1) cover(sharp, size, zoom)
-    if (quiet > 0) {
-        cover(soft, size, zoom, quiet)
-        drawRect(page.ground, alpha = (if (picture.dark == page.dark) .55f else .86f) * quiet)
+    val up = stage.lift
+    translate(0f, -up) {
+        if (quiet < 1) cover(sharp, size, stage.zoom, come)
+        if (quiet > 0) {
+            cover(soft, size, stage.zoom, quiet)
+            drawRect(page.ground, alpha = (if (picture.dark == page.dark) .55f else .86f) * quiet)
+        }
+    }
+    // While the clock is being changed the whole scene stands higher. Its reflection fills the gap.
+    if (up > 0) clipRect(top = size.height - up) {
+        withTransform({
+            translate(0f, size.height * 2 - up)
+            scale(1f, -1f, Offset.Zero)
+        }) { cover(sharp, size, stage.zoom, come) }
     }
 }

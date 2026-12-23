@@ -1,7 +1,10 @@
 package app.cautley
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -25,15 +28,37 @@ import kotlin.math.min
 import kotlin.math.sin
 
 @Immutable
-data class Palette(val ground: Color, val ink: Color, val text: Color, val dark: Boolean, val photo: Boolean = false) {
+data class Palette(
+    val ground: Color, val ink: Color, val text: Color, val dark: Boolean, val photo: Boolean = false,
+    /** What each of the clock's four figures is painted with, when they are not all alike. */
+    val inks: List<Color> = emptyList(),
+) {
     val quiet get() = text.copy(alpha = .6f)
     val faint get() = text.copy(alpha = .16f)
 
     fun towards(other: Palette, t: Float) = when {
         t <= 0f || this == other -> this
         t >= 1f -> other
-        else -> Palette(lerp(ground, other.ground, t), lerp(ink, other.ink, t), lerp(text, other.text, t), if (t < .5f) dark else other.dark, photo)
+        else -> Palette(lerp(ground, other.ground, t), lerp(ink, other.ink, t), lerp(text, other.text, t), if (t < .5f) dark else other.dark, photo, if (inks == other.inks) inks else List(4) { lerp(ink(it), other.ink(it), t) })
     }
+
+    /** What the figure at [i] of the clock is painted with. */
+    fun ink(i: Int) = inks.getOrElse(i) { ink }
+}
+
+/** [palette], but when it changes, everything painted with this turns from the one into the other. */
+@Composable
+fun turning(palette: Palette): () -> Palette {
+    val turn = remember { Animatable(1f) }
+    val ends = remember { arrayOf(palette, palette) }
+    LaunchedEffect(palette) {
+        if (ends[1] == palette) return@LaunchedEffect
+        ends[0] = ends[0].towards(ends[1], turn.value)
+        turn.snapTo(0f)
+        ends[1] = palette
+        turn.animateTo(1f, spring(1f, 500f))
+    }
+    return { ends[0].towards(ends[1], turn.value) }
 }
 
 /** What stands on the wallpaper has to be clear of it. Everything on a page is as light or dark as the phone. */
@@ -41,15 +66,48 @@ class Colours(val home: Palette, val page: Palette) {
     fun at(paged: Float) = home.towards(page, paged)
 }
 
-/** The wallpaper picks the hue; lightness and strength are ours, so it never goes muddy. */
+/** The wallpaper picks the hue, unless the person does; lightness and strength are ours, so it never goes muddy. */
 @Composable
-fun colours(picture: Picture?): Colours {
+fun colours(picture: Picture?, choices: Choices): Colours {
     val night = isSystemInDarkTheme()
-    val accent = picture?.accent ?: colorResource(android.R.color.system_accent1_500)
-    return remember(picture, accent, night) {
-        val page = palette(accent, night)
-        Colours(if (picture == null) page else palette(picture.accent, picture.dark, photo = true), page)
+    val first = picture?.accent ?: colorResource(android.R.color.system_accent1_500)
+    val second = if (picture == null) colorResource(android.R.color.system_accent3_500) else picture.second
+    val tint = choices.tint
+    val hue = choices.hue
+    val bare = choices.bare(picture)
+    return remember(picture, first, second, night, tint, hue, bare) { colours(first, second, picture, night, tint, hue, bare) }
+}
+
+/** Whether the wallpaper makes way for plain ground. */
+fun Choices.bare(picture: Picture?) = tint == Tint.Block || fill == Fill.Window && picture?.sharp != null
+
+fun colours(first: Color, second: Color?, picture: Picture?, night: Boolean, tint: Tint, hue: Float, bare: Boolean): Colours {
+    val base = when (tint) {
+        Tint.Second -> second ?: first
+        Tint.Hue -> oklch(.6f, .15f, hue)
+        Tint.Plain -> Color.Gray
+        else -> first
     }
+    val page = palette(base, night)
+    fun home(of: Color) = if (picture == null || bare) palette(of, night) else palette(of, picture.dark, photo = true)
+    val home = if (tint == Tint.Block) block(base, night) else home(base)
+    val inks = when (tint) {
+        Tint.Two -> second?.let { listOf(home.ink, home.ink, home(it).ink, home(it).ink) }
+        Tint.Four -> FOUR.map { home(oklch(.6f, .15f, it)).ink }
+        else -> null
+    }
+    return Colours(home.copy(inks = inks ?: emptyList()), page)
+}
+
+private val FOUR = listOf(263f, 330f, 20f, 200f)
+
+/** Coloured ground with ink of the same colour. Deep orange is brown, so in the dark warm ground is red. */
+private fun block(accent: Color, dark: Boolean): Palette {
+    val lab = Lab(accent.toArgb())
+    val most = if (lab.chroma > .02f) 1f else 0f
+    val hue = if (dark && lab.hue in 20f..95f) 22f else clean(lab.hue)
+    return if (dark) Palette(vivid(.5f, hue, .2f * most), vivid(.9f, hue, .07f * most), vivid(.97f, hue, .02f * most), true)
+    else Palette(vivid(.82f, hue, .12f * most), vivid(.36f, deep(hue), .18f * most), vivid(.22f, hue, .05f * most), false)
 }
 
 fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
@@ -62,7 +120,7 @@ fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
     val ink = when {
         // Over a photo the clock has to stand clear of any colour behind it.
         photo && dark -> if (colourful) vivid(.86f, hue, .1f) else Color(0xFFF2F2F4)
-        photo -> if (colourful) vivid(.36f, hue, .19f) else Color(0xFF151517)
+        photo -> if (colourful) vivid(.36f, deep(hue), .19f) else Color(0xFF151517)
         colourful -> vivid(if (dark) .68f + warmth * .04f else .52f + warmth * .15f + coolness * .08f, hue)
         dark -> Color(0xFFE8E8EA)
         else -> Color(0xFF151517)
@@ -73,6 +131,9 @@ fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
 }
 
 /** Between orange and green every deep colour is some kind of brown, so step round them. */
+/** Orange this deep is brown. Crimson is not. */
+private fun deep(hue: Float) = if (hue in 15f..95f) 15f else hue
+
 private fun clean(hue: Float) = when (hue) {
     in 38f..95f -> 38f
     in 95f..145f -> 145f
@@ -110,7 +171,7 @@ class Lab(argb: Int) {
 
 fun hue(a: Float, b: Float) = (atan2(b, a) * 180 / PI.toFloat() + 360) % 360
 
-private fun oklch(l: Float, c: Float, hue: Float): Color {
+fun oklch(l: Float, c: Float, hue: Float): Color {
     val h = hue * PI.toFloat() / 180
     return Color(l, c * cos(h), c * sin(h), 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
 }
