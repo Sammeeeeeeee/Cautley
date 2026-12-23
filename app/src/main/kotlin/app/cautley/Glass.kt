@@ -85,7 +85,7 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     // What shows through the window cannot be blurred, so there the glass itself is milkier.
     setFloatUniform("milk", if (seen) 0f else 1f)
     // Words need a calmer ground than icons do.
-    setFloatUniform("frost", maxOf(smooth(.3f, 1f, motion.open), motion.card.coerceAtMost(1f)))
+    setFloatUniform("frost", maxOf(smooth(.3f, 1f, motion.open), motion.card.coerceAtMost(1f), motion.look.coerceIn(0f, 1f)))
     setFloatUniform("bend", stage.round)
     val menu = stage.menu
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))

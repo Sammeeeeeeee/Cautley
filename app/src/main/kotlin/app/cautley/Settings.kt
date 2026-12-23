@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -57,6 +56,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -71,8 +71,8 @@ class Page(val app: App? = null, val widgets: Boolean = false)
 /** Everything there is to choose, on one page that slides over the home screen. */
 @Composable
 fun Settings(
-    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets,
-    visits: Int, page: Page, stage: Stage, palette: Palette, open: (App) -> Unit,
+    now: Long, apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets,
+    visits: Int, page: Page, stage: Stage, palette: Palette, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val motion = stage.motion
     val shown by remember { derivedStateOf { motion.settingsOpen || motion.settings >= .001f } }
@@ -80,10 +80,6 @@ fun Settings(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }
-    var dark by remember { mutableStateOf(false) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch { pictures.choose(uri, dark, stage.size.width.toInt(), stage.size.height.toInt()) }
-    }
     val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         choices.events = it
         if (!it) context.go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
@@ -112,10 +108,7 @@ fun Settings(
                 for (night in listOf(false, true)) Wallpaper(
                     pictures.of(night), night, night && pictures.night != null, palette,
                     Modifier.weight(1f).aspectRatio(ratio),
-                    choose = {
-                        dark = night
-                        photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
+                    choose = { hang(night) },
                     remove = { pictures.remove(night) },
                 )
             }
@@ -123,6 +116,9 @@ fun Settings(
             if (pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true) Toggle("Glass bends the wallpaper", pictures.readable, palette) {
                 val all = Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
                 if (!context.go(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${context.packageName}".toUri()))) context.go(Intent(all))
+            }
+            Line("Clock", palette, Modifier.clickable(null, null) { motion.moveSettings(false); motion.moveLook(true) }) {
+                BasicText(android.text.format.DateFormat.getTimeFormat(context).format(now), style = Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
             }
             val packs = remember(visits) { Pack.installed(context) }
             val sample = apps.dock.firstOrNull()
