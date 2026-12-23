@@ -18,7 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
@@ -119,7 +119,9 @@ class Apps(private val context: Context, private val choices: Choices) {
             }
         }
         dock.forEach { draw(it, true) }
-        used.forEach { ensureActive(); draw(it, false) }
+        // Half the phone, so that the wallpaper and the home screen need not wait.
+        val some = Dispatchers.Default.limitedParallelism((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2))
+        used.forEach { launch(some) { draw(it, false) } }
     }
 
     /** One app in any style, to choose between them. A pack shows its own icon. */

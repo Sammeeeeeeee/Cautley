@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
@@ -96,15 +95,16 @@ class Pictures(private val context: Context) {
         val small = photo.scale(54, (54f * photo.height / photo.width).roundToInt().coerceAtLeast(1))
         // Judged by where the clock and the dock are, not the sky above them.
         val from = small.height / 4
-        val behind = List((small.height - from) * small.width) { Color(small.getPixel(it % small.width, from + it / small.width)) }
+        val behind = List((small.height - from) * small.width / 3) { it * 3 }.map { Color(small.getPixel(it % small.width, from + it / small.width)) }
         // How well the clock stands out from the fifth of the photo that is worst for it.
         fun clear(dark: Boolean, veil: Float): Float {
             val ink = if (dark) .64f else .05f
-            return behind.map { lerp(it, if (dark) Color.Black else Color.White, veil).luminance() }
+            fun under(part: Float) = part + ((if (dark) 0 else 1) - part) * veil
+            return behind.map { Color(under(it.red), under(it.green), under(it.blue)).luminance() }
                 .map { (max(it, ink) + .05f) / (min(it, ink) + .05f) }.sorted()[behind.size / 5]
         }
         val dark = clear(true, 0f) * (if (night) 1.4f else 1f) > clear(false, 0f)
-        val veil = (0..9).map { it * .05f }.let { all -> all.firstOrNull { clear(dark, it) >= 2.6f } ?: all.last() }
+        val veil = (0..9).map { it * .05f }.let { all -> all.firstOrNull { clear(dark, it) >= 2.2f } ?: all.last() }
         val shade = Paint().apply { color = (if (dark) Color.Black else Color.White).copy(alpha = veil).toArgb() }
         fun Bitmap.veiled() = if (veil == 0f) this else copy(Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawPaint(shade) }
         val colours = WallpaperColors.fromBitmap(photo).run { listOfNotNull(primaryColor, secondaryColor, tertiaryColor) }.map { it.toArgb() }
