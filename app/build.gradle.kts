@@ -5,6 +5,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/** The only number to change for a new release. */
+val appVersion = "0.1"
+
 val signing = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
@@ -16,8 +19,8 @@ android {
         applicationId = "app.cautley"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = appVersion.split(".").map(String::toInt).let { it[0] * 10_000 + it[1] * 100 + (it.getOrNull(2) ?: 0) }
+        versionName = appVersion
     }
 
     signingConfigs {

@@ -1,0 +1,70 @@
+name: Release
+
+# A new versionName on the default branch becomes a release. Nothing happens if that version is already out.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Phones only accept updates signed with this certificate.
+      CERTIFICATE: 72ce4dfef0c838a4c6fd6714fc32aea94435959a835e53743462cc4648af5fc7
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -nE 's/^val appVersion = "([0-9.]+)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "v$version" <<< "$tags"; then echo "v$version is already out"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-java@v6
+        if: steps.version.outputs.new
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Key
+        if: steps.version.outputs.new
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ]; then exit 0; fi
+          base64 -di <<< "$KEYSTORE" > cautley.jks
+          printf 'file=cautley.jks\nalias=cautley\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
+
+      - name: Build
+        if: steps.version.outputs.new
+        run: ./gradlew testDebugUnitTest assembleRelease --console=plain
+
+      - name: Release
+        if: steps.version.outputs.new
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          built=app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$built" ]; then echo "::error::Add the KEYSTORE and KEYSTORE_PASSWORD secrets, then run this again."; exit 1; fi
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$signer" verify --print-certs "$built" | tee certificate.txt
+          if ! grep -q "certificate SHA-256 digest: $CERTIFICATE" certificate.txt; then echo "::error::Signed with the wrong key."; exit 1; fi
+          mv "$built" "Cautley-$TAG.apk"
+          gh release create "$TAG" "Cautley-$TAG.apk" --target "$GITHUB_SHA" --title "Cautley $TAG" --notes-file .github/release.md
