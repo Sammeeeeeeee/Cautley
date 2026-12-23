@@ -2,7 +2,6 @@ package app.cautley
 
 import android.content.Intent
 import android.provider.Settings
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -57,8 +56,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +78,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -84,8 +91,9 @@ private const val EDGE = 12
 @Composable
 fun Floor(
     pager: PagerState, music: Music, widgets: Widgets, ids: List<Int>, stage: Stage, palette: Palette,
-    open: (String, Rect) -> Unit, add: () -> Unit, closed: () -> Unit,
+    open: (String, Rect) -> Unit, add: () -> Unit, closed: () -> Unit, touched: () -> Unit,
 ) {
+    val feel = LocalFeel.current
     val motion = stage.motion
     if (stage.size.width == 0f) return
     val shown by remember { derivedStateOf { motion.card > .01f && motion.open < .3f } }
@@ -96,17 +104,25 @@ fun Floor(
             Modifier
                 .offset { stage.glass.let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } }
                 .width(Dp(wide / stage.dp))
-                .height(260.dp)
+                .height(Dp(stage.tallest / stage.dp) + (EDGE + GRIP + TOOLS).dp)
                 .graphicsLayer {
                     shape = Upper(stage.rise, stage.round)
                     clip = true
                     translationX = (1 - motion.card).coerceAtLeast(0f) * 60 * stage.dp
                     alpha = smooth(.3f, .9f, motion.card)
                 }
-                .nestedScroll(back),
+                .nestedScroll(back)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            touched()
+                        }
+                    }
+                },
         ) {
             HorizontalPager(
-                pager, Modifier.fillMaxSize(), userScrollEnabled = motion.cardOpen, verticalAlignment = Alignment.Top,
+                pager, Modifier.fillMaxSize(), userScrollEnabled = motion.cardOpen && widgets.editing == null, verticalAlignment = Alignment.Top,
                 key = { ids.getOrNull(it - 1) ?: -it },
             ) { page ->
                 when (page) {
@@ -116,11 +132,55 @@ fun Floor(
                     ) { BasicText("Add a widget", style = Body.copy(color = palette.text)) }
                     else -> key(ids[page - 1], palette) {
                         val id = ids[page - 1]
-                        AndroidView(
-                            { widgets.view(id, wide / stage.dp - 2 * EDGE, palette) },
-                            Modifier.padding(start = EDGE.dp, end = EDGE.dp, top = EDGE.dp).fillMaxWidth()
-                                .height(widgets.tall(id).dp).clip(RoundedCornerShape((38 - EDGE).dp)),
-                        )
+                        val room = wide / stage.dp - 2 * EDGE
+                        val edited = widgets.edited == id
+                        Column {
+                            Box(
+                                Modifier.fillMaxWidth().pointerInput(id) { stretch(id, widgets, stage, feel) }
+                                    .drawBehind {
+                                        val t = if (edited) motion.edit.coerceIn(0f, 1f) else 0f
+                                        val half = 18 * density * t
+                                        if (t > .01f) drawLine(
+                                            palette.quiet, Offset(center.x - half, (EDGE + GRIP) / 2f * density), Offset(center.x + half, (EDGE + GRIP) / 2f * density),
+                                            4 * density, StrokeCap.Round, alpha = t,
+                                        )
+                                    }
+                                    .layout { measurable, constraints ->
+                                        val top = (EDGE + if (edited) GRIP * motion.edit else 0f).dp.roundToPx()
+                                        val placed = measurable.measure(constraints)
+                                        layout(placed.width, placed.height + top) { placed.place(0, top) }
+                                    },
+                            ) {
+                                AndroidView(
+                                    { widgets.view(id, palette) },
+                                    Modifier.padding(horizontal = EDGE.dp).fillMaxWidth()
+                                        .layout { measurable, constraints ->
+                                            val tall = widgets.tall(id).dp.roundToPx()
+                                            val placed = measurable.measure(constraints.copy(minHeight = tall, maxHeight = tall))
+                                            layout(placed.width, tall) { placed.place(0, 0) }
+                                        }
+                                        .graphicsLayer {
+                                            val t = if (edited) motion.edit else 0f
+                                            scaleX = 1 - .045f * t
+                                            scaleY = scaleX
+                                            shape = RoundedCornerShape((38 - EDGE).dp)
+                                            clip = true
+                                        },
+                                    update = { widgets.fit(it, room, widgets.kept(id)) },
+                                )
+                            }
+                            val tools by remember { derivedStateOf { motion.edit > .01f } }
+                            if (edited && tools) Row(
+                                Modifier.fillMaxWidth().height(TOOLS.dp).padding(horizontal = 6.dp)
+                                    .graphicsLayer { alpha = smooth(.3f, 1f, motion.edit); translationY = (1 - motion.edit) * 24 * density },
+                            ) {
+                                if (page > 1) Act("Left", palette, { arrow(it, -1) }) { widgets.move(id, -1) }
+                                if (page < ids.size) Act("Right", palette, { arrow(it, 1) }) { widgets.move(id, 1) }
+                                if (widgets.mayChange(id)) Act("Set up", palette, { sliders(it) }) { widgets.change(id) }
+                                Act("Remove", palette, { bin(it) }) { widgets.remove(id) }
+                                Act("Done", palette, { tick(it) }) { widgets.edit(null) }
+                            }
+                        }
                     }
                 }
             }
@@ -130,7 +190,48 @@ fun Floor(
 }
 
 /** How tall each page needs the floor to be, in dp. */
-fun Widgets.floor(page: Int, ids: List<Int>) = if (page - 1 in ids.indices) tall(ids[page - 1]) + EDGE else ROOM
+fun Widgets.floor(page: Int, ids: List<Int>, edit: Float): Float {
+    val id = ids.getOrNull(page - 1) ?: return ROOM.toFloat()
+    return tall(id) + EDGE + if (id == edited) (GRIP + TOOLS) * edit else 0f
+}
+
+/** Held, a widget can be changed. From then on a finger anywhere on it moves its top edge. */
+private suspend fun PointerInputScope.stretch(id: Int, widgets: Widgets, stage: Stage, feel: Feel) = awaitEachGesture {
+    val down = awaitFirstDown(false, PointerEventPass.Initial)
+    if (widgets.editing != id) {
+        val early = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            do {
+                val now = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == down.id }
+            } while (now != null && now.pressed && (now.position - down.position).getDistance() < viewConfiguration.touchSlop)
+        }
+        if (early != null) return@awaitEachGesture
+        feel.lift()
+        widgets.edit(id)
+    } else down.consume()
+    val from = widgets.tall(id)
+    var moved = 0f
+    var step = 0
+    while (true) {
+        val now = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == down.id } ?: break
+        moved -= now.positionChange().y / density
+        now.consume()
+        if (!now.pressed) break
+        if (abs(moved) < 6 && step == 0) continue
+        val tall = (from + moved).coerceIn(LOW, stage.tallest / stage.dp)
+        widgets.pull(tall)
+        val here = (tall / 24).roundToInt()
+        if (step != here && step != 0) feel.step()
+        step = here
+    }
+    if (step == 0) return@awaitEachGesture
+    widgets.settle()
+    feel.land()
+}
+
+/** The least a widget can be, the room for the grip above it, and for what can be done with it below. All in dp. */
+private const val LOW = 48f
+private const val GRIP = 14
+private const val TOOLS = 76
 
 /** The part of the floor that is up, with the dock's own corners. */
 private data class Upper(val tall: Float, val round: Float) : Shape {
@@ -234,11 +335,11 @@ private fun Press(name: String, wide: Dp, act: () -> Unit, draw: DrawScope.() ->
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (down) .76f else 1f, spring(.42f, 700f))
-    val view = LocalView.current
+    val feel = LocalFeel.current
     Canvas(
         Modifier.size(wide, 56.dp).semantics { contentDescription = name }
             .clickable(source, null) {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                feel.press()
                 act()
             }
             .graphicsLayer { scaleX = scale; scaleY = scale },
@@ -290,6 +391,31 @@ fun android.content.Context.askForNotices() {
 private fun DrawScope.solid(path: Path, colour: Color, soft: Float) {
     drawPath(path, colour, style = Fill)
     drawPath(path, colour, style = Stroke(soft, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.arrow(colour: Color, way: Int) {
+    val line = size.width * LINE
+    fun at(x: Float, y: Float) = center + Offset(x * way, y) * size.width
+    drawLine(colour, at(-.38f, 0f), at(.38f, 0f), line, StrokeCap.Round)
+    drawLine(colour, at(.1f, -.28f), at(.38f, 0f), line, StrokeCap.Round)
+    drawLine(colour, at(.1f, .28f), at(.38f, 0f), line, StrokeCap.Round)
+}
+
+private fun DrawScope.sliders(colour: Color) {
+    val wide = size.width
+    val line = wide * LINE
+    for ((y, knob) in listOf(.28f to .66f, .72f to .34f)) {
+        drawLine(colour, Offset(wide * .08f, wide * y), Offset(wide * (knob - .13f), wide * y), line, StrokeCap.Round)
+        drawLine(colour, Offset(wide * (knob + .13f), wide * y), Offset(wide * .92f, wide * y), line, StrokeCap.Round)
+        drawCircle(colour, wide * .13f, Offset(wide * knob, wide * y), style = Stroke(line))
+    }
+}
+
+private fun DrawScope.tick(colour: Color) {
+    val wide = size.width
+    val line = wide * LINE
+    drawLine(colour, Offset(wide * .14f, wide * .54f), Offset(wide * .4f, wide * .8f), line, StrokeCap.Round)
+    drawLine(colour, Offset(wide * .4f, wide * .8f), Offset(wide * .88f, wide * .22f), line, StrokeCap.Round)
 }
 
 private fun DrawScope.skip(size: Float, colour: Color) {

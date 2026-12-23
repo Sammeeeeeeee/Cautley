@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -74,7 +75,7 @@ import kotlin.math.roundToInt
 const val DOCKED = 44f
 
 /** What a tap or a long press on an app does. The rectangle is where it was on screen. */
-class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit, val let: () -> Unit)
+class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit, val let: () -> Unit, val lift: Lift, val counting: () -> Boolean)
 
 /**
  * Every other app, most used first. The first four rows are left empty: the dock's own icons travel up into them.
@@ -187,7 +188,8 @@ private fun Stage.stretched(place: Float, stretch: Stretch) =
 fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage: Stage, taps: Taps, enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .96f else 1f, spring(.6f, 900f))
+    val lift = taps.lift
+    val scale by animateFloatAsState(if (pressed && lift.app !== app) .96f else 1f, spring(.6f, 900f))
     val place = remember { Place() }
     Row(
         modifier
@@ -197,6 +199,7 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
                 source,
                 indication = null,
                 enabled = enabled,
+                hapticFeedbackEnabled = false,
                 onLongClick = { taps.hold(app, place.bounds) },
                 onClick = { taps.open(app, place.bounds) },
             )
@@ -211,8 +214,17 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
         val art = app.list
         val drawn = remember { Animatable(if (art != null) 1f else 0f) }
         LaunchedEffect(art != null) { if (art != null) drawn.animateTo(1f, spring(.7f, 500f)) }
-        Canvas(Modifier.size(ICON.dp).onGloballyPositioned { place.at = it }) {
+        val count = rememberCount(app, taps.counting)
+        Canvas(
+            Modifier.size(ICON.dp).onGloballyPositioned { place.at = it }.graphicsLayer {
+                scaleX = lift.size(app)
+                scaleY = scaleX
+                translationY = -lift.hop(app) * size.height
+                rotationZ = lift.turn(app)
+            },
+        ) {
             art?.draw(this, center.x, center.y, size.width * drawn.value, palette)
+            count.text()?.let { bubble(it, center.x + size.width * .36f, center.y - size.width * .34f, count.grown(), palette) }
         }
         BasicText(
             app.name,
@@ -230,22 +242,29 @@ class Place {
 }
 
 /** The four most used apps: a row of icons in the dock, and the first rows of the list. */
-class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float, val count: () -> TextLayoutResult?, val counted: () -> Float)
+class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float, val count: Counted)
+
+/** The number in an app's bubble. The last one stays while the bubble goes. */
+class Counted(val text: () -> TextLayoutResult?, val grown: () -> Float)
 
 @Composable
-fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, counting: Boolean, stage: Stage): List<Top> {
+private fun rememberCount(app: App?, counting: () -> Boolean): Counted {
     val measurer = rememberTextMeasurer()
-    val scales = pressed.map { source ->
+    val now by remember(app) { derivedStateOf { if (counting()) app?.waiting ?: 0 else 0 } }
+    val last = remember { mutableStateOf<TextLayoutResult?>(null) }
+    if (now > 0) last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Number) }
+    val grown = animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))
+    return remember { Counted({ last.value }, { grown.value }) }
+}
+
+@Composable
+fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: Taps, stage: Stage): List<Top> {
+    val measurer = rememberTextMeasurer()
+    val scales = pressed.mapIndexed { i, source ->
         val down by source.collectIsPressedAsState()
-        animateFloatAsState(if (down) .86f else 1f, spring(.5f, 900f))
+        animateFloatAsState(if (down && taps.lift.app !== apps.getOrNull(i)) .86f else 1f, spring(.5f, 900f))
     }
-    // The last number stays in its bubble while the bubble goes.
-    val counts = List(TOP) { i ->
-        val now by remember(apps, counting) { derivedStateOf { if (counting) apps.getOrNull(i)?.waiting ?: 0 else 0 } }
-        val last = remember { mutableStateOf<TextLayoutResult?>(null) }
-        if (now > 0) last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Count) }
-        last to animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))
-    }
+    val counts = List(TOP) { rememberCount(apps.getOrNull(it), taps.counting) }
     val width = ((stage.size.width - stage.words - MARGIN * stage.dp).roundToInt()).coerceAtLeast(0)
     return remember(apps, stage, width) {
         apps.mapIndexed { i, app ->
@@ -253,7 +272,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, counti
                 app.name, Body, TextOverflow.Ellipsis, maxLines = 1,
                 constraints = Constraints(maxWidth = width),
             )
-            Top(app, name, { scales[i].value }, { counts[i].first.value }, { counts[i].second.value })
+            Top(app, name, { scales[i].value }, counts[i])
         }
     }
 }
@@ -265,7 +284,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, counti
 @Composable
 fun TopApps(
     top: List<Top>, onGlass: Boolean, latest: App?, searching: () -> Float,
-    list: LazyListState, stretch: Stretch, carry: Carry, stage: Stage, colours: Colours,
+    list: LazyListState, stretch: Stretch, carry: Carry, lift: Lift, stage: Stage, colours: Colours,
 ) = Canvas(Modifier.fillMaxSize()) {
     val palette = colours.at(stage.paged)
     val scrolled = list.layoutInfo.run {
@@ -275,24 +294,28 @@ fun TopApps(
         val open = stage.motion.rowOpen(i * .6f)
         val rest = stage.first + i * stage.row + scrolled.coerceAtLeast(-(stage.first + 5 * stage.row).toInt()) + stage.stretched(i.toFloat(), stretch)
         val seat = stage.seat(i) + carry.at(i, it.app)
-        val y = lerp(seat.y, rest, open)
+        val still = lerp(seat.y, rest, open)
         val x = lerp(seat.x, stage.column, smooth(.08f, .94f, open)) - searching() * size.width
         val near = open.coerceIn(0f, 1f)
         // The app just closed lands in its place with a bounce. The others are nudged by it.
         val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i))
-        val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back * carry.size(it.app), 1f, near)
+        val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back, 1f, near) * lift.size(it.app)
+        val y = still - lift.hop(it.app) * icon
         if (y < -stage.row) continue
+        val turn = lift.turn(it.app)
+        fun icon() = if (turn == 0f) icon(it.app.home, it.app.list, open, x, y, icon, palette) else rotate(turn, Offset(x, y)) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
+        fun count(shown: Float) = it.count.text()?.let { text -> bubble(text, x + icon * .36f, y - icon * .34f, it.count.grown() * shown * stage.landed(i), palette) }
         val inDock = open < .45f
         if (onGlass) {
-            if (inDock) clipRect(top = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
-            it.count()?.let { count -> bubble(count, x + icon * .36f, y - icon * .34f, it.counted() * (1 - smooth(.05f, .3f, open)) * stage.landed(i), palette) }
+            if (inDock) clipRect(top = stage.bar.top) { icon() }
+            if (inDock) count(1 - smooth(.05f, .3f, open))
             continue
         }
-        if (inDock) clipRect(bottom = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
-        else icon(it.app.home, it.app.list, open, x, y, icon, palette)
+        if (inDock) clipRect(bottom = stage.bar.top) { icon() } else icon()
         val told = smooth(.62f, .98f, open)
         if (told <= 0) continue
-        val at = Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, y - it.name.size.height / 2f)
+        count(told)
+        val at = Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, still - it.name.size.height / 2f)
         if (told == 1f) {
             drawText(it.name, palette.text, at)
             continue
@@ -329,6 +352,7 @@ private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, s
             .combinedClickable(
                 source,
                 indication = null,
+                hapticFeedbackEnabled = false,
                 onLongClick = { taps.hold(app, place.bounds) }.takeIf { carry == null },
                 onClick = { taps.open(app, place.bounds) },
             )

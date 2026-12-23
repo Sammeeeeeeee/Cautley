@@ -91,10 +91,12 @@ fun Letters(stage: Stage, palette: Palette) {
         }
         val near = stage.gap.coerceAtLeast(1f)
         stage.letters.forEachIndexed { i, char ->
-            val y = stage.letterY(i)
-            val close = exp(-((y - motion.drop) / near).pow(2))
+            val close = exp(-((stage.letterY(i) - motion.drop) / near).pow(2))
+            val y = stage.letterAside(i)
             val size = 15f / 44 * (1 + close * (.3f + motion.pulse * .25f))
-            letter(char, stage.lettersX, y, size, size, lerp(palette.text, palette.ink, close))
+            // The drop shows this one itself.
+            val clear = 1 - close * smooth(.3f, .8f, motion.free)
+            letter(char, stage.lettersX, y, size, size, lerp(palette.text, palette.ink, close).copy(alpha = clear))
         }
         val at = stage.drop
         if (at.width < 4 * stage.dp) return@Canvas
@@ -106,7 +108,7 @@ fun Letters(stage: Stage, palette: Palette) {
                 if (abs(turn) > 1.5f) return@forEachIndexed
                 val face = cos(turn)
                 val size = at.width / (76 * stage.dp) * (.7f + .3f * face)
-                letter(char, at.center.x, at.center.y + sin(turn) * at.height * .52f, size, size * face, palette.text.copy(alpha = face * face))
+                letter(char, at.center.x, at.center.y + sin(turn) * at.height * .52f, size, size * face, lerp(palette.text, palette.ink, motion.free.coerceIn(0f, 1f)).copy(alpha = face * face))
             }
         }
     }

@@ -1,7 +1,6 @@
 package app.cautley
 
 import android.appwidget.AppWidgetProviderInfo
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -57,7 +56,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -166,8 +165,12 @@ private fun ImageBitmap.bare(): Float? = runCatching {
 
 @Composable
 private fun Sample(name: String, info: AppWidgetProviderInfo, shelf: Shelf, widgets: Widgets, palette: Palette) {
-    val view = LocalView.current
-    val density = view.resources.displayMetrics.density
+    val density = LocalDensity.current.density
+    val feel = LocalFeel.current
+    fun add() {
+        feel.press()
+        widgets.add(info)
+    }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .95f else 1f, spring(.5f, 700f))
@@ -184,10 +187,7 @@ private fun Sample(name: String, info: AppWidgetProviderInfo, shelf: Shelf, widg
     val wide = (inner * shape.width / shape.height + 24).coerceIn(TALL, 300f)
     Column(
         Modifier.width(wide.dp).graphicsLayer { scaleX = scale; scaleY = scale }.semantics { contentDescription = "$name, ${shelf.name}" }
-            .clickable(source, null) {
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                widgets.add(info)
-            },
+            .clickable(source, null) { add() },
     ) {
         Box(Modifier.fillMaxWidth().height(TALL.dp).clip(RoundedCornerShape(28.dp)).background(if (lost) palette.text.copy(alpha = .86f) else palette.text.copy(alpha = .06f)), Alignment.Center) {
             if (live != null) {
@@ -197,7 +197,7 @@ private fun Sample(name: String, info: AppWidgetProviderInfo, shelf: Shelf, widg
                     Modifier.requiredSize(natural.width.dp, natural.height.dp).graphicsLayer { scaleX = fit; scaleY = fit }.clip(RoundedCornerShape((16 / fit).dp)),
                 )
                 // The preview is only to look at.
-                Box(Modifier.fillMaxSize().clickable(source, null) { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM); widgets.add(info) })
+                Box(Modifier.fillMaxSize().clickable(source, null) { add() })
             } else Canvas(Modifier.fillMaxSize().padding(12.dp)) {
                 if (picture == null) return@Canvas shelf.art()?.draw(this, center.x, center.y, 56 * density, palette) ?: Unit
                 val fit = min(size.width / picture.width, size.height / picture.height)

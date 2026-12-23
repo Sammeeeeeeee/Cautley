@@ -79,7 +79,7 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     set("box", stage.glass)
     set("rail", stage.rail)
     set("drop", stage.drop)
-    setFloatUniform("neck", lerp(52f, 1f, smooth(0f, .6f, motion.free)) * stage.dp)
+    setFloatUniform("neck", lerp(52f, 26f, motion.free.coerceIn(0f, 1f)) * stage.dp)
     setFloatUniform("shown", motion.out)
     setFloatUniform("photo", if (palette.photo) 1f else 0f)
     // What shows through the window cannot be blurred, so there the glass itself is milkier.

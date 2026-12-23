@@ -88,13 +88,12 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     fun slot(i: Int) = size.width / 2 - dockHalf + 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
     val touch get() = min(72 * dp, (dockWide - 76 * dp) / 3.8f)
 
-    /** The letters stay put when the rail slips away from under them. */
-    val lettersX get() = side(lerp(28f, 20f, motion.free) * dp - (1 - motion.out) * 70 * dp)
+    val lettersX get() = side(28 * dp - (1 - motion.out) * 70 * dp)
 
     /** The alphabet is the dock turned on its side. */
     val rail: Rect
         get() {
-            val x = side(28 * dp - (1 - motion.out) * 70 * dp - motion.free * 110 * dp)
+            val x = side(28 * dp - (1 - motion.out) * 70 * dp)
             val tall = (letters.size - 1) * gap / 2 + 22 * dp
             val wide = 17 * dp * (1 + motion.pulse * .06f)
             return Rect(x - wide, railY - tall, x + wide, railY + tall)
@@ -103,8 +102,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val drop: Rect
         get() {
             val grown = motion.lateOut(.05f).coerceAtLeast(0f)
-            val away = 28 * dp + (grown - 1) * 70 * dp + (64 + 10 * motion.free) * dp * grown
-            val size = 38 * dp * grown * (1 + motion.pulse * .13f + motion.free * .06f)
+            val away = 28 * dp + (grown - 1) * 70 * dp + 64 * dp * grown * (1 - motion.free)
+            val size = lerp(38f, 23f, motion.free) * dp * grown * (1 + motion.pulse * .13f)
             val rush = (abs(motion.dropSpeed) / (2600 * dp)).coerceAtMost(.2f)
             val half = Size(size * (1 - rush * .7f), size * (1 + rush))
             return Rect(Offset(side(away) - half.width, motion.drop - half.height), Size(half.width * 2, half.height * 2))
@@ -114,7 +113,13 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val gap get() = min(30 * dp, (dockY - 38 * dp - statusBar - 84 * dp) / max(letters.size - 1, 1))
 
     fun letterY(i: Int) = railY + (i - (letters.size - 1) / 2f) * gap
-    fun letterAt(y: Float) = ((y - letterY(0)) / gap).roundToInt().coerceIn(letters.indices)
+    /** The same, moved over for the drop when that is in line with them. */
+    fun letterAside(i: Int): Float {
+        val y = letterY(i)
+        val n = (y - motion.drop) / gap
+        return y + motion.free * 15 * dp * 2 * n / (1 + n * n)
+    }
+    fun letterAt(y: Float) = letters.indices.minBy { abs(letterAside(it) - y) }
 
     val floor get() = size.height - navigationBar - 24 * dp
 
@@ -126,6 +131,9 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
         val middle = letterY(letters.indexOf(letter).coerceAtLeast(0))
         return (middle - rows * row / 2).coerceIn(top, max(top, floor - rows * row))
     }
+
+    /** As tall as a widget may be made. */
+    val tallest get() = max(size.height * .44f, 212 * dp)
 
     /** How tall the thing on the dock's upper floor is. */
     var upper: () -> Float = { 0f }

@@ -146,7 +146,7 @@ val Title = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontS
 val Body = TextStyle(fontFamily = Text, fontSize = 18.sp, letterSpacing = (-.01).em)
 val Label = TextStyle(fontFamily = Text, fontSize = 15.sp)
 /** The number in a bubble on an icon. */
-val Count = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+val Number = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
 
 /** Characters in one style, each measured once. */
 class Glyphs(private val measurer: TextMeasurer, private val style: TextStyle) {
