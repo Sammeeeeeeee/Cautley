@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -240,7 +241,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, counti
     }
     // The last number stays in its bubble while the bubble goes.
     val counts = List(TOP) { i ->
-        val now = if (counting) apps.getOrNull(i)?.waiting ?: 0 else 0
+        val now by remember(apps, counting) { derivedStateOf { if (counting) apps.getOrNull(i)?.waiting ?: 0 else 0 } }
         val last = remember { mutableStateOf<TextLayoutResult?>(null) }
         if (now > 0) last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Count) }
         last to animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))

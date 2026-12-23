@@ -193,7 +193,7 @@ private fun Chevron(pager: PagerState, music: Music, stage: Stage, palette: Pale
     val side = lerp(if (loud) 32f else 0f, 54f, t) * dp * here
     if (side < 1) return@Canvas
     val shape = Path().apply { addRoundRect(RoundRect(Rect(at, side / 2), CornerRadius(side * .3f))) }
-    clipPath(shape) { translate(at.x - side / 2, at.y - side / 2) { cover(cover.image, Size(side, side)) } }
+    clipPath(shape) { translate(at.x - side / 2, at.y - side / 2) { cover(cover, Size(side, side)) } }
 }
 
 @Composable
