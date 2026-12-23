@@ -13,6 +13,7 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -34,12 +35,18 @@ class Visit {
     var arrivals by mutableIntStateOf(0)
     var leavings by mutableIntStateOf(0)
     var calls by mutableIntStateOf(0)
+    var forgets by mutableIntStateOf(0)
     /** Whether it was already in front when last asked for. */
     var already = false
     /** Something of the phone's own lies over it, such as the notification panel. */
     var covered by mutableStateOf(false)
     /** An app has been opened from here, and nobody has been back since. */
     var gone = false
+    /** The app was opened from the list or the alphabet, which stay as they were: going back leads there. Coming home does not. */
+    var kept = false
+    var deep = { false }
+    /** When it last came into view. */
+    var since = 0L
     /** Where an app's icon is on the home screen, if it has one there. */
     var where: (ComponentName) -> Rect? = { null }
 }
@@ -55,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private var unwatch = {}
     private var unhear = {}
     private var left = 0L
+    private var stopped = 0L
 
     private val clock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -72,12 +80,16 @@ class MainActivity : ComponentActivity() {
         unwatch = apps.watch(::load)
         lifecycleScope.launch { pictures.load(dark) }
         unhear = music.watch()
-        setContent { Launcher(apps, choices, pictures, music, widgets, visit) }
+        val feel = Feel(applicationContext)
+        setContent { CompositionLocalProvider(LocalFeel provides feel) { Launcher(apps, choices, pictures, music, widgets, visit) } }
     }
 
     override fun onStart() {
         super.onStart()
         visit.now = System.currentTimeMillis()
+        visit.since = SystemClock.uptimeMillis()
+        // After a while nobody remembers where they were.
+        if (visit.kept && SystemClock.elapsedRealtime() - stopped > MEMORY) visit.forgets++
         val ticks = IntentFilter(Intent.ACTION_TIME_TICK).apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
@@ -88,6 +100,7 @@ class MainActivity : ComponentActivity() {
         music.start()
         visit.arrivals++
         load()
+        if (music.allowed) lifecycleScope.launch { Notices.wake(applicationContext) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -110,6 +123,8 @@ class MainActivity : ComponentActivity() {
         unregisterReceiver(clock)
         widgets.stop()
         music.stop()
+        stopped = SystemClock.elapsedRealtime()
+        visit.kept = visit.gone && visit.deep()
         visit.leavings++
         val dark = dark
         BACKGROUND.launch { pictures.share(dark) }
@@ -145,6 +160,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val GESTURE = 1500
+        const val MEMORY = 120_000
         /** Outlives a home screen that Android rebuilds halfway through. */
         val BACKGROUND = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }

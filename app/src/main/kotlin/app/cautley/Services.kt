@@ -2,20 +2,30 @@ package app.cautley
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.UserHandle
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 /** Android tells only a service like this what is playing, and how many notifications each app has. It keeps the number and nothing else. */
 class Notices : NotificationListenerService() {
-    private val found = HashMap<String, Pair<String, Int>>()
+    private class Note(val owner: String, val group: String, val heads: Boolean, val number: Int)
+    private val found = HashMap<String, Note>()
+    /** With the phone's own badges off, only what an app says about each kind of notification counts. */
+    private var badges = true
 
     override fun onListenerConnected() {
+        bound = true
+        badges = runCatching { Settings.Secure.getInt(contentResolver, "notification_badging", 1) }.getOrDefault(1) != 0
         found.clear()
         runCatching { activeNotifications }.getOrNull()?.forEach(::note)
         tell()
@@ -32,27 +42,46 @@ class Notices : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        bound = false
         found.clear()
         tell()
     }
 
     private fun note(it: StatusBarNotification) {
         val rank = Ranking()
-        val counts = it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
-            currentRanking.getRanking(it.key, rank) && rank.canShowBadge()
-        if (counts) found[it.key] = owner(it.packageName, it.user) to it.notification.number.coerceAtLeast(1) else found -= it.key
+        val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)
+        val counts = it.isClearable && (!known || if (badges) rank.canShowBadge() else rank.channel?.canShowBadge() != false)
+        if (!counts) return Unit.also { _ -> found -= it.key }
+        val heads = it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        found[it.key] = Note(owner(it.packageName, it.user), it.groupKey, heads, it.notification.number.coerceAtLeast(1))
     }
 
     private fun tell() {
-        waiting = found.values.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
+        // The head of a group only counts if it came alone.
+        val groups = found.values.filter { !it.heads }.map(Note::group).toSet()
+        waiting = found.values.filter { !it.heads || it.group !in groups }.groupBy(Note::owner, Note::number).mapValues { it.value.sum() }
     }
 
     companion object {
         /** How many there are, by [owner]. */
         var waiting by mutableStateOf(emptyMap<String, Int>())
             private set
+        private var bound = false
+        private var shaken = false
 
         fun owner(app: String, user: UserHandle) = app + user.hashCode()
+
+        /** After an update Android may leave a listener it still allows without a connection. Off and on again brings it back. */
+        suspend fun wake(context: Context) {
+            delay(3000)
+            if (bound || shaken) return
+            shaken = true
+            val name = ComponentName(context, Notices::class.java)
+            requestRebind(name)
+            delay(4000)
+            if (!bound) for (state in listOf(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.COMPONENT_ENABLED_STATE_ENABLED))
+                context.packageManager.setComponentEnabledSetting(name, state, PackageManager.DONT_KILL_APP)
+        }
     }
 }
 

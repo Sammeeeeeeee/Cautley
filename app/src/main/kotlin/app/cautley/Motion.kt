@@ -2,6 +2,7 @@ package app.cautley
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +37,7 @@ class Motion(private val scope: CoroutineScope) {
     private val hold = Animatable(0f)
     private val page = Animatable(0f)
     private val looks = Animatable(0f)
+    private val tools = Animatable(0f)
 
     val open get() = list.value
     val out get() = edge.value
@@ -46,7 +48,7 @@ class Motion(private val scope: CoroutineScope) {
     val reel get() = wheel.value
     /** Kicked by every new letter, then rings out. */
     val pulse get() = beat.value
-    /** 0 while the drop hangs off the rail, 1 once it has let go. */
+    /** 0 while the drop hangs off the rail, 1 once it is back in line with the letters. */
     val free get() = loose.value
     /** The search bar gathers into a bubble at 1, and is below the screen when [sunk] is 1. */
     val gathered get() = shrunk.value
@@ -63,6 +65,8 @@ class Motion(private val scope: CoroutineScope) {
     val settings get() = page.value
     /** How far the dock's upper floor is up, for changing the clock. */
     val look get() = looks.value
+    /** 1 while a widget is being changed. */
+    val edit get() = tools.value
 
     var listOpen by mutableStateOf(false)
         private set
@@ -145,6 +149,10 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { hold.animateTo(if (open) 1f else 0f, spring(if (open) .68f else 1f, if (open) 420f else 900f)) }
     }
 
+    fun moveEdit(open: Boolean) {
+        scope.launch { tools.animateTo(if (open) 1f else 0f, spring(if (open) .5f else .9f, 380f)) }
+    }
+
     fun moveSettings(open: Boolean) {
         settingsOpen = open
         scope.launch { page.animateTo(if (open) 1f else 0f, spring(.86f, 260f)) }
@@ -173,11 +181,14 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { list.snapTo(at) }
     }
 
+    /** Whether the sheet would open if the finger let go of it here. */
+    val past get() = hand > if (listOpen) .85f else .15f
+
     fun settle(velocity: Float) = move(
         when {
             velocity > .7f -> true
             velocity < -.7f -> false
-            else -> hand > if (listOpen) .85f else .15f
+            else -> past
         },
         velocity,
     )
@@ -220,7 +231,7 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { held.animateTo(0f, spring(1f, 300f)) }
     }
 
-    val lettersOpen get() = letter != null
+    val lettersOpen by derivedStateOf { letter != null }
 
     fun showLetters(side: Int) {
         this.side = side
@@ -242,9 +253,9 @@ class Motion(private val scope: CoroutineScope) {
         kick(26f)
     }
 
-    /** The finger has left the letters: the drop's neck snaps and the rail slips away. */
+    /** The finger has left the letters: the drop falls back into the rail, which bulges round it. */
     fun letGo() {
-        scope.launch { loose.animateTo(1f, spring(.48f, 170f)) }
+        scope.launch { loose.animateTo(1f, spring(.56f, 260f)) }
         kick(-34f)
     }
 
@@ -257,6 +268,16 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { edge.animateTo(0f, spring(.8f, 260f)) }
     }
 
+    suspend fun shutCard() {
+        cardOpen = false
+        stack.snapTo(0f)
+    }
+
+    suspend fun shutMenu() {
+        menuOpen = false
+        hold.snapTo(0f)
+    }
+
     suspend fun reset() {
         listOpen = false
         tucked = false
@@ -267,10 +288,9 @@ class Motion(private val scope: CoroutineScope) {
         edge.snapTo(0f)
         order.snapTo(0f)
         held.snapTo(0f)
-        menuOpen = false
-        hold.snapTo(0f)
         lookOpen = false
         looks.snapTo(0f)
+        shutMenu()
     }
 }
 

@@ -110,6 +110,8 @@ class Pictures(private val context: Context) {
         if (now == seen) return@withContext
         seen = now
         val photo = if (readable && manager.wallpaperInfo == null) runCatching { manager.drawable?.toBitmap() }.getOrNull() else null
+        // Android would hold on to all of it for as long as we run.
+        manager.forgetLoadedWallpaper()
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
             val main = listOfNotNull(it.primaryColor, it.secondaryColor, it.tertiaryColor).map { Color(it.toArgb()) }
             val (ink, veil) = stand(main, dark)
@@ -138,7 +140,7 @@ class Pictures(private val context: Context) {
     /** Takes one that came with the launcher. Those that are drawn bring another for dark mode. */
     suspend fun choose(wall: Wall, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.Default) {
         val names = if (dark) listOf("night") else if (wall.photo == 0) listOf("late", "day") else listOf("day")
-        val made = names.map { it to wall.paint(context, it != "day", width, height) }
+        val made = runCatching { names.map { it to wall.paint(context, it != "day", width, height) } }.getOrNull() ?: return@withContext
         // By now somebody may have moved on to the next.
         ensureActive()
         came(dark, wall)
@@ -233,8 +235,12 @@ class Pictures(private val context: Context) {
             return behind.map { Color(under(it.red), under(it.green), under(it.blue)).luminance() }
                 .map { (max(it, ink) + .05f) / (min(it, ink) + .05f) }.sorted()[behind.size / 5]
         }
-        val dark = clear(true, 0f) * (if (night) 1.4f else 1f) > clear(false, 0f)
-        return dark to (0..9).map { it * .05f }.let { all -> all.firstOrNull { clear(dark, it) >= 2.2f } ?: all.last() }
+        fun veil(dark: Boolean) = (0..14).map { it * .05f }.firstOrNull { clear(dark, it) >= 2.2f } ?: 1f
+        val light = veil(false)
+        val deep = veil(true)
+        // The less it has to be covered up, the better.
+        val dark = if (deep == light) clear(true, 0f) * (if (night) 1.4f else 1f) > clear(false, 0f) else deep - (if (night) .1f else 0f) < light
+        return dark to (if (dark) deep else light).coerceAtMost(.45f)
     }
 
     private fun picture(photo: Bitmap, night: Boolean): Picture {
@@ -245,8 +251,10 @@ class Pictures(private val context: Context) {
         val (dark, veil) = stand(behind, night)
         val shade = Paint().apply { color = (if (dark) Color.Black else Color.White).copy(alpha = veil).toArgb() }
         fun Bitmap.veiled() = if (veil == 0f) this else copy(Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawPaint(shade) }
+        // Straight to where the screen is drawn from. Otherwise the first frame has to take it there, and there are two of it.
+        val sharp = photo.veiled().run { copy(Bitmap.Config.HARDWARE, false) ?: this }
         val accent = accent(WallpaperColors.fromBitmap(photo))
-        return Picture(photo.veiled().asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue))
+        return Picture(sharp.asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue))
     }
 }
 

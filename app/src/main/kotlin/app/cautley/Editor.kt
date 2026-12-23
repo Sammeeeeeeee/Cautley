@@ -2,7 +2,6 @@ package app.cautley
 
 import android.graphics.Matrix
 import android.graphics.Path
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -55,7 +54,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -84,13 +82,13 @@ private class Option(val says: String, val on: Boolean, val able: Boolean = true
 @Composable
 fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, wallpaper: () -> Unit) {
     val context = LocalContext.current
-    val view = LocalView.current
+    val feel = LocalFeel.current
     val dp = stage.dp
     var tab by remember { mutableStateOf(Tab.Layout) }
     var sliding by remember { mutableStateOf(false) }
     var told by remember { mutableStateOf("" to 0) }
     fun tell(why: String) {
-        view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+        feel.turn(false)
         told = why to told.second + 1
     }
 
@@ -175,7 +173,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                                 selected = it.on
                             }
                             .clickable(null, null, role = Role.RadioButton) {
-                                if (it.able) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                if (it.able) feel.press()
                                 it.choose()
                             },
                     ) {
@@ -204,7 +202,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         val letters = remember { measurer.measure("Aa", TextStyle(fontFamily = Body.fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)) }
         Place(i, it.says, stage, Modifier.semantics { selected = it == tab }, {
             if (!able) return@Place tell("This clock has no digits")
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            feel.press()
             sliding = false
             tab = it
         }) {
@@ -222,7 +220,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         }
     }
     Place(PLACES - 1, "Wallpaper", stage, Modifier, {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        feel.press()
         wallpaper()
     }) { landscape(palette.quiet) }
     Finish(stage, palette)
@@ -244,9 +242,9 @@ fun Shelf(stage: Stage, content: @Composable () -> Unit) = Box(
 
 @Composable
 fun Finish(stage: Stage, palette: Palette) {
-    val view = LocalView.current
+    val feel = LocalFeel.current
     Place(PLACES, "Done", stage, Modifier, {
-        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        feel.land()
         stage.motion.moveLook(false)
     }) {
         val r = 8 * density
@@ -329,7 +327,7 @@ fun Told(what: String, times: Int, stage: Stage) {
 /** Every colour the clock can have, one after another. */
 @Composable
 private fun Slider(hue: Float, colours: List<Color>, modifier: Modifier, choose: (Float) -> Unit) {
-    val view = LocalView.current
+    val feel = LocalFeel.current
     val at by animateFloatAsState(hue / 360, spring(.8f, 1200f, .0005f))
     Canvas(
         modifier.fillMaxHeight().padding(start = 6.dp, end = 12.dp).semantics { contentDescription = "Colour" }
@@ -338,7 +336,7 @@ private fun Slider(hue: Float, colours: List<Color>, modifier: Modifier, choose:
                 var last = hue
                 fun follow(x: Float) {
                     val to = ((x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f) * 360
-                    if ((to / 30).toInt() != (last / 30).toInt()) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if ((to / 30).toInt() != (last / 30).toInt()) feel.step()
                     if (kotlin.math.abs(to - last) < 1.5f && to > 0 && to < 360) return
                     last = to
                     choose(to)

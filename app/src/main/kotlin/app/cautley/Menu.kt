@@ -138,12 +138,18 @@ fun Menu(
 }
 
 @Composable
-private fun RowScope.Act(name: String, palette: Palette, sign: DrawScope.(Color) -> Unit, act: () -> Unit) = Column(
-    Modifier.weight(1f).fillMaxHeight().clickable(null, null, onClick = act),
-    Arrangement.Center, Alignment.CenterHorizontally,
-) {
-    Canvas(Modifier.size(22.dp)) { sign(palette.text) }
-    BasicText(name, Modifier.padding(top = 6.dp), Count.copy(color = palette.text, fontWeight = FontWeight.Normal), softWrap = false, maxLines = 1)
+fun RowScope.Act(name: String, palette: Palette, sign: DrawScope.(Color) -> Unit, act: () -> Unit) {
+    val feel = LocalFeel.current
+    Column(
+        Modifier.weight(1f).fillMaxHeight().clickable(null, null) {
+            feel.press()
+            act()
+        },
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(22.dp)) { sign(palette.text) }
+        BasicText(name, Modifier.padding(top = 6.dp), Number.copy(color = palette.text, fontWeight = FontWeight.Normal), softWrap = false, maxLines = 1)
+    }
 }
 
 private fun DrawScope.star(colour: Color, full: Boolean) {
@@ -195,7 +201,7 @@ private fun DrawScope.box(colour: Color) {
     drawLine(colour, Offset(wide * .4f, wide * .58f), Offset(wide * .6f, wide * .58f), line, StrokeCap.Round)
 }
 
-private fun DrawScope.bin(colour: Color) {
+fun DrawScope.bin(colour: Color) {
     val wide = size.width
     val line = wide * LINE
     fun at(x: Float, y: Float) = Offset(x * wide, y * wide)

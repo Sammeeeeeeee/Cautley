@@ -60,7 +60,44 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     fun available() = asked?.getAppWidgetProviderInfo(activity)?.let(::listOf) ?: manager.installedProviders
         .filter { it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0 }
 
-    fun tall(id: Int) = choices.widgets[id] ?: 0
+    /** The one being changed, and where a finger has its top edge. */
+    var editing by mutableStateOf<Int?>(null)
+        private set
+    /** The same, and still that one while its tools go away. */
+    var edited by mutableStateOf<Int?>(null)
+        private set
+    private var pulled by mutableStateOf<Float?>(null)
+
+    fun edit(id: Int?) {
+        settle()
+        editing = id
+        if (id != null) edited = id
+    }
+
+    fun tall(id: Int) = pulled?.takeIf { id == editing } ?: kept(id)
+    fun kept(id: Int) = (choices.widgets[id] ?: 0).toFloat()
+
+    fun pull(tall: Float) {
+        pulled = tall
+    }
+
+    fun settle() {
+        val id = editing ?: return
+        choices.widgets += id to (pulled ?: return).roundToInt()
+        pulled = null
+    }
+
+    /** One place to the left or the right in the stack. */
+    fun move(id: Int, by: Int) {
+        val all = choices.widgets.toList().toMutableList()
+        val at = all.indexOfFirst { it.first == id }
+        if (at + by !in all.indices) return
+        all.add(at + by, all.removeAt(at))
+        choices.widgets = all.toMap()
+    }
+
+    fun mayChange(id: Int) = info(id)?.let { it.configure != null && it.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0 } == true
+    fun change(id: Int) = runCatching { host.startAppWidgetConfigureActivityForResult(activity, id, 0, CHANGE, null) }
 
     /** How many places it takes on an ordinary home screen. */
     fun cells(info: AppWidgetProviderInfo): Pair<Int, Int> {
@@ -102,14 +139,18 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
 
     /** In Cautley's colours and straight on the glass, if the widget allows it. */
-    fun view(id: Int, width: Float, palette: Palette): View {
+    fun view(id: Int, palette: Palette): View {
         val info = info(id) ?: return View(activity)
         return (host.createView(activity, id, info) as Bare).apply {
             setPadding(0, 0, 0, 0)
             dress(palette)
             settle()
-            updateAppWidgetSize(Bundle(), listOf(SizeF(width, tall(id).toFloat())))
         }
+    }
+
+    /** Tells the app how much room its widget has, so that it can show more or less. */
+    fun fit(view: View, width: Float, tall: Float) {
+        (view as? AppWidgetHostView)?.updateAppWidgetSize(Bundle(), listOf(SizeF(width, tall)))
     }
 
     /** The names Android gives the colours it takes from the wallpaper, filled from ours instead. */
@@ -159,17 +200,16 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
 
     fun remove(id: Int) {
+        if (editing == id) edit(null)
         host.deleteAppWidgetId(id)
         choices.widgets -= id
     }
 
-    fun resize(id: Int, tall: Int) {
-        choices.widgets += id to tall
-    }
-
     companion object {
         private const val SET_UP = 7
-        val SIZES = listOf(64, 128, 212)
+        private const val CHANGE = 8
+        /** How tall a new one may be, in dp. A finger can choose any other height. */
+        private val SIZES = listOf(64, 128, 212)
 
         /** A widget another app wants to add here, until it is added or the page is closed. */
         var asked by mutableStateOf<LauncherApps.PinItemRequest?>(null)

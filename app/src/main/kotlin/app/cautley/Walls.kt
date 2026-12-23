@@ -6,10 +6,6 @@ import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RuntimeShader
-import android.view.HapticFeedbackConstants
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.RawRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,13 +27,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +53,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,52 +64,50 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 import android.graphics.Picture as Recording
 
-enum class Kind { Subjects, Photos, Space, Art, Abstract, Colour, Minimal }
+enum class Style { Subjects, Photos, Space, Art, Abstract, Colour, Minimal }
 
 /**
  * The wallpapers that come with the launcher. A [photo] can have a [shape] for the clock to go behind.
  * The last ones are not photos but little programs, which draw one for the light and one for the dark.
  */
-enum class Wall(val says: String, val by: String, val kind: Kind, @RawRes val photo: Int = 0, @RawRes val shape: Int = 0, val code: String = "", val shaped: Boolean = shape != 0) {
-    Hatteras("Cape Hatteras", HIGHSMITH, Kind.Subjects, R.raw.hatteras, R.raw.hatteras_shape),
-    Moon("Supermoon", "Jordan Salkin, NASA", Kind.Subjects, R.raw.moon, R.raw.moon_shape),
-    Horse("Horse, Tang dynasty", CLEVELAND, Kind.Subjects, R.raw.horse, R.raw.horse_shape),
-    Saguaro("Saguaro", HIGHSMITH, Kind.Subjects, R.raw.saguaro, R.raw.saguaro_shape),
-    Bobcat("Bobcat", "Carla Thomas, NASA", Kind.Subjects, R.raw.bobcat, R.raw.bobcat_shape),
-    Head("Idealized Head", CLEVELAND, Kind.Subjects, R.raw.head, R.raw.head_shape),
-    Liberty("Statue of Liberty", HIGHSMITH, Kind.Subjects, R.raw.liberty, R.raw.liberty_shape),
-    Longhorn("Longhorn", HIGHSMITH, Kind.Subjects, R.raw.longhorn, R.raw.longhorn_shape),
-    Ibis("Ibis Eating a Lizard", CLEVELAND, Kind.Subjects, R.raw.ibis, R.raw.ibis_shape),
-    Sierra("Sierra Nevada", HIGHSMITH, Kind.Photos, R.raw.sierra, R.raw.sierra_shape),
-    Dune("Dune", HIGHSMITH, Kind.Photos, R.raw.dune, R.raw.dune_shape),
-    Redwoods("Redwoods", HIGHSMITH, Kind.Photos, R.raw.redwoods),
-    Neon("Pink Champagne", HIGHSMITH, Kind.Photos, R.raw.neon),
-    Aurora("Aurora", NASA, Kind.Space, R.raw.aurora),
-    Cities("Cities at night", NASA, Kind.Space, R.raw.cities),
-    Desert("Desert from orbit", NASA, Kind.Space, R.raw.desert),
-    Andromeda("Andromeda", NASA, Kind.Space, R.raw.andromeda),
-    Nebula("Nebula", NASA, Kind.Space, R.raw.nebula),
-    Fuji("South Wind, Clear Sky, Hokusai", CLEVELAND, Kind.Art, R.raw.fuji),
-    Rain("Sudden Shower, Hiroshige", CLEVELAND, Kind.Art, R.raw.rain),
-    Thief("Strawberry Thief, Morris", CLEVELAND, Kind.Art, R.raw.thief),
-    Flowers("Vase of Flowers, Redon", CLEVELAND, Kind.Art, R.raw.flowers),
-    Plums("Plums", CLEVELAND, Kind.Art, R.raw.plums),
-    Silk("Silk", "Cautley", Kind.Abstract, code = SILK_CODE),
-    Lines("Lines", "Cautley", Kind.Abstract, code = LINES_CODE),
-    Tiles("Tiles", "Cautley", Kind.Abstract, code = TILES_CODE),
-    Dusk("Dusk", "Cautley", Kind.Colour, code = DUSK_CODE),
-    Bands("Bands", "Cautley", Kind.Colour, code = BANDS_CODE),
-    Reeds("Reeds", "Cautley", Kind.Colour, code = REEDS_CODE),
-    Dunes("Dunes", "Cautley", Kind.Minimal, code = DUNES_CODE, shaped = true),
-    Sun("Sun", "Cautley", Kind.Minimal, code = SUN_CODE, shaped = true),
-    Fold("Fold", "Cautley", Kind.Minimal, code = FOLD_CODE);
+enum class Wall(val says: String, val by: String, val kind: Style, @RawRes val photo: Int = 0, @RawRes val shape: Int = 0, val code: String = "", val shaped: Boolean = shape != 0) {
+    Hatteras("Cape Hatteras", HIGHSMITH, Style.Subjects, R.raw.hatteras, R.raw.hatteras_shape),
+    Moon("Supermoon", "Jordan Salkin, NASA", Style.Subjects, R.raw.moon, R.raw.moon_shape),
+    Horse("Horse, Tang dynasty", CLEVELAND, Style.Subjects, R.raw.horse, R.raw.horse_shape),
+    Saguaro("Saguaro", HIGHSMITH, Style.Subjects, R.raw.saguaro, R.raw.saguaro_shape),
+    Bobcat("Bobcat", "Carla Thomas, NASA", Style.Subjects, R.raw.bobcat, R.raw.bobcat_shape),
+    Head("Idealized Head", CLEVELAND, Style.Subjects, R.raw.head, R.raw.head_shape),
+    Liberty("Statue of Liberty", HIGHSMITH, Style.Subjects, R.raw.liberty, R.raw.liberty_shape),
+    Longhorn("Longhorn", HIGHSMITH, Style.Subjects, R.raw.longhorn, R.raw.longhorn_shape),
+    Ibis("Ibis Eating a Lizard", CLEVELAND, Style.Subjects, R.raw.ibis, R.raw.ibis_shape),
+    Sierra("Sierra Nevada", HIGHSMITH, Style.Photos, R.raw.sierra, R.raw.sierra_shape),
+    Dune("Dune", HIGHSMITH, Style.Photos, R.raw.dune, R.raw.dune_shape),
+    Redwoods("Redwoods", HIGHSMITH, Style.Photos, R.raw.redwoods),
+    Neon("Pink Champagne", HIGHSMITH, Style.Photos, R.raw.neon),
+    Aurora("Aurora", NASA, Style.Space, R.raw.aurora),
+    Cities("Cities at night", NASA, Style.Space, R.raw.cities),
+    Desert("Desert from orbit", NASA, Style.Space, R.raw.desert),
+    Andromeda("Andromeda", "NASA/JPL-Caltech", Style.Space, R.raw.andromeda),
+    Nebula("Nebula", "NASA/JPL-Caltech/University of Colorado", Style.Space, R.raw.nebula),
+    Fuji("South Wind, Clear Sky, Hokusai", CLEVELAND, Style.Art, R.raw.fuji),
+    Rain("Sudden Shower, Hiroshige", CLEVELAND, Style.Art, R.raw.rain),
+    Thief("Strawberry Thief, Morris", CLEVELAND, Style.Art, R.raw.thief),
+    Flowers("Vase of Flowers, Redon", CLEVELAND, Style.Art, R.raw.flowers),
+    Plums("Plums, Brookshaw", CLEVELAND, Style.Art, R.raw.plums),
+    Silk("Silk", "Cautley", Style.Abstract, code = SILK_CODE),
+    Lines("Lines", "Cautley", Style.Abstract, code = LINES_CODE),
+    Tiles("Tiles", "Cautley", Style.Abstract, code = TILES_CODE),
+    Dusk("Dusk", "Cautley", Style.Colour, code = DUSK_CODE),
+    Bands("Bands", "Cautley", Style.Colour, code = BANDS_CODE),
+    Reeds("Reeds", "Cautley", Style.Colour, code = REEDS_CODE),
+    Dunes("Dunes", "Cautley", Style.Minimal, code = DUNES_CODE, shaped = true),
+    Sun("Sun", "Cautley", Style.Minimal, code = SUN_CODE, shaped = true),
+    Fold("Fold", "Cautley", Style.Minimal, code = FOLD_CODE);
 
     /** At this size, and what of it the clock can go behind. */
     fun paint(context: Context, dark: Boolean, width: Int, height: Int): Pair<Bitmap, Subject?> {
@@ -154,24 +145,16 @@ fun middle(source: ImageDecoder.Source, width: Int, height: Int) = ImageDecoder.
 /** Changes the wallpaper, or with [dark] the one for dark mode, in the same place where the clock is changed. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Walls(dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, palette: Palette, night: Boolean, clock: () -> Unit) {
+fun Walls(
+    dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, palette: Palette, night: Boolean,
+    choose: (Wall) -> Unit, own: () -> Unit, clock: () -> Unit,
+) {
     val context = LocalContext.current
-    val view = LocalView.current
-    val scope = rememberCoroutineScope()
+    val feel = LocalFeel.current
     val dp = stage.dp
-    val wide = stage.size.width.toInt()
-    val tall = stage.size.height.toInt()
-    var kind by remember(dark) { mutableStateOf(pictures.wall(dark)?.kind ?: Kind.Subjects) }
+    var kind by remember(dark) { mutableStateOf(pictures.wall(dark)?.kind ?: Style.Subjects) }
     var told by remember { mutableStateOf("" to 0) }
-    var hanging by remember { mutableStateOf<Job?>(null) }
-    val own = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) scope.launch { pictures.choose(it, dark, wide, tall) } }
     val small by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { ImageBitmap.imageResource(context.resources, R.drawable.walls) } }
-    fun choose(wall: Wall) {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        if (kind == Kind.Subjects) choices.behind = true
-        hanging?.cancel()
-        hanging = scope.launch { pictures.choose(wall, dark, wide, tall) }
-    }
 
     Shelf(stage) {
         key(kind) {
@@ -185,7 +168,7 @@ fun Walls(dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, pal
                 }
                 Canvas(
                     Modifier.arrive(0).semantics { contentDescription = "Your own photo" }
-                        .clickable(null, null) { own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                        .clickable(null, null, onClick = own),
                 ) {
                     val arm = 7 * density
                     drawRoundRect(palette.text, center - Offset(21 * density, 19.5f * density), Size(42 * density, 42 * density), CornerRadius(13 * density), alpha = .12f)
@@ -198,7 +181,11 @@ fun Walls(dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, pal
                     Canvas(
                         Modifier.arrive(i + 1)
                             .semantics { contentDescription = wall.says; selected = pictures.wall(dark) == wall }
-                            .combinedClickable(null, null, role = Role.RadioButton, onLongClick = { told = "${wall.says}, ${wall.by}" to told.second + 1 }) { choose(wall) },
+                            .combinedClickable(null, null, role = Role.RadioButton, onLongClick = { told = "${wall.says}, ${wall.by}" to told.second + 1 }) {
+                                feel.press()
+                                if (kind == Style.Subjects) choices.behind = true
+                                choose(wall)
+                            },
                     ) {
                         val at = center + Offset(0f, 1.5f * density)
                         val side = (42 - 4 * on) * density
@@ -244,12 +231,12 @@ fun Walls(dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, pal
             .horizontalScroll(scroll).padding(start = 12.dp, end = 4.dp),
         Arrangement.Start, Alignment.CenterVertically,
     ) {
-        for (it in Kind.entries) {
+        for (it in Style.entries) {
             val on by animateFloatAsState(if (it == kind) 1f else 0f, spring(.8f, 600f))
             BasicText(
                 it.name,
                 Modifier.semantics { selected = it == kind }.clickable(null, null, role = Role.Tab) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    feel.press()
                     kind = it
                 }.padding(horizontal = 8.dp, vertical = 16.dp),
                 Body.copy(fontWeight = FontWeight.SemiBold), color = { lerp(palette.quiet, palette.ink, on.coerceIn(0f, 1f)) },
@@ -257,7 +244,7 @@ fun Walls(dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, pal
         }
     }
     Place(PLACES - 1, "Clock", stage, Modifier, {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        feel.press()
         clock()
     }) { clock(palette.quiet) }
     Finish(stage, palette)
@@ -269,7 +256,7 @@ private const val CLEVELAND = "Cleveland Museum of Art"
 private const val NASA = "NASA"
 
 /** What they all have in common: [ok] is a colour by lightness, strength and hue, u the place seen from the top left where the screen is 1 wide, c the colour and front whether it stands in front of the clock. */
-private const val START = """
+const val START = """
 uniform float2 size;
 uniform float dark;
 uniform float only;
@@ -310,7 +297,7 @@ half4 main(float2 p){
     float3 c=float3(0.0);
     float front=0.0;
 """
-private const val END = """
+const val END = """
     if (only > 0.5) return half4(half3(half(front)), 1.0);
     // A little grain, or the smooth parts would show steps.
     c = lit(c) + (rnd(p + .5) - .5) / 170.0;

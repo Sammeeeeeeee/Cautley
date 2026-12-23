@@ -1,10 +1,8 @@
 package app.cautley
 
 import android.app.NotificationManager
-import android.app.WallpaperColors
 import android.content.ComponentName
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -20,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
@@ -33,7 +30,6 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class Cover(val image: ImageBitmap, val accent: Color)
 class Track(val title: String, val artist: String, val length: Long, val from: String)
 
 /** Whatever is playing on the phone, whichever app plays it. Listens only while the home screen shows. */
@@ -50,7 +46,7 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
         private set
     var track by mutableStateOf<Track?>(null)
         private set
-    var cover by mutableStateOf<Cover?>(null)
+    var cover by mutableStateOf<ImageBitmap?>(null)
         private set
     val playing get() = state?.state in PLAYING
     /** Whether [track] can be controlled, or is only what was playing last. */
@@ -136,18 +132,15 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     /** What was playing last. Play starts it again. */
     private fun last() = prefs.getString("track", null)?.split('\n')?.takeIf { it.size == 3 }?.let { Track(it[0], it[1], 0, it[2]) }
 
-    private fun picture(song: MediaMetadata): Cover? = runCatching {
+    private fun picture(song: MediaMetadata): ImageBitmap? = runCatching {
         val image = song.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: song.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: song.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             ?: (song.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: song.getString(MediaMetadata.METADATA_KEY_ART_URI))
                 ?.let { ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, Uri.parse(it))) }
             ?: return null
-        val soft = if (image.config == Bitmap.Config.HARDWARE) image.copy(Bitmap.Config.ARGB_8888, false) else image
-        val side = 360f / max(1, minOf(soft.width, soft.height))
-        val small = if (side < 1) soft.scale((soft.width * side).roundToInt(), (soft.height * side).roundToInt()) else soft
-        val colours = WallpaperColors.fromBitmap(small).run { listOfNotNull(primaryColor, secondaryColor, tertiaryColor) }.map { it.toArgb() }
-        Cover(small.asImageBitmap(), Color(colours.firstOrNull { Lab(it).chroma > .06f } ?: colours[0]))
+        val side = 360f / max(1, minOf(image.width, image.height))
+        (if (side < 1) image.scale((image.width * side).roundToInt(), (image.height * side).roundToInt()) else image).asImageBitmap()
     }.getOrNull()
 
     /** How far through the song, right now. */

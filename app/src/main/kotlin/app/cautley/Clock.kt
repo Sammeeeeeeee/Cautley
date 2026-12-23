@@ -147,12 +147,20 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, de
     val shade = remember { Path() }
     // The number is punched into the biggest figure there is, the last of them if there are more.
     val target = form.places.filter { it.slot < 6 }.maxWithOrNull(compareBy({ it.size }, { it.slot }))
-    val spot = remember(target, cut, seconds) {
+    val over = picture?.subject?.takeIf { choices.behind && target?.line in depth.lines }
+    val spot = remember(target, cut, seconds, over) {
         if (target == null || seconds != Seconds.Punched || drawn(target.says, hands) != null) null else roomiest(
             Path().apply { cut[target.says].let { set(it.path); offset(-(it.left + it.right) / 2, 0f) } },
             // What is behind the dock is no place for it.
             if (target.at.y > -40 * stage.dp) -40 * stage.dp / target.size else 0f,
             (2 * small.wide + .05f) / small.cap,
+            over?.shape,
+            over?.on(stage.size.width, stage.size.height, picture.sharp!!.run { Size(width.toFloat(), height.toFloat()) })?.let {
+                val foot = stage.dockY - 8 * stage.dp
+                val fits = if (face == Face.Corner) 1f else stage.fits(foot)
+                it.offset(-stage.size.width / 2 - target.at.x * fits, -foot - target.at.y * fits)
+                RectF(it.left / fits / target.size, it.top / fits / target.size, it.right / fits / target.size, it.bottom / fits / target.size)
+            },
         )
     }
     Canvas(Modifier.fillMaxSize()) {

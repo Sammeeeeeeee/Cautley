@@ -2,6 +2,7 @@ package app.cautley
 
 import android.content.Context
 import android.content.pm.LauncherActivityInfo
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -33,6 +34,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -49,7 +51,8 @@ private const val THIN = "thin"
 /** A picture from a pack, chosen by hand for one app. */
 data class Chosen(val pack: String, val picture: String)
 
-private const val SIZE = 160
+/** As many pixels as an icon covers in a list, so that it stays sharp on the finest screens. */
+private val SIZE = max(160, (ICON * Resources.getSystem().displayMetrics.density).roundToInt())
 
 /** An app's icon in one style. A shape has colours to be drawn in; a picture is drawn as it is. */
 class Art(val image: ImageBitmap, private val style: String, private val tone: Tone, val plate: Tint) {
@@ -136,7 +139,7 @@ class Icons(private val context: Context) {
     fun art(info: LauncherActivityInfo, style: String, chosen: Chosen? = null): Art {
         val icon = info.getIcon(0)
         val whole = whole(icon)
-        val tone = tone(whole)
+        val tone = if (style == OWN || style == TILE) tone(whole) else Tone(0f, 0f)
         val plate = plate(whole)
         val own = chosen?.let { pack(it.pack)?.picture(it.picture) }
         if (own != null) return if (style in SHAPES) Art(singleColour(own), style, tone(asDrawn(own)), plate) else packed(asDrawn(own), tone, plate)
@@ -147,7 +150,7 @@ class Icons(private val context: Context) {
         }
     }
 
-    fun sample(pack: String): Art = whole(context.packageManager.getApplicationIcon(pack)).let { Art(it.asImageBitmap(), REAL, tone(it), plate(it)) }
+    fun sample(pack: String): Art = whole(context.packageManager.getApplicationIcon(pack)).let { Art(it.asImageBitmap(), REAL, Tone(0f, 0f), plate(it)) }
 
     /** The app's own icon, cut to one shape. An old icon that is a plate already grows to fill it. A bare logo gets a pale one. */
     private fun whole(icon: Drawable): Bitmap {
@@ -298,7 +301,7 @@ private fun fit(alpha: FloatArray): ImageBitmap {
         top = min(top, i / SIZE)
         bottom = max(bottom, i / SIZE + 1)
     }
-    if (right <= left) return createBitmap(SIZE, SIZE).asImageBitmap()
+    if (right <= left) return createBitmap(SIZE, SIZE, Bitmap.Config.ALPHA_8).asImageBitmap()
     val w = (right - left).toFloat()
     val h = (bottom - top).toFloat()
     val scale = min(SIZE / max(w, h), .88f * SIZE / sqrt(w * h))
@@ -306,11 +309,12 @@ private fun fit(alpha: FloatArray): ImageBitmap {
         IntArray(alpha.size) { Color.argb((alpha[it] * 255).toInt(), 255, 255, 255) },
         SIZE, SIZE, Bitmap.Config.ARGB_8888,
     )
-    return draw {
+    // It has no colour of its own, so a quarter of the memory will do.
+    return draw(Bitmap.Config.ALPHA_8) {
         val target = RectF(0f, 0f, w * scale, h * scale)
         target.offset((SIZE - target.width()) / 2, (SIZE - target.height()) / 2)
         drawBitmap(shape, Rect(left, top, right, bottom), target, Paint(Paint.FILTER_BITMAP_FLAG))
     }.asImageBitmap()
 }
 
-private inline fun draw(block: Canvas.() -> Unit): Bitmap = createBitmap(SIZE, SIZE).also { Canvas(it).block() }
+private inline fun draw(config: Bitmap.Config = Bitmap.Config.ARGB_8888, block: Canvas.() -> Unit): Bitmap = createBitmap(SIZE, SIZE, config).also { Canvas(it).block() }

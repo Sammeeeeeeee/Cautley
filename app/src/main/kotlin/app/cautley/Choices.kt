@@ -3,6 +3,7 @@ package app.cautley
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import kotlin.properties.ReadWriteProperty
@@ -28,31 +29,24 @@ class Choices(context: Context) {
     var behind by flag("behind", false)
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
-    private var unseen by text("hidden", "")
-    private var changed by text("icons", "")
-    private var pinned by text("favourites", "")
-    private var stacked by text("widgets", "")
-
-    var favourites: List<String>
-        get() = pinned.split('\n').filter(String::isNotEmpty)
-        set(value) { pinned = value.joinToString("\n") }
-
-    var hidden: Set<String>
-        get() = unseen.lines().filter(String::isNotEmpty).toSet()
-        set(value) { unseen = value.joinToString("\n") }
+    var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
+    var hidden by text("hidden", { it.lines().filter(String::isNotEmpty).toSet() }) { it.joinToString("\n") }
 
     /** The icons chosen by hand, by app. */
-    var icons: Map<String, Chosen>
-        get() = changed.lines().map { it.split('\t') }.filter { it.size == 3 }.associate { (app, pack, picture) -> app to Chosen(pack, picture) }
-        set(value) { changed = value.entries.joinToString("\n") { (app, it) -> "$app\t${it.pack}\t${it.picture}" } }
+    var icons by text("icons", { all ->
+        all.lines().map { it.split('\t') }.filter { it.size == 3 }.associate { (app, pack, picture) -> app to Chosen(pack, picture) }
+    }) { it.entries.joinToString("\n") { (app, icon) -> "$app\t${icon.pack}\t${icon.picture}" } }
 
     /** Each widget in the dock, in order, and how tall it is in dp. */
-    var widgets: Map<Int, Int>
-        get() = stacked.split(' ').mapNotNull { it.split(':').mapNotNull(String::toIntOrNull).takeIf { it.size == 2 } }.associate { it[0] to it[1] }
-        set(value) { stacked = value.entries.joinToString(" ") { "${it.key}:${it.value}" } }
+    var widgets by text("widgets", { all ->
+        all.split(' ').mapNotNull { it.split(':').mapNotNull(String::toIntOrNull).takeIf { it.size == 2 } }.associate { it[0] to it[1] }
+    }) { it.entries.joinToString(" ") { (id, tall) -> "$id:$tall" } }
 
-    private fun text(key: String, first: String) =
-        Kept(prefs.getString(key, null) ?: first) { prefs.edit { putString(key, it) } }
+    private fun text(key: String, first: String) = Kept(prefs.getString(key, null) ?: first) { prefs.edit { putString(key, it) } }
+
+    /** Read once and kept as what it means: these are asked for in every frame. */
+    private fun <T> text(key: String, read: (String) -> T, write: (T) -> String) =
+        Kept(read(prefs.getString(key, null).orEmpty())) { prefs.edit { putString(key, write(it)) } }
 
     private fun flag(key: String, first: Boolean = true) = Kept(prefs.getBoolean(key, first)) { prefs.edit { putBoolean(key, it) } }
 
@@ -60,7 +54,8 @@ class Choices(context: Context) {
         Kept(prefs.getString(key, null).let { was -> all.find { it.name == was } } ?: all[0]) { prefs.edit { putString(key, it.name) } }
 
     private class Kept<T>(first: T, private val keep: (T) -> Unit) : ReadWriteProperty<Any?, T> {
-        private var now by mutableStateOf(first)
+        // Two maps in a different order are equal, but not the same.
+        private var now by mutableStateOf(first, referentialEqualityPolicy())
         override fun getValue(thisRef: Any?, property: KProperty<*>) = now
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
             now = value

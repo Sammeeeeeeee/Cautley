@@ -3,7 +3,6 @@ package app.cautley
 import android.Manifest
 import android.content.Intent
 import android.provider.Settings
-import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -33,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -52,7 +52,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -76,7 +75,8 @@ fun Settings(
     visits: Int, page: Page, stage: Stage, palette: Palette, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val motion = stage.motion
-    if (!motion.settingsOpen && motion.settings < .001f) return
+    val shown by remember { derivedStateOf { motion.settingsOpen || motion.settings >= .001f } }
+    if (!shown) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }
@@ -136,18 +136,8 @@ fun Settings(
                     BasicText("${choices.widgets.size + 1}", style = Body.copy(color = palette.quiet))
                 }
                 if (listed) {
-                    choices.widgets.forEach { (id, tall) ->
+                    choices.widgets.keys.forEach { id ->
                         Line(widgets.info(id)?.let(widgets::label) ?: "Widget", palette, Modifier.padding(start = GAP.dp)) {
-                            for (size in Widgets.SIZES) Canvas(
-                                Modifier.size(34.dp, 44.dp).semantics { contentDescription = "$size high"; selected = size == tall }
-                                    .clickable(null, null) { widgets.resize(id, size) },
-                            ) {
-                                val high = (6 + size / 14f) * density
-                                drawRoundRect(
-                                    if (size == tall) palette.ink else palette.faint,
-                                    Offset(center.x - 10 * density, center.y - high / 2), Size(20 * density, high), CornerRadius(3.5f * density),
-                                )
-                            }
                             Canvas(
                                 Modifier.offset(x = 14.dp).size(44.dp).semantics { contentDescription = "Remove" }.clickable(null, null) { widgets.remove(id) },
                             ) { cross(palette.text) }
@@ -247,6 +237,7 @@ private fun Styles(
     name: String, packs: List<String>, chosen: String, sample: App?, apps: Apps, palette: Palette, choose: (String) -> Unit,
 ) = Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
     BasicText(name, Modifier.padding(end = 16.dp), Body.copy(color = palette.text))
+    val feel = LocalFeel.current
     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.End) {
         for (style in STYLES + packs) {
             val art by produceState<Art?>(null, sample, style) { value = sample?.let { apps.sample(it, style) } }
@@ -254,7 +245,7 @@ private fun Styles(
             Canvas(
                 Modifier.size(52.dp)
                     .semantics { contentDescription = SAID[style] ?: style; selected = style == chosen }
-                    .clickable(null, null, role = Role.RadioButton) { choose(style) },
+                    .clickable(null, null, role = Role.RadioButton) { feel.press(); choose(style) },
             ) {
                 if (on > .01f) {
                     val side = size.width * (.7f + .3f * on)
@@ -273,10 +264,10 @@ private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "Its
 
 @Composable
 private fun Toggle(name: String, on: Boolean, palette: Palette, change: (Boolean) -> Unit) {
-    val view = LocalView.current
+    val feel = LocalFeel.current
     val at by animateFloatAsState(if (on) 1f else 0f, spring(.62f, 520f))
     Line(name, palette, Modifier.semantics { selected = on }.clickable(null, null, role = Role.Switch) {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        feel.turn(!on)
         change(!on)
     }) {
         Canvas(Modifier.size(50.dp, 30.dp)) {

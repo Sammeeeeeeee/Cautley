@@ -3,10 +3,12 @@ package app.cautley
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -155,15 +157,21 @@ private const val STEPS = 18
 /** Somewhere in a figure with room for a number: where, for a size of 1 seen from the middle of its foot, and how high. */
 class Spot(val at: Offset, val room: Float)
 
-/** Finds the biggest box in [shape] above [low] that is this much [wider] than high, and of the ones as good as each other the one closest to the middle. */
-fun roomiest(shape: Path, low: Float, wider: Float): Spot {
+/** Finds the biggest box in [shape] above [low] and clear of what is [hidden] that is this much [wider] than high, and of the ones as good as each other the one closest to the middle. */
+fun roomiest(shape: Path, low: Float, wider: Float, hidden: Bitmap? = null, area: RectF? = null): Spot {
     val scale = 140f
     val wide = 170
     val tall = 170
     val seen = createBitmap(wide, tall, Bitmap.Config.ALPHA_8)
     val path = Path()
-    shape.transform(Matrix().apply { setScale(scale / wider, scale); postTranslate(wide / 2f, tall - 10f) }, path)
-    Canvas(seen).drawPath(path, Paint())
+    val lay = Matrix().apply { setScale(scale / wider, scale); postTranslate(wide / 2f, tall - 10f) }
+    shape.transform(lay, path)
+    val canvas = Canvas(seen)
+    canvas.drawPath(path, Paint())
+    if (hidden != null && area != null) {
+        canvas.setMatrix(lay)
+        canvas.drawBitmap(hidden, null, area, Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.DST_OUT })
+    }
     val row = seen.rowBytes
     val ink = ByteBuffer.allocate(row * tall).also(seen::copyPixelsToBuffer).array()
     // Drawn that much narrower, such a box is a square. This is the biggest one that ends at each pixel.

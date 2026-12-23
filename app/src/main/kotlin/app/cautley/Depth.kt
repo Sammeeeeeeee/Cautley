@@ -41,7 +41,15 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** What stands out from a photo: its [shape], and the part of the photo that [box] is, from 0 to 1 each way. */
-class Subject(val shape: Bitmap, val box: Rect)
+class Subject(val shape: Bitmap, val box: Rect) {
+    /** Where it is when the [photo] covers this much. */
+    fun on(width: Float, height: Float, photo: Size): RectF {
+        val by = max(width / photo.width, height / photo.height)
+        val left = (width - photo.width * by) / 2
+        val top = (height - photo.height * by) / 2
+        return RectF(left + box.left * photo.width * by, top + box.top * photo.height * by, left + box.right * photo.width * by, top + box.bottom * photo.height * by)
+    }
+}
 
 /** Which lines of the clock can go behind the subject, or [why] none can. */
 class Depth(val lines: Set<Int>, val why: String?) {
@@ -90,11 +98,7 @@ private fun judge(subject: Subject, photo: Size, face: Face, cut: Cut, stage: St
     val wide = (stage.size.width * by).roundToInt()
     val tall = (stage.size.height * by).roundToInt()
     val matrix = Matrix()
-    val scale = max(wide / photo.width, tall / photo.height)
-    val area = RectF(subject.box.left * photo.width, subject.box.top * photo.height, subject.box.right * photo.width, subject.box.bottom * photo.height)
-    matrix.setScale(scale, scale)
-    matrix.postTranslate((wide - photo.width * scale) / 2, (tall - photo.height * scale) / 2)
-    matrix.mapRect(area)
+    val area = subject.on(wide.toFloat(), tall.toFloat(), photo)
     val seen = createBitmap(wide, tall, Bitmap.Config.ALPHA_8)
     val canvas = Canvas(seen)
     canvas.drawBitmap(subject.shape, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
