@@ -66,7 +66,7 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
             val rail = stage.rail
             val drop = stage.drop
             // The neck between the two is a little wider than either.
-            pane(letters, Rect(minOf(rail.left, drop.left) - 13 * dp, 0f, maxOf(rail.right, drop.right) + 13 * dp, size.height))
+            pane(letters, Rect(minOf(rail.left, drop.left), minOf(rail.top, drop.top), maxOf(rail.right, drop.right), maxOf(rail.bottom, drop.bottom)).inflate(13 * dp))
         }
     }
 }
