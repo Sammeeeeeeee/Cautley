@@ -10,6 +10,7 @@
 - Hold an app and its icon jumps, wobbles and stays up until you let go
 - The letter bubble falls back into the column, in line with the other letters
 - Back from an app leads to the list, the letters or the search you opened it from. Coming home still leads home
+- In dark mode the wallpaper stays visible behind the list, the letters and search
 - New haptics for everything you hold, drag, turn and let go
 - The panel closes by itself, unless music plays
 - Faster, and kinder to the battery
