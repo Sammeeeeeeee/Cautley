@@ -31,21 +31,23 @@ fun palette(accent: Color, dark: Boolean): Palette {
     val lab = accent.convert(ColorSpaces.Oklab)
     val colourful = hypot(lab.green, lab.blue) > .02f
     val hue = clean((atan2(lab.blue, lab.green) * 180 / PI.toFloat() + 360) % 360)
-    val warmth = (1 - abs(hue - 50) / 40).coerceAtLeast(0f)
+    // Warm colours only stay clean if they are bright and their greys are plain. Teals need a little light too.
+    val warmth = (1 - abs(hue - 38) / 40).coerceAtLeast(0f)
+    val coolness = (1 - abs(hue - 185) / 50).coerceAtLeast(0f)
     val ink = when {
-        colourful -> vivid(if (dark) .68f + warmth * .05f else .52f + warmth * .1f, hue)
+        colourful -> vivid(if (dark) .68f + warmth * .04f else .52f + warmth * .15f + coolness * .08f, hue)
         dark -> Color(0xFFE8E8EA)
         else -> Color(0xFF151517)
     }
-    fun grey(lightness: Float, chroma: Float) = oklch(lightness, if (colourful) chroma else 0f, hue)
+    fun grey(lightness: Float, chroma: Float) = oklch(lightness, if (colourful) chroma * (1 - warmth) else 0f, hue)
     return if (dark) Palette(grey(.15f, .014f), ink, grey(.94f, .012f), true)
     else Palette(grey(.968f, .006f), ink, grey(.2f, .04f), false)
 }
 
 /** Between orange and green every deep colour is some kind of brown, so step round them. */
 private fun clean(hue: Float) = when (hue) {
-    in 52f..95f -> 52f
-    in 95f..142f -> 142f
+    in 38f..95f -> 38f
+    in 95f..145f -> 145f
     else -> hue
 }
 

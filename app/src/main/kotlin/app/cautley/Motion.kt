@@ -29,6 +29,8 @@ class Motion(private val scope: CoroutineScope) {
     private val wheel = Animatable(0f)
     private val beat = Animatable(0f)
     private val loose = Animatable(0f)
+    private val shrunk = Animatable(0f)
+    private val under = Animatable(0f)
 
     val open get() = list.value
     val out get() = edge.value
@@ -41,10 +43,16 @@ class Motion(private val scope: CoroutineScope) {
     val pulse get() = beat.value
     /** 0 while the drop hangs off the rail, 1 once it has let go. */
     val free get() = loose.value
+    /** The search bar gathers into a bubble at 1, and is below the screen when [sunk] is 1. */
+    val gathered get() = shrunk.value
+    val sunk get() = under.value
     /** 1 while the bar waits at the height the keyboard is about to reach, 0 once it rides the keyboard. */
     val hold get() = held.value
 
     var listOpen by mutableStateOf(false)
+        private set
+    /** True once the list has been scrolled, until search is wanted again. */
+    var tucked by mutableStateOf(false)
         private set
     var side by mutableIntStateOf(1)
     var letter by mutableStateOf<Char?>(null)
@@ -91,11 +99,36 @@ class Motion(private val scope: CoroutineScope) {
 
     fun move(open: Boolean, velocity: Float = 0f) {
         listOpen = open
-        if (open) hideLetters() else release()
+        if (open) {
+            hideLetters()
+        } else {
+            release()
+            untuck()
+        }
         scope.launch { order.animateTo(if (open) 0f else 1f, spring(1f, 800f)) }
         scope.launch {
             list.animateTo(if (open) 1f else 0f, spring(.76f, if (open) 130f else 110f, .0005f), velocity)
         }
+    }
+
+    /** The list is moving: search gets out of the way. */
+    fun tuck() {
+        if (tucked && under.targetValue == 1f) return
+        tucked = true
+        scope.launch { shrunk.animateTo(1f, spring(.9f, 420f)) }
+        scope.launch { under.animateTo(1f, spring(1f, 260f)) }
+    }
+
+    /** The list has stopped: search waits in a bubble. */
+    fun surface() {
+        if (tucked) scope.launch { under.animateTo(0f, spring(.58f, 380f)) }
+    }
+
+    fun untuck() {
+        if (!tucked) return
+        tucked = false
+        scope.launch { shrunk.animateTo(0f, spring(.7f, 300f)) }
+        scope.launch { under.animateTo(0f, spring(.8f, 380f)) }
     }
 
     fun release() {
@@ -142,9 +175,12 @@ class Motion(private val scope: CoroutineScope) {
 
     suspend fun reset() {
         listOpen = false
+        tucked = false
         letter = null
         picked = -1
         list.snapTo(0f)
+        shrunk.snapTo(0f)
+        under.snapTo(0f)
         edge.snapTo(0f)
         order.snapTo(0f)
         held.snapTo(0f)

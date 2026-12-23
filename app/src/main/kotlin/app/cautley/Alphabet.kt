@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,6 +32,19 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
+/** The last stop on the rail: not a letter, but a way into search. */
+const val SEARCH = '\u2315'
+
+fun DrawScope.magnifier(x: Float, y: Float, size: Float, colour: Color, tall: Float = 1f) = withTransform({
+    translate(x, y)
+    scale(1f, tall, Offset.Zero)
+}) {
+    val line = size * .105f
+    val lens = Offset(-size * .09f, -size * .09f)
+    drawCircle(colour, size * .33f, lens, style = Stroke(line))
+    drawLine(colour, lens + Offset(size * .245f, size * .245f), Offset(size * .42f, size * .42f), line, StrokeCap.Round)
+}
+
 /** The letters on the rail, and a wheel of them turning inside the drop. */
 @Composable
 fun Letters(stage: Stage, palette: Palette) {
@@ -39,6 +55,7 @@ fun Letters(stage: Stage, palette: Palette) {
         if (motion.out < .005f) return@Canvas
         val big = Name.copy(fontSize = (44 * stage.dp).toSp())
         fun letter(char: Char, x: Float, y: Float, wide: Float, tall: Float, colour: Color) {
+            if (char == SEARCH) return magnifier(x, y, 30 * stage.dp * wide, colour, tall / wide)
             val text = measurer.measure(char.toString(), big)
             withTransform({
                 translate(x, y)

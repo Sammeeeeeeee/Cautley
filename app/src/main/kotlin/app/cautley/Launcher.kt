@@ -6,6 +6,7 @@ import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect as PixelRect
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -25,8 +26,8 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,7 +67,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,19 +93,20 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import android.graphics.Rect as PixelRect
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -139,7 +144,7 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
-        stage.letters = groups.keys.toList()
+        stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
     val taps = remember {
@@ -165,8 +170,8 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
         motion.reset()
         list.scrollToItem(0)
     }
-    LaunchedEffect(motion.listOpen) {
-        if (motion.listOpen) {
+    LaunchedEffect(motion.listOpen, motion.tucked) {
+        if (motion.listOpen && !motion.tucked) {
             field.requestFocus()
             keyboard?.show()
             delay(700)
@@ -174,10 +179,16 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
         } else {
             keyboard?.hide()
             focus.clearFocus()
+            if (motion.listOpen) return@LaunchedEffect
             query.clearText()
             snapshotFlow { motion.open }.first { it < .01f }
             list.scrollToItem(0)
         }
+    }
+    LaunchedEffect(list.isScrollInProgress) {
+        if (list.isScrollInProgress) return@LaunchedEffect
+        delay(200)
+        motion.surface()
     }
     LaunchedEffect(motion.letter) {
         if (motion.letter == null) return@LaunchedEffect
@@ -237,7 +248,7 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
                         fun follow(at: Offset) {
                             val inward = if (side > 0) size.width - at.x else at.x
                             val chosen = motion.letter
-                            if (chosen != null && inward > PICK * stage.dp) {
+                            if (chosen != null && chosen != SEARCH && inward > PICK * stage.dp) {
                                 val rows = letterApps[chosen].orEmpty()
                                 val row = rows.indices.minByOrNull { abs(stage.gather(rows.size, it) - at.y) } ?: -1
                                 if (row != motion.picked) view.performHapticFeedback(TICK)
@@ -256,6 +267,11 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
                         drag(down.id) {
                             it.consume()
                             follow(it.position)
+                        }
+                        currentEvent.changes.find { it.id == down.id }?.let { follow(it.position) }
+                        if (motion.letter == SEARCH) {
+                            motion.move(true)
+                            return@awaitEachGesture
                         }
                         val app = letterApps[motion.letter]?.getOrNull(motion.picked) ?: return@awaitEachGesture
                         val y = stage.gather(letterApps[motion.letter].orEmpty().size, motion.picked)
@@ -322,7 +338,7 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
             ClockTarget(now, stage)
             Ask(apps, isHome, stage, palette)
             Box(Modifier.fillMaxSize().nestedScroll(pull)) {
-                AppList(found, typed, searching::value, list, stretch, stage, palette, taps)
+                AppList(found, top, pressed, typed, searching::value, list, stretch, stage, palette, taps)
                 TopApps(top, false, searching::value, list, stretch, stage, palette)
             }
             LetterApps(groups[motion.letter].orEmpty(), stage, palette, taps)
@@ -330,8 +346,9 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
         }
         TopApps(top, true, searching::value, list, stretch, stage, palette)
         Letters(stage, palette)
-        if (!motion.listOpen || !typed) TopTargets(top, pressed, list, stage, taps)
+        if (!motion.listOpen) DockTargets(top, pressed, stage, taps)
         Search(query, field, stage, palette) { found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), 14 * stage.dp)) } }
+        SearchTarget(stage)
     }
 }
 
@@ -361,33 +378,44 @@ private fun Search(
 ) {
     val motion = stage.motion
     if (!motion.listOpen && motion.open < .01f) return
+    val active = motion.listOpen && !motion.tucked
     val hint = androidx.compose.ui.text.rememberTextMeasurer().let { it.measure("Search", Name.copy(fontSize = Name.fontSize * .84f)) }
     Box(
         Modifier
-            .graphicsLayer { translationY = stage.glass.center.y - size.height / 2 }
+            .graphicsLayer {
+                translationY = stage.glass.center.y - size.height / 2
+                // Clipping also keeps touches beside the glass for the rows behind it.
+                shape = Span(stage.glass.left, stage.glass.right)
+                clip = true
+            }
             .fillMaxWidth()
             .height(56.dp)
             .draggable(
                 rememberDraggableState { motion.drag(-it / stage.travel) },
                 Orientation.Vertical,
-                enabled = motion.listOpen,
+                enabled = active,
                 onDragStarted = { motion.grab() },
                 onDragStopped = { motion.settle(-it / stage.travel) },
             )
             .drawWithContent {
-                drawContent()
-                if (query.text.isNotEmpty()) return@drawWithContent
+                // As the bar gathers into its bubble, its edge wipes the words away and leaves the icon.
+                val bar = stage.glass
                 val x = 48 * stage.dp
-                clipRect(right = x + hint.size.width * smooth(.32f, .72f, motion.open) * 1.1f) {
-                    drawText(hint, palette.text.copy(alpha = .5f), Offset(x + 2 * stage.dp, (size.height - hint.size.height) / 2))
+                clipRect(left = bar.left + 20 * stage.dp * stage.gathered.coerceIn(0f, 1f), right = bar.right - 18 * stage.dp) {
+                    this@drawWithContent.drawContent()
+                    if (query.text.isEmpty()) clipRect(right = x + hint.size.width * smooth(.32f, .72f, motion.open) * 1.1f) {
+                        drawText(hint, palette.text.copy(alpha = .5f), Offset(x + 2 * stage.dp, (size.height - hint.size.height) / 2))
+                    }
                 }
+                val icon = smooth(.55f, 1f, stage.gathered)
+                if (icon > 0) magnifier(bar.right - bar.height / 2, size.height / 2, 28 * stage.dp * icon, palette.text)
             },
         contentAlignment = androidx.compose.ui.Alignment.CenterStart,
     ) {
         BasicTextField(
             query,
             Modifier.fillMaxWidth().padding(horizontal = 48.dp).focusRequester(field).semantics { contentDescription = "Search apps" },
-            enabled = motion.listOpen,
+            enabled = active,
             textStyle = Name.copy(color = palette.text, fontSize = Name.fontSize * .84f),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
             onKeyboardAction = { go() },
@@ -395,6 +423,24 @@ private fun Search(
             cursorBrush = SolidColor(palette.ink),
         )
     }
+}
+
+private data class Span(val left: Float, val right: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
+        Outline.Rectangle(Rect(left, 0f, right, size.height))
+}
+
+/** Search, waiting in its bubble. */
+@Composable
+private fun SearchTarget(stage: Stage) {
+    if (!stage.motion.listOpen || !stage.motion.tucked) return
+    Box(
+        Modifier
+            .offset { stage.glass.center.let { IntOffset((it.x - 32 * stage.dp).roundToInt(), (it.y - 32 * stage.dp).roundToInt()) } }
+            .size(64.dp)
+            .semantics { contentDescription = "Search" }
+            .clickable(null, null, onClick = stage.motion::untuck),
+    )
 }
 
 @Composable
@@ -455,6 +501,7 @@ private class Pull(private val stage: Stage, private val stretch: Stretch, priva
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         stretch.moved(consumed.y / stage.row)
+        if (source == NestedScrollSource.UserInput && abs(consumed.y) > 1) motion.tuck()
         if (source != NestedScrollSource.UserInput || available.y <= 0 || !motion.listOpen) return Offset.Zero
         pulling = true
         motion.grab()

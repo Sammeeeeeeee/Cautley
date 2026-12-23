@@ -99,8 +99,8 @@ half4 main(float2 p) {
             total += weight;
         }
         s /= half(total);
-        s = mix(s, mix(half3(1.0), tint.rgb, half(mix(0.10, 0.35, dark))), half(mix(0.34, 0.16, dark)));
-        s = mix(s, mix(half3(0.97), tint.rgb * 0.1 + 0.13, half(dark)), half(0.5 * frost * depth));
+        s = mix(s, mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), half(mix(0.34, 0.16, dark)));
+        s = mix(s, mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), half(0.5 * frost * depth));
         float light = pow(max(dot(n, normalize(float2(-0.5, -0.85))), 0.0), 2.0)
             + 0.55 * pow(max(dot(n, normalize(float2(0.5, 0.85))), 0.0), 3.0);
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);

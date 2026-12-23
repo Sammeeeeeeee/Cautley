@@ -8,9 +8,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -66,6 +68,8 @@ class Taps(val open: (App, Rect) -> Unit, val details: (App, Rect) -> Unit)
 @Composable
 fun AppList(
     apps: List<App>,
+    top: List<Top>,
+    pressed: List<MutableInteractionSource>,
     typed: Boolean,
     searching: () -> Float,
     list: LazyListState,
@@ -91,11 +95,18 @@ fun AppList(
         overscrollEffect = null,
     ) {
         item("top") {
-            Spacer(Modifier.layout { measurable, constraints ->
+            Column(Modifier.clipToBounds().layout { measurable, constraints ->
                 val height = (TOP * stage.row * (1 - searching())).roundToInt().coerceAtLeast(0)
-                val placeable = measurable.measure(constraints)
+                val placeable = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
                 layout(constraints.maxWidth, height) { placeable.place(0, 0) }
-            })
+            }) {
+                if (open && !typed) top.forEachIndexed { i, it ->
+                    Target(
+                        it.app, pressed[i], Modifier.offset(48.dp - ICON / 2),
+                        Modifier.fillMaxWidth().height(Dp(stage.row / stage.dp)), taps,
+                    )
+                }
+            }
         }
         itemsIndexed(apps, key = { _, app -> app.id }) { i, app ->
             AppRow(
@@ -184,7 +195,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage:
         apps.mapIndexed { i, app ->
             val name = measurer.measure(
                 app.name, Name, TextOverflow.Ellipsis, maxLines = 1,
-                constraints = androidx.compose.ui.unit.Constraints(maxWidth = width),
+                constraints = Constraints(maxWidth = width),
             )
             Top(app, name) { scales[i].value }
         }
@@ -232,35 +243,32 @@ private fun DrawScope.icon(app: App, x: Float, y: Float, size: Float, colour: Co
     }) { drawImage(image, colorFilter = ColorFilter.tint(colour)) }
 }
 
-/** The parts of [top] a finger can hit: icons while closed, rows while open. */
+/** What a finger can hit where [TopApps] draws: icons in the dock while closed, rows of the list while open. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TopTargets(top: List<Top>, pressed: List<MutableInteractionSource>, list: LazyListState, stage: Stage, taps: Taps) {
-    val open = stage.motion.listOpen
-    top.forEachIndexed { i, it ->
-        val place = remember { Place() }
-        val hit = stage.dp * 72
-        Box(
-            Modifier
-                .offset {
-                    if (open) {
-                        val head = list.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 }
-                        val at = head?.let { it.offset - list.layoutInfo.viewportStartOffset + i * stage.row } ?: -10_000f
-                        IntOffset(0, at.roundToInt())
-                    } else IntOffset((stage.slot(i, top.size) - hit / 2).roundToInt(), (stage.dockY - hit / 2).roundToInt())
-                }
-                .then(if (open) Modifier.fillMaxWidth().height(Dp(stage.row / stage.dp)) else Modifier.size(72.dp))
-                .semantics { contentDescription = it.app.name }
-                .combinedClickable(
-                    pressed[i],
-                    indication = null,
-                    onLongClick = { taps.details(it.app, place.bounds) },
-                    onClick = { taps.open(it.app, place.bounds) },
-                ),
-        ) {
-            Box(Modifier.align(if (open) Alignment.CenterStart else Alignment.Center)
-                .padding(start = if (open) 48.dp - ICON / 2 else 0.dp)
-                .size(ICON).onGloballyPositioned { place.at = it })
-        }
-    }
+private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, modifier: Modifier, taps: Taps) {
+    val place = remember { Place() }
+    Box(
+        modifier
+            .semantics { contentDescription = app.name }
+            .combinedClickable(
+                source,
+                indication = null,
+                onLongClick = { taps.details(app, place.bounds) },
+                onClick = { taps.open(app, place.bounds) },
+            ),
+        Alignment.CenterStart,
+    ) { Box(icon.size(ICON).onGloballyPositioned { place.at = it }) }
+}
+
+@Composable
+fun DockTargets(top: List<Top>, pressed: List<MutableInteractionSource>, stage: Stage, taps: Taps) = top.forEachIndexed { i, it ->
+    val half = 36 * stage.dp
+    Target(
+        it.app, pressed[i], Modifier.offset(36.dp - ICON / 2),
+        Modifier
+            .offset { IntOffset((stage.slot(i, top.size) - half).roundToInt(), (stage.dockY - half).roundToInt()) }
+            .size(72.dp),
+        taps,
+    )
 }

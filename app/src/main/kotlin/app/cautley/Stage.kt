@@ -40,6 +40,9 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
             return size.height - lerp(now, max(now, usualKeyboard), motion.hold)
         }
 
+    /** 1 when search waits in its bubble. Pulling the sheet down turns the bubble back into the dock. */
+    val gathered get() = motion.gathered * smooth(.4f, 1f, motion.open)
+
     /** The glass: a dock at 0, a search bar at 1, one shape all the way between. */
     val glass: Rect
         get() {
@@ -50,7 +53,13 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
             val pull = min(abs(motion.speed) * 2.2f, 9f) * dp
             val half = dockHalf - 4 * dp * turned - pull * 1.6f
             val tall = lerp(38f, 27f, turned) * dp + pull * .9f
-            return Rect(size.width / 2 - half, y - tall, size.width / 2 + half, y + tall)
+            val low = motion.sunk * smooth(.4f, 1f, open) * 130 * dp
+            return Rect(
+                lerp(size.width / 2 - half, size.width - 80 * dp, gathered),
+                y - tall - gathered * dp + low,
+                lerp(size.width / 2 + half, size.width - 24 * dp, gathered),
+                y + tall + gathered * dp + low,
+            )
         }
 
     fun slot(i: Int, count: Int) = size.width / 2 + (i - (count - 1) / 2f) * (dockHalf - 44 * dp) * 2 / 3
