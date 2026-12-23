@@ -56,6 +56,8 @@ class Picture(
     val sharp: ImageBitmap?, val soft: ImageBitmap?, val accent: Color, val dark: Boolean, val veil: Float = 0f,
     /** Its next strongest colour, if it has another worth the name. */
     val second: Color? = null,
+    /** How much dark it takes for light words to be clear on it. */
+    val shade: Float = .72f,
 ) {
     /** What stands out from it, once somebody wants to know. */
     var subject by mutableStateOf<Subject?>(null)
@@ -243,6 +245,14 @@ class Pictures(private val context: Context) {
         return dark to (if (dark) deep else light).coerceAtMost(.45f)
     }
 
+    /** The least dark over [soft] that keeps white words clear of all but its few brightest spots. */
+    private fun shade(soft: Bitmap): Float {
+        val light = IntArray(soft.width * soft.height).also { soft.getPixels(it, 0, soft.width, 0, 0, soft.width, soft.height) }.map { Color(it) }
+            .sortedBy { it.luminance() }.let { it[it.size * 19 / 20] }
+        fun under(part: Float, by: Float) = part + (.08f - part) * by
+        return (35..70 step 5).map { it / 100f }.firstOrNull { Color(under(light.red, it), under(light.green, it), under(light.blue, it)).luminance() < .14f } ?: .7f
+    }
+
     private fun picture(photo: Bitmap, night: Boolean): Picture {
         val small = photo.scale(54, (54f * photo.height / photo.width).roundToInt().coerceAtLeast(1))
         // Judged by where the clock and the dock are, not the sky above them.
@@ -254,7 +264,8 @@ class Pictures(private val context: Context) {
         // Straight to where the screen is drawn from. Otherwise the first frame has to take it there, and there are two of it.
         val sharp = photo.veiled().run { copy(Bitmap.Config.HARDWARE, false) ?: this }
         val accent = accent(WallpaperColors.fromBitmap(photo))
-        return Picture(sharp.asImageBitmap(), blur(small.veiled()).asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue))
+        val soft = blur(small.veiled())
+        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue), shade = shade(soft))
     }
 }
 
@@ -349,14 +360,14 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
     val soft = picture?.soft
     if (sharp == null || soft == null) {
         if (picture != null) drawRect(if (picture.dark) Color.Black else Color.White, alpha = picture.veil)
-        return drawRect(page.ground, alpha = .92f * quiet)
+        return drawRect(page.ground, alpha = (if (page.dark && picture != null) picture.shade else .92f) * quiet)
     }
     val up = stage.lift
     translate(0f, -up) {
         if (quiet < 1) cover(sharp, size, stage.zoom, come)
         if (quiet > 0) {
             cover(soft, size, stage.zoom, quiet)
-            drawRect(page.ground, alpha = (if (picture.dark == page.dark) .55f else .86f) * quiet)
+            drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
         }
     }
     // While the clock is being changed the whole scene stands higher. Its reflection fills the gap.

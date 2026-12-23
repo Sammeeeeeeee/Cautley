@@ -78,12 +78,13 @@ fun Wardrobe(app: App, apps: Apps, choices: Choices, palette: Palette, done: () 
         }
     }
     val typed = query.text.toString()
-    val racks by produceState<List<Rack<Chosen>>?>(null, all, typed) {
-        value = all?.let { all ->
-            withContext(Dispatchers.Default) { all.map { ensureActive(); Rack(it.pack, it.name, it.icons.like(typed, app)) } }.filter { it.icons.isNotEmpty() }
+    val shown by produceState<List<Rack<Chosen>>?>(null, all, typed, only) {
+        value = withContext(Dispatchers.Default) {
+            val racks = all?.filter { only == null || it.pack == only } ?: return@withContext null
+            fun fit(how: (List<Hung>) -> List<Chosen>) = racks.map { ensureActive(); Rack(it.pack, it.name, how(it.icons)) }.filter { it.icons.isNotEmpty() }
+            fit { it.like(typed, app) }.ifEmpty { fit { it.near(typed) } }
         }
     }
-    val shown = racks?.filter { only == null || it.pack == only }
     val grid = rememberLazyGridState()
     LaunchedEffect(typed, only) { grid.scrollToItem(0) }
     fun look(pack: String?) {
@@ -161,11 +162,15 @@ private fun Hanger(name: String, on: Boolean, palette: Palette, wear: () -> Unit
     draw()
 }
 
+private fun List<Hung>.by(how: (Hung) -> Float?) = mapNotNull { hung -> how(hung)?.let { hung.icon to it } }.sortedBy { it.second }.map { it.first }
+
+/** With a mistake in it, what was typed may still be close to something. */
+private fun List<Hung>.near(typed: String) = plain(typed).let { query -> by { guess(it.name, it.words, query) } }
+
 /** Those called like what was typed, or with nothing typed, like the app itself and then the rest. */
 private fun List<Hung>.like(typed: String, app: App): List<Chosen> {
-    fun by(how: (Hung) -> Float?) = mapNotNull { hung -> how(hung)?.let { hung.icon to it } }.sortedBy { it.second }.map { it.first }
     fun called(name: String) = by { sure(it.name, it.words, name) }
     val query = plain(typed)
-    if (query.isNotEmpty()) return called(query).ifEmpty { by { guess(it.name, it.words, query) } }
+    if (query.isNotEmpty()) return called(query)
     return (called(app.key) + app.words.filter { it.length > 2 }.flatMap(::called) + map(Hung::icon)).distinct()
 }
