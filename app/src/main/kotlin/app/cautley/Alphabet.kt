@@ -95,7 +95,7 @@ fun Letters(stage: Stage, palette: Palette) {
             val y = stage.letterAside(i)
             val size = 15f / 44 * (1 + close * (.3f + motion.pulse * .25f))
             // The drop shows this one itself.
-            val clear = 1 - close * smooth(.3f, .8f, motion.free)
+            val clear = 1 - smooth(.5f, .95f, close) * smooth(.3f, .8f, motion.free)
             letter(char, stage.lettersX, y, size, size, lerp(palette.text, palette.ink, close).copy(alpha = clear))
         }
         val at = stage.drop
@@ -107,8 +107,10 @@ fun Letters(stage: Stage, palette: Palette) {
                 val turn = (i - motion.reel) * 1.05f
                 if (abs(turn) > 1.5f) return@forEachIndexed
                 val face = cos(turn)
+                // In the column there is no room for its neighbours.
+                val seen = lerp(face * face, face.pow(12), motion.free.coerceIn(0f, 1f))
                 val size = at.width / (76 * stage.dp) * (.7f + .3f * face)
-                letter(char, at.center.x, at.center.y + sin(turn) * at.height * .52f, size, size * face, lerp(palette.text, palette.ink, motion.free.coerceIn(0f, 1f)).copy(alpha = face * face))
+                letter(char, at.center.x, at.center.y + sin(turn) * at.height * .52f, size, size * face, lerp(palette.text, palette.ink, motion.free.coerceIn(0f, 1f)).copy(alpha = seen))
             }
         }
     }
