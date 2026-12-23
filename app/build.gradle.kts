@@ -6,7 +6,7 @@ plugins {
 }
 
 /** The only number to change for a new release. */
-val appVersion = "0.3"
+val appVersion = "0.4"
 
 val signing = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
