@@ -2,44 +2,103 @@ package app.cautley
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.ceil
+import kotlin.math.floor
 
-/** Bends, blurs and lights whatever is behind the dock and the alphabet. */
-class Glass {
-    private val shader = RuntimeShader(GLASS)
+/** Draws the content as it is, and keeps it in [layer] for the glass to look at. */
+fun Modifier.seen(layer: GraphicsLayer) = graphicsLayer().drawWithContent {
+    layer.record { this@drawWithContent.drawContent() }
+    drawLayer(layer)
+}
 
-    fun over(stage: Stage, colours: Colours, seen: Boolean): androidx.compose.ui.graphics.RenderEffect {
-        val palette = colours.at(stage.paged)
-        val box = stage.glass
+/**
+ * Bends, blurs and lights whatever of [behind] is under the dock, a menu and the alphabet. The rest of the screen costs nothing.
+ * It takes the place of what it covers, which with the phone's own wallpaper is partly see-through.
+ */
+@Composable
+fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) {
+    val shader = remember { RuntimeShader(GLASS) }
+    val dock = rememberGraphicsLayer()
+    val menu = rememberGraphicsLayer()
+    val letters = rememberGraphicsLayer()
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+        if (stage.size.height == 0f) return@Canvas
         val motion = stage.motion
-        shader.setFloatUniform("size", stage.size.width, stage.size.height)
-        shader.setFloatUniform("box", box.center.x, box.center.y, box.width / 2, box.height / 2)
-        val rail = stage.rail
-        val drop = stage.drop
-        shader.setFloatUniform("rail", rail.center.x, rail.center.y, rail.width / 2, rail.height / 2)
-        shader.setFloatUniform("drop", drop.center.x, drop.center.y, drop.width / 2, drop.height / 2)
-        shader.setFloatUniform("neck", lerp(52f, 1f, smooth(0f, .6f, motion.free)) * stage.dp)
-        shader.setFloatUniform("shown", motion.out)
-        shader.setFloatUniform("photo", if (palette.photo) 1f else 0f)
-        // What shows through the window cannot be blurred, so there the glass itself is milkier.
-        shader.setFloatUniform("milk", if (seen) 0f else 1f)
-        // Words need a calmer ground than icons do.
-        shader.setFloatUniform("frost", maxOf(smooth(.3f, 1f, motion.open), motion.card.coerceAtMost(1f)))
-        shader.setFloatUniform("bend", stage.round)
-        val menu = stage.menu
-        shader.setFloatUniform("menu", menu.center.x, menu.center.y, if (motion.menu > .01f) menu.width / 2 else 0f, menu.height / 2)
-        shader.setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
-        shader.setFloatUniform("dp", stage.dp)
-        shader.setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (page.dark) 1f else 0f, stage.paged) })
-        shader.setColorUniform("tint", palette.ink.toArgb())
-        return RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        val dp = stage.dp
+        shader.look(stage, colours, seen)
+
+        /** The glass inside [box], with room for its shadow. Every pane knows all of the glass, so they may overlap. */
+        fun pane(layer: GraphicsLayer, box: Rect) {
+            val left = floor(box.left - 52 * dp).coerceAtLeast(0f)
+            val top = floor(box.top - 40 * dp).coerceAtLeast(0f)
+            val right = ceil(box.right + 52 * dp).coerceAtMost(size.width)
+            val bottom = ceil(box.bottom + 64 * dp).coerceAtMost(size.height)
+            if (right <= left || bottom <= top) return
+            shader.setFloatUniform("from", left, top)
+            layer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+            layer.blendMode = BlendMode.Src
+            layer.clip = true
+            layer.topLeft = IntOffset(left.toInt(), top.toInt())
+            layer.record(size = IntSize((right - left).toInt(), (bottom - top).toInt())) { translate(-left, -top) { drawLayer(behind) } }
+            drawLayer(layer)
+        }
+
+        pane(dock, stage.glass)
+        if (motion.menu > .01f) pane(menu, stage.menu)
+        if (motion.out > .01f) {
+            val rail = stage.rail
+            val drop = stage.drop
+            // The neck between the two is a little wider than either.
+            pane(letters, Rect(minOf(rail.left, drop.left) - 13 * dp, 0f, maxOf(rail.right, drop.right) + 13 * dp, size.height))
+        }
     }
+}
+
+private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
+    val palette = colours.at(stage.paged)
+    val motion = stage.motion
+    fun set(name: String, box: Rect) = setFloatUniform(name, box.center.x, box.center.y, box.width / 2, box.height / 2)
+    setFloatUniform("size", stage.size.width, stage.size.height)
+    set("box", stage.glass)
+    set("rail", stage.rail)
+    set("drop", stage.drop)
+    setFloatUniform("neck", lerp(52f, 1f, smooth(0f, .6f, motion.free)) * stage.dp)
+    setFloatUniform("shown", motion.out)
+    setFloatUniform("photo", if (palette.photo) 1f else 0f)
+    // What shows through the window cannot be blurred, so there the glass itself is milkier.
+    setFloatUniform("milk", if (seen) 0f else 1f)
+    // Words need a calmer ground than icons do.
+    setFloatUniform("frost", maxOf(smooth(.3f, 1f, motion.open), motion.card.coerceAtMost(1f)))
+    setFloatUniform("bend", stage.round)
+    val menu = stage.menu
+    set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
+    setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
+    setFloatUniform("dp", stage.dp)
+    setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (page.dark) 1f else 0f, stage.paged) })
+    setColorUniform("tint", palette.ink.toArgb())
 }
 
 private const val GLASS = """
 uniform shader content;
 uniform float2 size;
+uniform float2 from;
 uniform float4 box;
 uniform float4 rail;
 uniform float4 drop;
@@ -77,25 +136,28 @@ float shape(float2 p) {
 }
 
 half4 at(float2 p) {
-    return content.eval(clamp(p, float2(0.5), size - 0.5));
+    return content.eval(clamp(p, float2(0.5), size - 0.5) - from);
 }
 
 half4 main(float2 p) {
+    p += from;
     half4 c = at(p);
     float d = shape(p);
+    // Further out than any shadow falls.
+    if (d > 64.0 * dp) return c;
     if (d > 0.0) {
         float shade = 1.0 - smoothstep(-16.0 * dp, 52.0 * dp, shape(p - float2(0.0, 12.0 * dp)));
         c = mix(c, half4(mix(tint.rgb * 0.25, half3(0.0), half(dark)), 1.0), half(shade * shade * mix(0.11, 0.45, dark)));
     }
     if (d < 1.0) {
-        // Seen this wide, the glass has no creases where two shapes meet.
-        float2 w = float2(7.0 * dp, 0.0);
-        float2 lean = float2(shape(p + w.xy) - shape(p - w.xy), shape(p + w.yx) - shape(p - w.yx)) / (2.0 * w.x);
-        float2 e = float2(1.2 * dp, 0.0);
-        float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
-        n /= max(length(n), 0.0001);
         float depth = clamp(-d / (24.0 * dp), 0.0, 1.0);
         float pull = pow(1.0 - depth, 2.2);
+        float2 lean = float2(0.0);
+        if (pull > 0.0) {
+            // Seen this wide, the glass has no creases where two shapes meet.
+            float2 w = float2(7.0 * dp, 0.0);
+            lean = float2(shape(p + w.xy) - shape(p - w.xy), shape(p + w.yx) - shape(p - w.yx)) / (2.0 * w.x);
+        }
         float2 q = p - lean * pull * 34.0 * dp;
         float2 split = lean * pull * 2.5 * dp;
         float spread = mix(7.0 + 3.0 * frost, 1.4, pull) * dp;
@@ -103,11 +165,13 @@ half4 main(float2 p) {
         float total = 0.0;
         // A different turn for every pixel hides the pattern of the samples, like ground glass.
         float turn = 6.2832 * fract(52.983 * fract(dot(p, float2(0.06711, 0.00584))));
+        float2 way = float2(cos(turn), sin(turn));
         for (int i = 0; i < 32; i++) {
-            float r = sqrt((float(i) + 0.5) / 32.0);
-            float a = float(i) * 2.39996 + turn;
-            float2 u = q + float2(cos(a), sin(a)) * r * spread;
-            float weight = exp(-2.0 * r * r);
+            float far = (float(i) + 0.5) / 32.0;
+            float2 u = q + way * sqrt(far) * spread;
+            // On by the golden angle, without asking for a sine every time.
+            way = float2(-0.7373667 * way.x - 0.6754927 * way.y, 0.6754927 * way.x - 0.7373667 * way.y);
+            float weight = exp(-2.0 * far);
             half4 seen = at(u);
             if (pull > 0.03) {
                 seen.r = at(u - split).r;
@@ -120,10 +184,15 @@ half4 main(float2 p) {
         s = mix(s, half4(mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), 1.0), half(mix(mix(0.34, 0.54, photo), 0.16, dark)));
         float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : frost;
         s = mix(s, half4(mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), 1.0), half(0.62 * max(max(calm, photo * dark * 0.8), milk) * mix(depth, 1.0, milk * 0.6)));
-        float light = pow(max(dot(n, normalize(float2(-0.5, -0.85))), 0.0), 2.0)
-            + 0.55 * pow(max(dot(n, normalize(float2(0.5, 0.85))), 0.0), 3.0);
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);
-        s.rgb += half(rim * light * mix(0.85, 0.6, dark));
+        if (rim > 0.0) {
+            float2 e = float2(1.2 * dp, 0.0);
+            float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
+            n /= max(length(n), 0.0001);
+            float light = pow(max(dot(n, normalize(float2(-0.5, -0.85))), 0.0), 2.0)
+                + 0.55 * pow(max(dot(n, normalize(float2(0.5, 0.85))), 0.0), 3.0);
+            s.rgb += half(rim * light * mix(0.85, 0.6, dark));
+        }
         s.rgb -= half((1.0 - depth) * 0.014 * (1.0 - dark));
         s.a = max(s.a, max(s.r, max(s.g, s.b)));
         c = mix(c, s, half(clamp(0.5 - d, 0.0, 1.0)));
