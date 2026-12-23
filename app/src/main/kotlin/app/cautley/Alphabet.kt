@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
@@ -73,15 +74,16 @@ fun DrawScope.magnifier(x: Float, y: Float, size: Float, colour: Color, tall: Fl
 @Composable
 fun Letters(stage: Stage, palette: Palette) {
     val motion = stage.motion
-    val measurer = rememberTextMeasurer(64)
+    val measurer = rememberTextMeasurer(0)
+    val big = with(LocalDensity.current) { (44 * stage.dp).toSp() }
+    val glyphs = remember(measurer, big, stage.letters) { Glyphs(measurer, Body.copy(fontSize = big)).also { stage.letters.forEach(it::get) } }
     val drop = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         if (motion.out < .005f) return@Canvas
-        val big = Body.copy(fontSize = (44 * stage.dp).toSp())
         fun letter(char: Char, x: Float, y: Float, wide: Float, tall: Float, colour: Color) {
             if (char == SEARCH) return magnifier(x, y, 30 * stage.dp * wide, colour, tall / wide)
             if (char == NEW) return landed(x, y, 30 * stage.dp * wide, colour, tall / wide)
-            val text = measurer.measure(char.toString(), big)
+            val text = glyphs[char]
             withTransform({
                 translate(x, y)
                 scale(wide, tall, Offset.Zero)

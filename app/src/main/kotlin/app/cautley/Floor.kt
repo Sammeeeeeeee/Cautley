@@ -32,6 +32,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -250,14 +252,18 @@ private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
     val height by animateFloatAsState(if (music.playing) 1f else 0f, spring(1f, 200f))
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(music.playing) {
-        // Slow enough for half the frames, which is kinder to the battery.
+        // About thirty times a second, which is kinder to the battery. Out of sight there are no frames, so it waits.
+        var last = 0L
         while (music.playing) {
-            time += .033f
-            delay(33)
+            withFrameNanos {
+                if (last != 0L) time += ((it - last) / 1e9f).coerceAtMost(.05f)
+                last = it
+            }
+            delay(25)
         }
     }
     val path = remember { Path() }
-    Canvas(modifier) {
+    Canvas(modifier.preferredFrameRate(30f)) {
         val moved = time
         val played = size.width * music.progress()
         fun y(x: Float) = center.y + sin(x / (4.8f * density) - moved * 3) * 2.4f * density * height

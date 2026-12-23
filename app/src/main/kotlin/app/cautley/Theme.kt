@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -145,6 +147,12 @@ val Body = TextStyle(fontFamily = Text, fontSize = 18.sp, letterSpacing = (-.01)
 val Label = TextStyle(fontFamily = Text, fontSize = 15.sp)
 /** The number in a bubble on an icon. */
 val Count = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+
+/** Characters in one style, each measured once. */
+class Glyphs(private val measurer: TextMeasurer, private val style: TextStyle) {
+    private val known = HashMap<Char, TextLayoutResult>()
+    operator fun get(char: Char) = known.getOrPut(char) { measurer.measure(char.toString(), style) }
+}
 
 /** Everything on the ground starts this far in. Glass reaches out to [SIDE]. */
 const val MARGIN = 24
