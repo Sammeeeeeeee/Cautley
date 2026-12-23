@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -149,7 +150,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val stage = remember(density) {
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
-    val glass = remember { Glass() }
+    val behind = rememberGraphicsLayer()
     val stretch = remember { Stretch() }
     val list = rememberLazyListState()
     val query = rememberTextFieldState()
@@ -488,12 +489,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             },
     ) {
         Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    clip = true
-                    if (stage.size.height > 0) renderEffect = glass.over(stage, colours, picture?.sharp != null)
-                },
+            Modifier.fillMaxSize().seen(behind),
         ) {
             Backdrop(picture, stage, page)
             Clock(now, stage, palette)
@@ -524,6 +520,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Events(now, visit.arrivals, choices, stage, palette)
             LetterApps(groups, stage, page, taps)
         }
+        Glass(behind, stage, colours, picture?.sharp != null)
         TopApps(top, true, apps.latest, searching::value, list, stretch, carry, stage, colours)
         Letters(stage, page)
         if (!motion.listOpen && !motion.lettersOpen) DockTargets(top, pressed, stage, taps, carry)
