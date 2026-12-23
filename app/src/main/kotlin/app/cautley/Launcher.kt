@@ -479,7 +479,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
 
     /** Only asked for while something moves. At rest the screen may slow down as it likes. */
-    val fastest = remember(LocalConfiguration.current) { view.display?.supportedModes?.maxOf { it.refreshRate } ?: 0f }
+    val fastest = remember(LocalConfiguration.current) { view.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 0f }
     val seen by animateFloatAsState(if (pictures.ready) 1f else 0f, spring(1f, 600f))
     Box(
         Modifier
