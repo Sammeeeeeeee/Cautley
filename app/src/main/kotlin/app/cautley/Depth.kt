@@ -75,8 +75,9 @@ fun depth(now: Long, choices: Choices, picture: Picture?, stage: Stage): Depth {
     val cut = choices.cut(context)
     // Only words take up another place every minute.
     val minute = if (face == Face.Words || face == Face.Sun) now else 0
-    val judged by produceState<Depth?>(null, subject, face, cut, minute, choices.seconds, choices.day, stage.size, stage.statusBar, stage.navigationBar) {
-        value = if (subject == null || stage.size.height == 0f) null
+    val wanted = choices.behind || stage.motion.lookOpen
+    val judged by produceState<Depth?>(null, wanted, subject, face, cut, minute, choices.seconds, choices.day, stage.size, stage.statusBar, stage.navigationBar) {
+        value = if (!wanted || subject == null || stage.size.height == 0f) null
         else withContext(Dispatchers.Default) { judge(subject, picture.sharp?.run { Size(width.toFloat(), height.toFloat()) } ?: Size.Zero, face, cut, stage) }
     }
     return when {
@@ -102,8 +103,9 @@ private fun judge(subject: Subject, photo: Size, face: Face, cut: Cut, stage: St
     val seen = createBitmap(wide, tall, Bitmap.Config.ALPHA_8)
     val canvas = Canvas(seen)
     canvas.drawBitmap(subject.shape, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
-    fun read() = ByteBuffer.allocate(seen.rowBytes * tall).also(seen::copyPixelsToBuffer).array()
-    val mask = read()
+    val pixels = ByteBuffer.allocate(seen.rowBytes * tall)
+    fun read(): ByteArray = pixels.apply { rewind() }.also(seen::copyPixelsToBuffer).array()
+    val mask = read().copyOf()
 
     val foot = stage.dockY - 8 * stage.dp
     val fits = if (face == Face.Corner) 1f else stage.fits(foot)

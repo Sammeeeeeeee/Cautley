@@ -101,7 +101,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, de
     val motion = stage.motion
     val face = choices.face
     val cut = choices.cut(context)
-    val small = remember { Cut.small(context) }
+    val small by remember { lazy { Cut.small(context) } }
     val day = choices.day.takeIf { it.why(face) == null } ?: Day.None
     val seconds = choices.seconds.takeIf { it.why(face, cut, day) == null } ?: Seconds.None
     val sky = remember { Sky(context) }
@@ -142,7 +142,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, de
     }
     val brush = remember(picture) { Brushes(picture) }
     val behind = animateFloatAsState(if (depth.lines.isEmpty() || !choices.behind) 0f else 1f, spring(1f, 300f))
-    val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen)
+    val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
+    val week = remember(now, day) { if (day == Day.Week) Week(context, now) else null }
     val weave = remember { Weave() }
     val shade = remember { Path() }
     // The number is punched into the biggest figure there is, the last of them if there are more.
@@ -235,8 +236,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, de
             when (seconds) {
                 // It stays clear of the dock.
                 Seconds.Level -> disc(Offset(clock.right + (if (face == Face.Corner) 24 else -17) * dp, min(level - moved, stage.glass.top - 21 * dp)))
-                Seconds.Travel -> {
-                    val first = form.places.first { it.slot == 2 }
+                // The screen has a size a moment before the clock has any figures.
+                Seconds.Travel -> form.places.find { it.slot == 2 }?.let { first ->
                     val y = clock.bottom + (30 * dp + (first.at.y - (cut.cap + cut.type.below * .56f) * first.size - 6.5f * dp) * stage.shrunk)
                     disc(Offset(lerp(clock.left + 17 * dp, clock.right - 17 * dp, beat.part * 60 / 59), y))
                 }
@@ -247,7 +248,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, de
                 Seconds.Tape -> tape(beat, stage.strip(0), small, colours, dp)
                 else -> {}
             }
-            if (day == Day.Week) week(context, now, stage.strip(if (seconds == Seconds.Tape) 1 else 0), small, colours, dp)
+            week?.let { week(it, stage.strip(if (seconds == Seconds.Tape) 1 else 0), small, colours, dp) }
         }
     }
 }
@@ -258,8 +259,12 @@ fun Context.date(now: Long, parts: String): String {
     return DateFormat.format(DateFormat.getBestDateTimePattern(locale, parts), now).toString().replace(Regex("[,.]"), "")
 }
 
+/** Slow to make, so it is kept for as long as the language stays the same. */
+private var speller: Pair<Locale, MessageFormat>? = null
+private fun speller(locale: Locale) = (speller?.takeIf { it.first == locale } ?: (locale to MessageFormat("{0,spellout}", locale)).also { speller = it }).second
+
 private fun Context.spell(): (Int) -> String {
-    val spell = MessageFormat("{0,spellout}", resources.configuration.locales[0] ?: Locale.ENGLISH)
+    val spell = speller(resources.configuration.locales[0] ?: Locale.ENGLISH)
     return { spell.format(arrayOf<Any>(it)).replace('-', ' ').replace("\u00AD", "") }
 }
 
@@ -268,7 +273,7 @@ fun Context.said(now: Long, face: Face, up: Boolean): List<String> = when (face)
     Face.Sun -> listOf(if (up) SUN else MOON)
     Face.Words -> {
         val locale = resources.configuration.locales[0] ?: Locale.ENGLISH
-        val spell = MessageFormat("{0,spellout}", locale)
+        val spell = speller(locale)
         val at = Calendar.getInstance().apply { timeInMillis = now }
         words(at.get(Calendar.HOUR_OF_DAY), at.get(Calendar.MINUTE), locale.language == "en") { spell.format(arrayOf<Any>(it)) }
     }

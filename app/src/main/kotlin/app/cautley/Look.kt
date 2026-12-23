@@ -8,6 +8,7 @@ import android.graphics.RectF
 import androidx.annotation.FontRes
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asComposePath
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.max
@@ -106,7 +107,9 @@ class Cut private constructor(context: Context, val type: Type, weight: Int?, pr
     }
 }
 
-class Glyph(val path: Path, val left: Float, val right: Float, val high: Float)
+class Glyph(val path: Path, val left: Float, val right: Float, val high: Float) {
+    val shape = path.asComposePath()
+}
 
 /**
  * One thing the clock says. [at] is the middle of its foot, seen from the middle of the clock's foot.

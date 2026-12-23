@@ -17,8 +17,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
@@ -26,6 +26,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.nio.ByteBuffer
+import java.text.DateFormatSymbols
+import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -49,6 +51,9 @@ enum class Seconds(val says: String) {
         Travel -> if (face != Face.Stacked) "Only between two lines" else if (day == Day.Between) "The date is there" else null
         else -> null
     }
+
+    /** Whether something moves on the way from one second to the next. */
+    fun glides(face: Face) = this == Level || this == Tape || this == Travel || this == Rise || this == Shadow || this == Full && face == Face.Dial
 }
 
 /** Where the date goes. */
@@ -68,34 +73,33 @@ class Beat {
     /** How far through the minute. */
     val part get() = passed.mod(60f) / 60
 
-    suspend fun count() {
+    suspend fun count(glides: Boolean) {
         first = System.currentTimeMillis() / 60_000 * 60
         way.snapTo((System.currentTimeMillis() / 1000 - first).toFloat())
         while (true) {
             delay(1000 - System.currentTimeMillis() % 1000)
-            way.animateTo((System.currentTimeMillis() / 1000 - first).toFloat(), tween(240))
+            val to = (System.currentTimeMillis() / 1000 - first).toFloat()
+            if (glides) way.animateTo(to, tween(240)) else way.snapTo(to)
         }
     }
 }
 
 @Composable
-fun beat(on: Boolean): Beat {
+fun beat(on: Boolean, glides: Boolean): Beat {
     val beat = remember { Beat() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(on) { if (on) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { beat.count() } }
+    LaunchedEffect(on, glides) { if (on) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { beat.count(glides) } }
     return beat
 }
 
 /** Writes [text] with its foot at [at]. [along] is how much of it is to the left of that. */
 fun DrawScope.write(cut: Cut, text: String, at: Offset, size: Float, colour: Color, along: Float = 0f, alpha: Float = 1f) {
     val glyph = cut[text]
-    val path = Path()
-    glyph.path.transform(Matrix().apply {
-        setTranslate(-lerp(glyph.left, glyph.right, along), 0f)
-        postScale(size, size)
-        postTranslate(at.x, at.y)
-    }, path)
-    drawPath(path.asComposePath(), colour, alpha)
+    withTransform({
+        translate(at.x, at.y)
+        scale(size, size, Offset.Zero)
+        translate(-lerp(glyph.left, glyph.right, along), 0f)
+    }) { drawPath(glyph.shape, colour, alpha) }
 }
 
 fun two(second: Int) = second.toString().padStart(2, '0')
@@ -220,17 +224,21 @@ fun DrawScope.tape(beat: Beat, y: Float, cut: Cut, palette: Palette, dp: Float) 
     }
 }
 
-/** This week, with today's number in a disc. */
-fun DrawScope.week(context: Context, now: Long, y: Float, cut: Cut, palette: Palette, dp: Float) {
-    val today = java.util.Calendar.getInstance().apply { timeInMillis = now }
-    val first = today.firstDayOfWeek
-    val names = java.text.DateFormatSymbols(context.resources.configuration.locales[0]).shortWeekdays
+/** This week: the first letter of each day, and for today, which is [at], its number. */
+class Week(context: Context, now: Long) {
+    private val today = Calendar.getInstance().apply { timeInMillis = now }
+    private val names = DateFormatSymbols(context.resources.configuration.locales[0]).shortWeekdays
+    val at = (today.get(Calendar.DAY_OF_WEEK) - today.firstDayOfWeek + 7) % 7
+    val days = List(7) { if (it == at) "${today.get(Calendar.DAY_OF_MONTH)}" else names[(today.firstDayOfWeek - 1 + it) % 7 + 1].take(1).uppercase() }
+}
+
+/** The [week], with today's number in a disc. */
+fun DrawScope.week(week: Week, y: Float, cut: Cut, palette: Palette, dp: Float) {
     val step = (size.width - 2 * MARGIN * dp - 32 * dp) / 6
-    val at = (today.get(java.util.Calendar.DAY_OF_WEEK) - first + 7) % 7
-    for (i in 0..6) {
+    week.days.forEachIndexed { i, text ->
         val x = (MARGIN + 16) * dp + i * step
-        if (i == at) drawCircle(palette.ink, 16 * dp, Offset(x, y))
-        val text = if (i == at) today.get(java.util.Calendar.DAY_OF_MONTH).toString() else names[(first - 1 + i) % 7 + 1].take(1).uppercase()
-        write(cut, text, Offset(x, y + 5.4f * dp), 15 * dp, if (i == at) palette.ground else palette.text, .5f, if (i == at) 1f else if (i < at) .5f else .92f)
+        val today = i == week.at
+        if (today) drawCircle(palette.ink, 16 * dp, Offset(x, y))
+        write(cut, text, Offset(x, y + 5.4f * dp), 15 * dp, if (today) palette.ground else palette.text, .5f, if (today) 1f else if (i < week.at) .5f else .92f)
     }
 }

@@ -27,15 +27,20 @@ fun daylight(day: Int, latitude: Double, longitude: Double): ClosedFloatingPoint
 }
 
 /** The sun over the city that the phone's time zone is named after. Close enough, and it asks for no permission. */
-class Sky(context: Context) {
-    private val places by lazy {
-        context.resources.openRawResource(R.raw.places).bufferedReader().readLines().map { it.split(' ') }.filter { it.size == 3 }
-            .associate { (zone, north, east) -> zone to (north.toDouble() to east.toDouble()) }
-    }
+class Sky(private val context: Context) {
+    private var zone = ""
+    private var place: Pair<Double, Double>? = null
+
+    private fun find(zone: String) = context.resources.openRawResource(R.raw.places).bufferedReader().useLines { all -> all.find { it.startsWith("$zone ") } }
+        ?.split(' ')?.let { (_, north, east) -> north.toDouble() to east.toDouble() }
 
     fun at(now: Long): Pair<Boolean, Float> {
-        val zone = TimeZone.getDefault()
-        val (north, east) = places[zone.id] ?: (40.0 to zone.rawOffset / 240_000.0)
+        val here = TimeZone.getDefault()
+        if (here.id != zone) {
+            zone = here.id
+            place = find(zone)
+        }
+        val (north, east) = place ?: (40.0 to here.rawOffset / 240_000.0)
         return sky(now / 60_000.0, north, east)
     }
 }
