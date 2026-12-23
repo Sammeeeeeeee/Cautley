@@ -19,7 +19,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +53,9 @@ private fun Stage.arriving(lower: Int) = (1 - motion.arrived) * (74 - 40 * lower
 fun Clock(now: Long, stage: Stage, palette: Palette) {
     val context = LocalContext.current
     val time = DateFormat.format(if (DateFormat.is24HourFormat(context)) "HHmm" else "hhmm", now).toString()
-    val measurer = rememberTextMeasurer(16)
+    val measurer = rememberTextMeasurer(0)
+    val tall = with(LocalDensity.current) { stage.digits.coerceAtLeast(1f).toSp() }
+    val glyphs = remember(measurer, tall) { Glyphs(measurer, TextStyle(fontFamily = Digits, fontWeight = FontWeight.Medium, fontSize = tall)) }
     val figures = remember { List(4) { Figure(time[it]) } }
     val last = remember { longArrayOf(now) }
     LaunchedEffect(now) {
@@ -66,12 +68,12 @@ fun Clock(now: Long, stage: Stage, palette: Palette) {
         if (stage.size.height == 0f) return@Canvas
         val motion = stage.motion
         val up = motion.clockOpen()
-        val cell = measurer.digit('0', stage.digits, this).size.width - .052f * stage.digits
+        val cell = glyphs['0'].size.width - .052f * stage.digits
         val foot = stage.foot
         val pivot = Offset(size.width / 2, foot)
         figures.forEachIndexed { i, figure ->
             val lower = i / 2
-            val text = measurer.digit(figure.shown, stage.digits, this)
+            val text = glyphs[figure.shown]
             val stand = foot - (1 - lower) * .773f * stage.digits
             val y = stand + figure.sunk * (size.height - stand + stage.digits * .75f) - up * stage.travel * (1.15f + .03f * (1 - lower)) + stage.arriving(lower)
             val aside = motion.lateOut(lower * .04f) * motion.side * size.width * 1.15f
@@ -80,11 +82,6 @@ fun Clock(now: Long, stage: Stage, palette: Palette) {
         }
     }
 }
-
-private fun TextMeasurer.digit(digit: Char, size: Float, density: androidx.compose.ui.unit.Density) = measure(
-    digit.toString(),
-    TextStyle(fontFamily = Digits, fontWeight = FontWeight.Medium, fontSize = with(density) { size.toSp() }),
-)
 
 /** A digit that sinks behind the dock and comes back up as the next one. */
 private class Figure(first: Char) {

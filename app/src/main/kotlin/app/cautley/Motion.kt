@@ -2,6 +2,7 @@ package app.cautley
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -207,7 +208,7 @@ class Motion(private val scope: CoroutineScope) {
         scope.launch { held.animateTo(0f, spring(1f, 300f)) }
     }
 
-    val lettersOpen get() = letter != null
+    val lettersOpen by derivedStateOf { letter != null }
 
     fun showLetters(side: Int) {
         this.side = side

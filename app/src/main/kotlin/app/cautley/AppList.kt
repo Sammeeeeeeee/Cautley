@@ -146,22 +146,27 @@ fun Modifier.faded(stage: Stage, shown: () -> Float) = graphicsLayer {
     val t = shown().coerceIn(0f, 1f)
     if (t <= 0f) return@drawWithContent
     val bar = stage.bar
-    fun fade(from: Float, to: Float, goes: Boolean) {
-        val top = if (goes) from else 0f
-        drawRect(
-            Brush.verticalGradient(*EASE.map { (at, a) -> at to Color.Black.copy(alpha = lerp(1f, if (goes) 1 - a else a, t)) }.toTypedArray(), startY = from, endY = to),
-            Offset(0f, top), Size(size.width, (if (goes) size.height else to) - top), blendMode = BlendMode.DstIn,
-        )
-    }
-    fade(stage.statusBar * .3f, stage.statusBar + 30 * stage.dp, goes = false)
+    /** Nothing is left at [gone], everything is at [whole]. */
+    fun fade(gone: Float, whole: Float) = withTransform({
+        translate(0f, gone)
+        scale(size.width, whole - gone, Offset.Zero)
+    }) { drawRect(FADE, Offset.Zero, UNIT, t, blendMode = BlendMode.DstOut) }
+    val top = stage.statusBar * .3f
+    drawRect(Color.Black, Offset.Zero, Size(size.width, top), t, blendMode = BlendMode.DstOut)
+    fade(top, stage.statusBar + 30 * stage.dp)
     val alone = stage.gathered.coerceIn(0f, 1f)
     // Without a bar, they go out at the bottom of the screen.
     val from = min(lerp(bar.center.y, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
-    fade(from, min(lerp(bar.bottom, size.height, alone), size.height), goes = true)
+    val bottom = min(lerp(bar.bottom, size.height, alone), size.height)
+    fade(bottom, from)
+    drawRect(Color.Black, Offset(0f, bottom), Size(size.width, size.height - bottom), t, blendMode = BlendMode.DstOut)
 }
 
-/** A straight fade has an edge you can see. This one has none. */
-private val EASE = List(9) { (it / 8f).let { x -> x to x * x * x * (x * (6 * x - 15) + 10) } }
+/** A straight fade has an edge you can see. This one has none. It is one unit tall, to be stretched. */
+private val FADE = Brush.verticalGradient(
+    *Array(9) { (it / 8f).let { x -> x to Color.Black.copy(alpha = 1 - x * x * x * (x * (6 * x - 15) + 10)) } }, startY = 0f, endY = 1f,
+)
+private val UNIT = Size(1f, 1f)
 
 private fun LazyListState.top(key: Any) =
     layoutInfo.visibleItemsInfo.find { it.key == key }?.let { (it.offset - layoutInfo.viewportStartOffset).toFloat() } ?: 0f
@@ -286,13 +291,15 @@ fun TopApps(
         else icon(it.app.home, it.app.list, open, x, y, icon, palette)
         val told = smooth(.62f, .98f, open)
         if (told <= 0) continue
+        val at = Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, y - it.name.size.height / 2f)
+        if (told == 1f) {
+            drawText(it.name, palette.text, at)
+            continue
+        }
         // The name comes out from behind the icon, with a soft edge.
         val soft = 48 * stage.dp
         val edge = told * (it.name.size.width + soft)
-        drawText(
-            it.name, Brush.horizontalGradient(listOf(palette.text, palette.text.copy(alpha = 0f)), edge - soft, edge),
-            Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, y - it.name.size.height / 2f),
-        )
+        drawText(it.name, Brush.horizontalGradient(listOf(palette.text, palette.text.copy(alpha = 0f)), edge - soft, edge), at)
     }
 }
 
