@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
@@ -79,7 +80,7 @@ fun Wardrobe(app: App, apps: Apps, choices: Choices, palette: Palette, done: () 
     val typed = query.text.toString()
     val racks by produceState<List<Rack<Chosen>>?>(null, all, typed) {
         value = all?.let { all ->
-            withContext(Dispatchers.Default) { all.map { Rack(it.pack, it.name, it.icons.like(typed, app)) } }.filter { it.icons.isNotEmpty() }
+            withContext(Dispatchers.Default) { all.map { ensureActive(); Rack(it.pack, it.name, it.icons.like(typed, app)) } }.filter { it.icons.isNotEmpty() }
         }
     }
     val shown = racks?.filter { only == null || it.pack == only }

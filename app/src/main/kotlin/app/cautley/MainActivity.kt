@@ -45,8 +45,8 @@ class Visit {
     /** The app was opened from the list or the alphabet, which stay as they were: going back leads there. Coming home does not. */
     var kept = false
     var deep = { false }
-    /** When it last came into view. */
-    var since = 0L
+    /** Whether it had only just come into view when last asked for. */
+    var fresh = false
     /** Where an app's icon is on the home screen, if it has one there. */
     var where: (ComponentName) -> Rect? = { null }
 }
@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private var unwatch = {}
     private var unhear = {}
     private var left = 0L
+    private var since = 0L
     private var stopped = 0L
 
     private val clock = object : BroadcastReceiver() {
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visit.now = System.currentTimeMillis()
-        visit.since = SystemClock.uptimeMillis()
+        since = SystemClock.uptimeMillis()
         // After a while nobody remembers where they were.
         if (visit.kept && SystemClock.elapsedRealtime() - stopped > MEMORY) visit.forgets++
         val ticks = IntentFilter(Intent.ACTION_TIME_TICK).apply {
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity() {
         music.start()
         visit.arrivals++
         load()
-        if (music.allowed) lifecycleScope.launch { Notices.wake(applicationContext) }
+        if (!Notices.bound && music.allowed) lifecycleScope.launch { Notices.wake(applicationContext) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -137,6 +138,7 @@ class MainActivity : ComponentActivity() {
         answer(intent, visit.where)
         // The gesture takes the focus as the finger sets off, and only asks for home once it lifts.
         visit.already = !visit.gone && (hasWindowFocus() || SystemClock.uptimeMillis() - left < GESTURE)
+        visit.fresh = SystemClock.uptimeMillis() - since < FRESH
         visit.gone = false
         visit.calls++
     }
@@ -160,6 +162,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val GESTURE = 1500
+        const val FRESH = 400
         const val MEMORY = 120_000
         /** Outlives a home screen that Android rebuilds halfway through. */
         val BACKGROUND = CoroutineScope(SupervisorJob() + Dispatchers.IO)

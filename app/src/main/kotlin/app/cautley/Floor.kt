@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -91,7 +92,7 @@ private const val EDGE = 12
 @Composable
 fun Floor(
     pager: PagerState, music: Music, widgets: Widgets, ids: List<Int>, stage: Stage, palette: Palette,
-    open: (String, Rect) -> Unit, add: () -> Unit, closed: () -> Unit, touched: () -> Unit,
+    open: (String, Rect) -> Unit, add: () -> Unit, closed: () -> Unit,
 ) {
     val feel = LocalFeel.current
     val motion = stage.motion
@@ -116,7 +117,7 @@ fun Floor(
                     awaitPointerEventScope {
                         while (true) {
                             awaitPointerEvent(PointerEventPass.Initial)
-                            touched()
+                            motion.touched = SystemClock.uptimeMillis()
                         }
                     }
                 },
@@ -163,7 +164,7 @@ fun Floor(
                                             val t = if (edited) motion.edit else 0f
                                             scaleX = 1 - .045f * t
                                             scaleY = scaleX
-                                            shape = RoundedCornerShape((38 - EDGE).dp)
+                                            shape = CORNERS
                                             clip = true
                                         },
                                     update = { widgets.fit(it, room, widgets.kept(id)) },
@@ -176,7 +177,7 @@ fun Floor(
                             ) {
                                 if (page > 1) Act("Left", palette, { arrow(it, -1) }) { widgets.move(id, -1) }
                                 if (page < ids.size) Act("Right", palette, { arrow(it, 1) }) { widgets.move(id, 1) }
-                                if (widgets.mayChange(id)) Act("Set up", palette, { sliders(it) }) { widgets.change(id) }
+                                if (remember { widgets.mayChange(id) }) Act("Set up", palette, { sliders(it) }) { widgets.change(id) }
                                 Act("Remove", palette, { bin(it) }) { widgets.remove(id) }
                                 Act("Done", palette, { tick(it) }) { widgets.edit(null) }
                             }
@@ -232,6 +233,7 @@ private suspend fun PointerInputScope.stretch(id: Int, widgets: Widgets, stage: 
 private const val LOW = 48f
 private const val GRIP = 14
 private const val TOOLS = 76
+private val CORNERS = RoundedCornerShape((38 - EDGE).dp)
 
 /** The part of the floor that is up, with the dock's own corners. */
 private data class Upper(val tall: Float, val round: Float) : Shape {

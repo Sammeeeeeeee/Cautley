@@ -47,7 +47,7 @@ class Pack(context: Context, val name: String) {
     }
 
     companion object {
-        fun label(context: Context, name: String) = context.packageManager.run { getApplicationLabel(getApplicationInfo(name, 0)).toString() }
+        fun label(context: Context, name: String) = runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(name, 0)).toString() } }.getOrDefault(name)
 
         fun installed(context: Context) = listOf("org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.gau.go.launcherex.theme")
             .flatMap { context.packageManager.queryIntentActivities(Intent(it), 0) }

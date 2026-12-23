@@ -65,7 +65,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -126,7 +125,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -190,7 +188,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     /** Closed by hand while the music played: it stays closed until something new starts. */
     var dismissed by remember { mutableStateOf(false) }
-    var touched by remember { mutableIntStateOf(0) }
 
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
@@ -300,7 +297,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(visit.calls) {
         if (visit.calls == 0) return@LaunchedEffect
         // Coming home from an app must not show the list it was opened from on the way.
-        if (visit.kept && SystemClock.uptimeMillis() - visit.since < 400) {
+        if (visit.kept && visit.fresh) {
             clear()
             return@LaunchedEffect motion.arrive()
         }
@@ -334,10 +331,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     // Left alone, the panel goes away by itself, but not while it plays or is being changed.
     val idle = motion.cardOpen && !music.playing && widgets.editing == null && !visit.covered && !motion.settingsOpen
     LaunchedEffect(idle) {
-        if (idle) snapshotFlow { touched }.collectLatest {
-            delay(IDLE)
-            motion.moveCard(false)
-        }
+        if (!idle) return@LaunchedEffect
+        motion.touched = SystemClock.uptimeMillis()
+        while (true) delay((motion.touched + IDLE - SystemClock.uptimeMillis()).takeIf { it > 0 } ?: break)
+        motion.moveCard(false)
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.drop(1).collect { if (motion.cardOpen && pager.isScrollInProgress) feel.step() }
@@ -595,7 +592,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
             add = { chosen = Page(widgets = true); motion.moveSettings(true) },
             closed = { dismissed = music.playing },
-            touched = { touched++ },
         )
         if (!motion.listOpen && !motion.lettersOpen) Box(
             Modifier

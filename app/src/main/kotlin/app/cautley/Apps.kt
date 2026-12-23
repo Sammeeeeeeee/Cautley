@@ -58,7 +58,8 @@ class App(val info: LauncherActivityInfo) {
     val archived = Build.VERSION.SDK_INT >= 35 && info.applicationInfo.isArchived
     /** When it was put on the phone, unless it came with it. */
     val installed = if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) info.firstInstallTime else null
-    val waiting get() = Notices.waiting[Notices.owner(packageName, info.user)] ?: 0
+    private val owner = Notices.owner(packageName, info.user)
+    val waiting get() = Notices.waiting[owner] ?: 0
 }
 
 class Apps(private val context: Context, private val choices: Choices) {

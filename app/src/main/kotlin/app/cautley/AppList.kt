@@ -249,10 +249,12 @@ class Counted(val text: () -> TextLayoutResult?, val grown: () -> Float)
 
 @Composable
 private fun rememberCount(app: App?, counting: () -> Boolean): Counted {
-    val measurer = rememberTextMeasurer()
     val now by remember(app) { derivedStateOf { if (counting()) app?.waiting ?: 0 else 0 } }
     val last = remember { mutableStateOf<TextLayoutResult?>(null) }
-    if (now > 0) last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Number) }
+    if (now > 0) {
+        val measurer = rememberTextMeasurer(1)
+        last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Number) }
+    }
     val grown = animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))
     return remember { Counted({ last.value }, { grown.value }) }
 }

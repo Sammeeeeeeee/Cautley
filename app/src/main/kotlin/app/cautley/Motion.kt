@@ -64,6 +64,8 @@ class Motion(private val scope: CoroutineScope) {
     val settings get() = page.value
     /** 1 while a widget is being changed. */
     val edit get() = tools.value
+    /** When a finger was last on the dock's upper floor. */
+    var touched = 0L
 
     var listOpen by mutableStateOf(false)
         private set

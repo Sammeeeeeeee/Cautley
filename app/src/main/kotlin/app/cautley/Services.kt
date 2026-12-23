@@ -66,7 +66,8 @@ class Notices : NotificationListenerService() {
         /** How many there are, by [owner]. */
         var waiting by mutableStateOf(emptyMap<String, Int>())
             private set
-        private var bound = false
+        var bound = false
+            private set
         private var shaken = false
 
         fun owner(app: String, user: UserHandle) = app + user.hashCode()

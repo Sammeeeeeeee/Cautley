@@ -13,7 +13,7 @@ val LocalFeel = staticCompositionLocalOf<Feel> { error("No one to feel it") }
 class Feel(context: Context) {
     private val motor = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val touch = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
-    private val fine = motor.areAllPrimitivesSupported(Composition.PRIMITIVE_CLICK, Composition.PRIMITIVE_TICK, Composition.PRIMITIVE_LOW_TICK)
+    private val fine by lazy { motor.areAllPrimitivesSupported(Composition.PRIMITIVE_CLICK, Composition.PRIMITIVE_TICK, Composition.PRIMITIVE_LOW_TICK) }
 
     /** Past a letter, a place in the dock, a page. */
     fun step() = play(VibrationEffect.EFFECT_TICK) { addPrimitive(Composition.PRIMITIVE_LOW_TICK, .7f) }
