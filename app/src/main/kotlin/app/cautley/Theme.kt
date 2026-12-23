@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -18,30 +19,39 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sin
 
 @Immutable
-data class Palette(val ground: Color, val ink: Color, val text: Color, val dark: Boolean)
+data class Palette(val ground: Color, val ink: Color, val text: Color, val dark: Boolean, val photo: Boolean = false) {
+    val quiet get() = text.copy(alpha = .6f)
+    val faint get() = text.copy(alpha = .16f)
+}
 
 /** The wallpaper picks the hue; lightness and strength are ours, so it never goes muddy. */
 @Composable
-fun palette(): Palette = palette(colorResource(android.R.color.system_accent1_500), isSystemInDarkTheme())
+fun palette(picture: Picture?): Palette =
+    if (picture != null) palette(picture.accent, picture.dark, photo = true)
+    else palette(colorResource(android.R.color.system_accent1_500), isSystemInDarkTheme())
 
-fun palette(accent: Color, dark: Boolean): Palette {
+fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
     val lab = accent.convert(ColorSpaces.Oklab)
     val colourful = hypot(lab.green, lab.blue) > .02f
-    val hue = clean((atan2(lab.blue, lab.green) * 180 / PI.toFloat() + 360) % 360)
+    val hue = clean(hue(lab.green, lab.blue))
     // Warm colours only stay clean if they are bright and their greys are plain. Teals need a little light too.
     val warmth = (1 - abs(hue - 38) / 40).coerceAtLeast(0f)
     val coolness = (1 - abs(hue - 185) / 50).coerceAtLeast(0f)
     val ink = when {
+        // Over a photo the clock has to stand clear of any colour behind it.
+        photo && dark -> if (colourful) vivid(.86f, hue, .1f) else Color(0xFFF2F2F4)
+        photo -> if (colourful) vivid(.36f, hue, .19f) else Color(0xFF151517)
         colourful -> vivid(if (dark) .68f + warmth * .04f else .52f + warmth * .15f + coolness * .08f, hue)
         dark -> Color(0xFFE8E8EA)
         else -> Color(0xFF151517)
     }
     fun grey(lightness: Float, chroma: Float) = oklch(lightness, if (colourful) chroma * (1 - warmth) else 0f, hue)
-    return if (dark) Palette(grey(.15f, .014f), ink, grey(.94f, .012f), true)
-    else Palette(grey(.968f, .006f), ink, grey(.2f, .04f), false)
+    return if (dark) Palette(grey(.15f, .014f), ink, grey(.94f, .012f), true, photo)
+    else Palette(grey(.968f, .006f), ink, grey(.2f, .04f), false, photo)
 }
 
 /** Between orange and green every deep colour is some kind of brown, so step round them. */
@@ -52,11 +62,35 @@ private fun clean(hue: Float) = when (hue) {
 }
 
 /** The strongest colour of this lightness and hue that a screen can show, up to a limit. */
-private fun vivid(lightness: Float, hue: Float): Color {
-    var chroma = .24f
+fun vivid(lightness: Float, hue: Float, most: Float = .24f): Color {
+    var chroma = most
     while (chroma > .02f && !shows(lightness, chroma, hue)) chroma -= .005f
     return oklch(lightness, chroma, hue)
 }
+
+/** The colour of an app: how strong, and which. Each style wants it lighter or darker. */
+class Tone(private val chroma: Float, private val hue: Float) {
+    private val strong = if (chroma < .03f) 0f else 1f
+    private val warm = strong > 0 && hue in 32f..105f
+    private fun tint(lightness: Float, most: Float, towards: Float = .1f) =
+        vivid(lightness, if (warm) lerp(30f, hue, towards) else hue, most * strong)
+
+    fun own(dark: Boolean) =
+        if (dark) tint(.76f, min(chroma + .02f, .17f), .35f) else tint(if (warm) .65f else .56f, min(chroma + .04f, .21f))
+    fun tile(dark: Boolean) = if (!dark) tint(.895f, .065f) else if (warm) tint(.4f, .14f) else tint(.33f, .085f)
+    fun onTile(dark: Boolean) = if (dark) tint(.87f, .1f) else if (warm) tint(.55f, .2f) else tint(.43f, .16f)
+    val pale get() = tint(.95f, .025f).toArgb()
+}
+
+class Lab(argb: Int) {
+    private val lab = Color(argb).convert(ColorSpaces.Oklab)
+    val a = lab.green
+    val b = lab.blue
+    val chroma = hypot(a, b)
+    val hue get() = hue(a, b)
+}
+
+fun hue(a: Float, b: Float) = (atan2(b, a) * 180 / PI.toFloat() + 360) % 360
 
 private fun oklch(l: Float, c: Float, hue: Float): Color {
     val h = hue * PI.toFloat() / 180
@@ -82,6 +116,19 @@ val Digits = FontFamily(
     Font(R.font.familjen, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
 )
 
-private val Text = FontFamily(Font(R.font.geist, variationSettings = FontVariation.Settings(FontVariation.weight(380))))
+private val Text = FontFamily(
+    Font(R.font.geist, variationSettings = FontVariation.Settings(FontVariation.weight(450))),
+    Font(R.font.geist, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+)
 
-val Name = TextStyle(fontFamily = Text, fontSize = 24.sp, letterSpacing = (-.03).em)
+// Three sizes of words, and no others.
+val Title = TextStyle(fontFamily = Text, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, letterSpacing = (-.025).em)
+val Body = TextStyle(fontFamily = Text, fontSize = 18.sp, letterSpacing = (-.01).em)
+val Label = TextStyle(fontFamily = Text, fontSize = 15.sp)
+
+/** Everything on the ground starts this far in. Glass reaches out to [SIDE]. */
+const val MARGIN = 24
+const val SIDE = 16
+/** An app, wherever it stands in a list, and the space from there to its name. */
+const val ICON = 48
+const val GAP = 16

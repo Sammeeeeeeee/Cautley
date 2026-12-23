@@ -31,6 +31,10 @@ class Motion(private val scope: CoroutineScope) {
     private val loose = Animatable(0f)
     private val shrunk = Animatable(0f)
     private val under = Animatable(0f)
+    private val back = Animatable(1f)
+    private val stack = Animatable(0f)
+    private val hold = Animatable(0f)
+    private val page = Animatable(0f)
 
     val open get() = list.value
     val out get() = edge.value
@@ -47,7 +51,15 @@ class Motion(private val scope: CoroutineScope) {
     val gathered get() = shrunk.value
     val sunk get() = under.value
     /** 1 while the bar waits at the height the keyboard is about to reach, 0 once it rides the keyboard. */
-    val hold get() = held.value
+    val waiting get() = held.value
+    /** 0 as an app closes over the home screen, then springs to 1. */
+    val arrived get() = back.value
+    /** The same a moment later, for whatever stands [steps] away from the app just closed. */
+    fun landed(steps: Int) = homes.at(steps * .045f)
+    /** How far the dock's upper floor is up, for the widgets. */
+    val card get() = stack.value
+    val menu get() = hold.value
+    val settings get() = page.value
 
     var listOpen by mutableStateOf(false)
         private set
@@ -57,10 +69,16 @@ class Motion(private val scope: CoroutineScope) {
     var side by mutableIntStateOf(1)
     var letter by mutableStateOf<Char?>(null)
         private set
-    var picked by mutableIntStateOf(-1)
+    var cardOpen by mutableStateOf(false)
+        private set
+    var menuOpen by mutableStateOf(false)
+        private set
+    var settingsOpen by mutableStateOf(false)
+        private set
 
     private val sheet = Trail { list.value }
     private val sides = Trail { edge.value }
+    private val homes = Trail { back.value }
 
     /** Going up, the top leads. Coming down, the bottom leads. Either way nothing runs into its neighbour. */
     fun rowOpen(row: Float) = sheet.at(lerp(row * .011f, (14 - row).coerceAtLeast(0f) * .01f, order.value))
@@ -71,10 +89,50 @@ class Motion(private val scope: CoroutineScope) {
     suspend fun follow(): Unit = coroutineScope {
         launch { sheet.follow() }
         launch { sides.follow() }
+        launch { homes.follow() }
     }
 
     /** Where the finger has put the sheet. A quick flick can end before a single frame has drawn it. */
     private var hand = 0f
+
+    fun leave() {
+        scope.launch { back.snapTo(0f) }
+    }
+
+    fun arrive() {
+        scope.launch { back.animateTo(1f, spring(.52f, 210f)) }
+    }
+
+    /** Where the finger has it. Several moves can come in one frame, before the first has landed. */
+    private var pulled: Float? = null
+
+    fun pullCard(by: Float) {
+        val at = ((pulled ?: stack.value) + by).coerceIn(0f, 1.04f)
+        pulled = at
+        scope.launch { stack.snapTo(at) }
+    }
+
+    fun moveCard(open: Boolean, velocity: Float = 0f) {
+        cardOpen = open
+        pulled = null
+        scope.launch { stack.animateTo(if (open) 1f else 0f, spring(if (open) .7f else .82f, 230f), velocity) }
+    }
+
+    fun settleCard(velocity: Float) = moveCard(if (abs(velocity) > .8f) velocity > 0 else (pulled ?: stack.value) > if (cardOpen) .8f else .25f, velocity)
+
+    fun moveMenu(open: Boolean) {
+        menuOpen = open
+        scope.launch { hold.animateTo(if (open) 1f else 0f, spring(if (open) .68f else 1f, if (open) 420f else 900f)) }
+    }
+
+    fun moveSettings(open: Boolean) {
+        settingsOpen = open
+        scope.launch { page.animateTo(if (open) 1f else 0f, spring(.86f, 260f)) }
+    }
+
+    fun dragSettings(to: Float) {
+        scope.launch { page.snapTo(to) }
+    }
 
     fun grab() {
         hand = list.value
@@ -169,7 +227,6 @@ class Motion(private val scope: CoroutineScope) {
 
     fun hideLetters() {
         letter = null
-        picked = -1
         scope.launch { edge.animateTo(0f, spring(.8f, 260f)) }
     }
 
@@ -177,13 +234,14 @@ class Motion(private val scope: CoroutineScope) {
         listOpen = false
         tucked = false
         letter = null
-        picked = -1
         list.snapTo(0f)
         shrunk.snapTo(0f)
         under.snapTo(0f)
         edge.snapTo(0f)
         order.snapTo(0f)
         held.snapTo(0f)
+        menuOpen = false
+        hold.snapTo(0f)
     }
 }
 
@@ -225,6 +283,9 @@ class Trail(private val now: () -> Float) {
                     it
                 }
             } while (time - moved < REACH * scale)
+            // Whoever asks from now on, however late, sees where things came to rest.
+            values.fill(values[head])
+            frame++
         }
     }
 
@@ -236,7 +297,7 @@ class Trail(private val now: () -> Float) {
     }
 
     private companion object {
-        const val LENGTH = 64
+        const val LENGTH = 96
         const val REACH = 300_000_000L
     }
 }

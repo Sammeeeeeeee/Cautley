@@ -1,5 +1,7 @@
 package app.cautley
 
+import android.content.Context
+import android.content.pm.LauncherActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,35 +10,195 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color as Tint
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withClip
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
 import kotlin.math.sqrt
 
-private const val SIZE = 144
+/** The styles. Anything else is the package name of an icon pack. */
+const val ONE = "one"
+const val REAL = "real"
+const val OWN = "own"
+const val TILE = "tile"
+val STYLES = listOf(ONE, REAL, OWN, TILE)
+
+private const val SIZE = 160
+
+/** An app's icon in one style. A shape has colours to be drawn in; a picture is drawn as it is. */
+class Art(val image: ImageBitmap, private val style: String, private val tone: Tone, val plate: Tint) {
+    fun draw(scope: DrawScope, x: Float, y: Float, size: Float, palette: Palette) = with(scope) {
+        when (style) {
+            ONE -> put(x, y, size * .73f, palette.text)
+            OWN -> put(x, y, size * .84f, tone.own(palette.dark))
+            TILE -> {
+                withTransform({
+                    translate(x, y)
+                    scale(size / 2, size / 2, Offset.Zero)
+                }) { drawPath(SHAPE, tone.tile(palette.dark)) }
+                put(x, y, size * .58f, tone.onTile(palette.dark))
+            }
+            else -> put(x, y, size, null)
+        }
+    }
+
+    /** The plate spreads to fill [at] with the icon in its middle. A bare shape floods with the app's own colour. */
+    fun open(scope: DrawScope, at: androidx.compose.ui.geometry.Rect, corner: CornerRadius, icon: Float, t: Float, palette: Palette) = with(scope) {
+        val bare = style == ONE || style == OWN
+        val spread = if (bare) smooth(0f, .12f, t) else 1f
+        val colour = if (style == TILE) tone.tile(palette.dark) else plate
+        drawRoundRect(
+            colour,
+            at.center - Offset(at.width, at.height) * (spread / 2),
+            Size(at.width * spread, at.height * spread),
+            corner,
+        )
+        val x = at.center.x
+        val y = at.center.y
+        if (!bare) return@with draw(scope, x, y, icon, palette)
+        val over = if (plate.luminance() > .45f) Tint(0xFF111114) else Tint.White
+        put(x, y, icon * .73f, androidx.compose.ui.graphics.lerp(if (style == ONE) palette.text else tone.own(palette.dark), over, smooth(0f, .25f, t)))
+    }
+
+    private fun DrawScope.put(x: Float, y: Float, size: Float, colour: Tint?) = withTransform({
+        translate(x - size / 2, y - size / 2)
+        scale(size / image.width, size / image.height, Offset.Zero)
+    }) { drawImage(image, colorFilter = colour?.let(ColorFilter::tint)) }
+}
+
+/** One icon turning into another: the second opens out of the middle of the first. */
+fun DrawScope.icon(from: Art?, to: Art?, turned: Float, x: Float, y: Float, size: Float, palette: Palette) {
+    val t = smooth(.1f, .9f, turned)
+    if (t < 1 || to == null) from?.draw(this, x, y, size * (1 - .3f * t), palette)
+    if (t <= 0 || to == null) return
+    if (t == 1f) return to.draw(this, x, y, size, palette)
+    val hole = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(x, y), size * .75f * t)) }
+    clipPath(hole) { to.draw(this, x, y, size * (.7f + .3f * t), palette) }
+}
+
+/** The square with soft sides that every icon with a plate is cut to, one unit from its middle. */
+private val SHAPE = Path().apply {
+    for (i in 0 until 96) {
+        val a = i * 2 * PI / 96
+        val x = (abs(cos(a)).pow(2 / 4.8) * sign(cos(a))).toFloat()
+        val y = (abs(sin(a)).pow(2 / 4.8) * sign(sin(a))).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+/** Draws any app in any style. */
+class Icons(private val context: Context) {
+    private var pack: Pack? = null
+
+    fun art(info: LauncherActivityInfo, style: String): Art {
+        val icon = info.getIcon(0)
+        val whole = whole(icon)
+        val tone = tone(whole)
+        val plate = plate(whole)
+        return when (style) {
+            ONE, OWN, TILE -> Art(singleColour(icon), style, tone, plate)
+            REAL -> Art(whole.asImageBitmap(), style, tone, plate)
+            else -> Art(packed(info, style) ?: whole.asImageBitmap(), style, tone, plate)
+        }
+    }
+
+    fun pack(name: String): Art = whole(context.packageManager.getApplicationIcon(name)).let { Art(it.asImageBitmap(), REAL, tone(it), plate(it)) }
+
+    @Synchronized
+    private fun packed(info: LauncherActivityInfo, name: String): ImageBitmap? {
+        val from = pack?.takeIf { it.name == name } ?: runCatching { Pack(context, name) }.getOrNull()?.also { pack = it }
+        val icon = from?.icon(info.componentName) ?: return null
+        if (icon is AdaptiveIconDrawable) return whole(icon).asImageBitmap()
+        return draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }.asImageBitmap()
+    }
+
+    /** The app's own icon, cut to one shape. An old icon with a shape of its own gets a pale plate. */
+    private fun whole(icon: Drawable): Bitmap {
+        val shape = android.graphics.Path(SHAPE.asAndroidPath()).apply {
+            transform(android.graphics.Matrix().apply { setScale(SIZE / 2f, SIZE / 2f); postTranslate(SIZE / 2f, SIZE / 2f) })
+        }
+        if (icon is AdaptiveIconDrawable) return draw { withClip(shape) { layers(icon) } }
+        val bare = draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }
+        val pixels = bare.pixels()
+        val full = pixels.count { Color.alpha(it) > 250 } > pixels.size * .93f
+        return draw {
+            withClip(shape) {
+                if (!full) drawColor(tone(bare).pale)
+                val inset = if (full) 0 else (SIZE * .13f).toInt()
+                drawBitmap(bare, null, Rect(inset, inset, SIZE - inset, SIZE - inset), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+        }
+    }
+
+    /** The colour at the edge of an icon, for the window it opens into. */
+    private fun plate(whole: Bitmap) = Tint(whole.getPixel(SIZE / 2, (SIZE * .05f).toInt())).copy(alpha = 1f)
+
+    /** The hue most of an icon's colour is in. */
+    private fun tone(icon: Bitmap): Tone {
+        val pixels = icon.pixels()
+        val a = FloatArray(24)
+        val b = FloatArray(24)
+        val weight = FloatArray(24)
+        for (i in pixels.indices step 7) if (Color.alpha(pixels[i]) > 200) {
+            val lab = Lab(pixels[i])
+            if (lab.chroma < .04f) continue
+            val bin = (lab.hue / 15).toInt().coerceIn(0, 23)
+            a[bin] += lab.a * lab.chroma
+            b[bin] += lab.b * lab.chroma
+            weight[bin] += lab.chroma
+        }
+        val most = weight.indices.maxBy { weight[it] }
+        if (weight[most] < pixels.size / 7 * .003f) return Tone(0f, 0f)
+        return Tone(sqrt(a[most] * a[most] + b[most] * b[most]) / weight[most], hue(a[most], b[most]))
+    }
+}
+
+private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+
+private fun Canvas.layers(icon: AdaptiveIconDrawable) {
+    // An adaptive layer is half as big again as the part that shows.
+    val over = SIZE / 4
+    listOfNotNull(icon.background, icon.foreground).forEach {
+        it.bounds = Rect(-over, -over, SIZE + over, SIZE + over)
+        it.draw(this)
+    }
+}
 
 /**
  * Any app icon as one white shape, ready to tint. Uses the app's themed icon if it has one.
  * Otherwise finds the plate the logo sits on and keeps whatever stands out from it.
  */
-fun singleColour(icon: Drawable): ImageBitmap {
+private fun singleColour(icon: Drawable): ImageBitmap {
     val adaptive = icon as? AdaptiveIconDrawable
     val themed = adaptive?.monochrome
-    val pixels = IntArray(SIZE * SIZE)
-    draw {
-        // An adaptive layer is half as big again as the part that shows.
+    val pixels = draw {
         val over = SIZE / 4
-        val layer = Rect(-over, -over, SIZE + over, SIZE + over)
         when {
-            themed != null -> themed.apply { bounds = layer }.draw(this)
-            adaptive != null -> listOfNotNull(adaptive.background, adaptive.foreground)
-                .forEach { it.bounds = layer; it.draw(this) }
+            themed != null -> themed.apply { bounds = Rect(-over, -over, SIZE + over, SIZE + over) }.draw(this)
+            adaptive != null -> layers(adaptive)
             else -> icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this)
         }
-    }.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
-
+    }.pixels()
     val alpha = FloatArray(pixels.size) { Color.alpha(pixels[it]) / 255f }
     if (themed == null) standOut(pixels, alpha)
     return fit(alpha)

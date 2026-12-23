@@ -20,7 +20,13 @@ class Glass {
         shader.setFloatUniform("drop", drop.center.x, drop.center.y, drop.width / 2, drop.height / 2)
         shader.setFloatUniform("neck", lerp(52f, 1f, smooth(0f, .6f, motion.free)) * stage.dp)
         shader.setFloatUniform("shown", motion.out)
-        shader.setFloatUniform("frost", smooth(.3f, 1f, motion.open))
+        shader.setFloatUniform("photo", if (palette.photo) 1f else 0f)
+        // Words need a calmer ground than icons do.
+        shader.setFloatUniform("frost", maxOf(smooth(.3f, 1f, motion.open), motion.card.coerceAtMost(1f)))
+        shader.setFloatUniform("bend", stage.round)
+        val menu = stage.menu
+        shader.setFloatUniform("menu", menu.center.x, menu.center.y, if (motion.menu > .01f) menu.width / 2 else 0f, menu.height / 2)
+        shader.setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
         shader.setFloatUniform("dp", stage.dp)
         shader.setFloatUniform("dark", if (palette.dark) 1f else 0f)
         shader.setColorUniform("tint", palette.ink.toArgb())
@@ -36,6 +42,10 @@ uniform float4 rail;
 uniform float4 drop;
 uniform float neck;
 uniform float shown;
+uniform float bend;
+uniform float4 menu;
+uniform float menuBend;
+uniform float photo;
 uniform float frost;
 uniform float dp;
 uniform float dark;
@@ -52,7 +62,8 @@ float pill(float2 p, float4 box, float r) {
 }
 
 float shape(float2 p) {
-    float d = pill(p, box, box.w);
+    float d = pill(p, box, bend);
+    if (menu.z > 0.0) d = min(d, pill(p, menu, menuBend));
     if (shown > 0.01) {
         float2 r = max(drop.zw, 0.01);
         float bead = (length((p - drop.xy) / r) - 1.0) * min(r.x, r.y);
@@ -69,18 +80,21 @@ half4 main(float2 p) {
     half3 c = at(p);
     float d = shape(p);
     if (d > 0.0) {
-        float shade = 1.0 - smoothstep(-14.0 * dp, 42.0 * dp, shape(p - float2(0.0, 12.0 * dp)));
-        c = mix(c, mix(tint.rgb * 0.25, half3(0.0), half(dark)), half(shade * shade * mix(0.17, 0.5, dark)));
+        float shade = 1.0 - smoothstep(-16.0 * dp, 52.0 * dp, shape(p - float2(0.0, 12.0 * dp)));
+        c = mix(c, mix(tint.rgb * 0.25, half3(0.0), half(dark)), half(shade * shade * mix(0.11, 0.45, dark)));
     }
     if (d < 1.0) {
+        // Seen this wide, the glass has no creases where two shapes meet.
+        float2 w = float2(7.0 * dp, 0.0);
+        float2 lean = float2(shape(p + w.xy) - shape(p - w.xy), shape(p + w.yx) - shape(p - w.yx)) / (2.0 * w.x);
         float2 e = float2(1.2 * dp, 0.0);
         float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
         n /= max(length(n), 0.0001);
         float depth = clamp(-d / (24.0 * dp), 0.0, 1.0);
-        float bend = pow(1.0 - depth, 2.2);
-        float2 q = p - n * bend * 34.0 * dp;
-        float2 split = n * bend * 2.5 * dp;
-        float spread = mix(7.0 + 3.0 * frost, 1.4, bend) * dp;
+        float pull = pow(1.0 - depth, 2.2);
+        float2 q = p - lean * pull * 34.0 * dp;
+        float2 split = lean * pull * 2.5 * dp;
+        float spread = mix(7.0 + 3.0 * frost, 1.4, pull) * dp;
         half3 s = half3(0.0);
         float total = 0.0;
         // A different turn for every pixel hides the pattern of the samples, like ground glass.
@@ -91,7 +105,7 @@ half4 main(float2 p) {
             float2 u = q + float2(cos(a), sin(a)) * r * spread;
             float weight = exp(-2.0 * r * r);
             half3 seen = at(u);
-            if (bend > 0.03) {
+            if (pull > 0.03) {
                 seen.r = at(u - split).r;
                 seen.b = at(u + split).b;
             }
@@ -99,13 +113,14 @@ half4 main(float2 p) {
             total += weight;
         }
         s /= half(total);
-        s = mix(s, mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), half(mix(0.34, 0.16, dark)));
-        s = mix(s, mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), half(0.5 * frost * depth));
+        s = mix(s, mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), half(mix(mix(0.34, 0.54, photo), 0.16, dark)));
+        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : frost;
+        s = mix(s, mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), half(0.62 * max(calm, photo * dark * 0.8) * depth));
         float light = pow(max(dot(n, normalize(float2(-0.5, -0.85))), 0.0), 2.0)
             + 0.55 * pow(max(dot(n, normalize(float2(0.5, 0.85))), 0.0), 3.0);
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);
         s += half(rim * light * mix(0.85, 0.6, dark));
-        s -= half((1.0 - depth) * 0.035 * (1.0 - dark));
+        s -= half((1.0 - depth) * 0.014 * (1.0 - dark));
         c = mix(c, s, half(clamp(0.5 - d, 0.0, 1.0)));
     }
     return half4(clamp(c, 0.0, 1.0), 1.0);

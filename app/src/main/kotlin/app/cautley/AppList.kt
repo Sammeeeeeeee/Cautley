@@ -1,5 +1,6 @@
 package app.cautley
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -22,19 +23,22 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -56,13 +60,14 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val ICON = 27.dp
+/** The box an icon sits in, in the dock. */
+const val DOCKED = 44f
 
 /** What a tap or a long press on an app does. The rectangle is where it was on screen. */
-class Taps(val open: (App, Rect) -> Unit, val details: (App, Rect) -> Unit)
+class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit)
 
 /**
- * Every app, A to Z. The first four rows are left empty: the dock's own icons travel up into them.
+ * Every other app, most used first. The first four rows are left empty: the dock's own icons travel up into them.
  * [searching] closes that gap while there is something typed.
  */
 @Composable
@@ -102,7 +107,7 @@ fun AppList(
             }) {
                 if (open && !typed) top.forEachIndexed { i, it ->
                     Target(
-                        it.app, pressed[i], Modifier.offset(48.dp - ICON / 2),
+                        it.app, pressed[i], Modifier.offset(MARGIN.dp), ICON.dp,
                         Modifier.fillMaxWidth().height(Dp(stage.row / stage.dp)), taps,
                     )
                 }
@@ -111,7 +116,8 @@ fun AppList(
         itemsIndexed(apps, key = { _, app -> app.id }) { i, app ->
             AppRow(
                 app,
-                if (typed && i == 0) palette.ink else palette.text,
+                palette,
+                if (typed && i > 0) palette.quiet else palette.text,
                 Modifier
                     .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(.8f, 500f))
                     .graphicsLayer { translationY = stage.rowShift(list.top(app.id), stretch) },
@@ -123,13 +129,38 @@ fun AppList(
     }
 }
 
+/** Rows go out before the status bar, and under the search bar. */
+fun Modifier.faded(stage: Stage, shown: () -> Float) = graphicsLayer {
+    compositingStrategy = if (shown() > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithContent {
+    drawContent()
+    val t = shown().coerceIn(0f, 1f)
+    if (t <= 0f) return@drawWithContent
+    val bar = stage.bar
+    fun fade(from: Float, to: Float, goes: Boolean) {
+        val top = if (goes) from else 0f
+        drawRect(
+            Brush.verticalGradient(*EASE.map { (at, a) -> at to Color.Black.copy(alpha = lerp(1f, if (goes) 1 - a else a, t)) }.toTypedArray(), startY = from, endY = to),
+            Offset(0f, top), Size(size.width, (if (goes) size.height else to) - top), blendMode = BlendMode.DstIn,
+        )
+    }
+    fade(stage.statusBar * .3f, stage.statusBar + 30 * stage.dp, goes = false)
+    val alone = stage.gathered.coerceIn(0f, 1f)
+    // Without a bar, they go out at the bottom of the screen.
+    val from = min(lerp(bar.center.y, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
+    fade(from, min(lerp(bar.bottom, size.height, alone), size.height), goes = true)
+}
+
+/** A straight fade has an edge you can see. This one has none. */
+private val EASE = List(9) { (it / 8f).let { x -> x to x * x * x * (x * (6 * x - 15) + 10) } }
+
 private fun LazyListState.top(key: Any) =
     layoutInfo.visibleItemsInfo.find { it.key == key }?.let { (it.offset - layoutInfo.viewportStartOffset).toFloat() } ?: 0f
 
 /** How far a row resting at [y] is from there: below the screen while closed, and stretched by a scroll. */
 private fun Stage.rowShift(y: Float, stretch: Stretch): Float {
     val place = (y + row / 2 - first) / row
-    val below = size.height + 20 * dp - first - min(place, TOP.toFloat()) * row + (place - TOP).coerceAtLeast(0f) * 15 * dp
+    val below = size.height + 48 * dp - first - min(place, TOP.toFloat()) * row + (place - TOP).coerceAtLeast(0f) * 15 * dp
     return (1 - motion.rowOpen(place.coerceAtLeast(0f))) * below + stretched(place, stretch)
 }
 
@@ -138,7 +169,7 @@ private fun Stage.stretched(place: Float, stretch: Stretch) =
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppRow(app: App, colour: Color, modifier: Modifier, stage: Stage, taps: Taps, enabled: Boolean = true) {
+fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage: Stage, taps: Taps, enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .96f else 1f, spring(.6f, 900f))
@@ -151,7 +182,7 @@ fun AppRow(app: App, colour: Color, modifier: Modifier, stage: Stage, taps: Taps
                 source,
                 indication = null,
                 enabled = enabled,
-                onLongClick = { taps.details(app, place.bounds) },
+                onLongClick = { taps.hold(app, place.bounds) },
                 onClick = { taps.open(app, place.bounds) },
             )
             .graphicsLayer {
@@ -159,16 +190,19 @@ fun AppRow(app: App, colour: Color, modifier: Modifier, stage: Stage, taps: Taps
                 scaleY = scale
                 transformOrigin = TransformOrigin(0f, .5f)
             }
-            .padding(start = 48.dp - ICON / 2, end = 24.dp),
+            .padding(start = MARGIN.dp, end = MARGIN.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.size(ICON).onGloballyPositioned { place.at = it }) {
-            icon(app, size.width / 2, size.height / 2, size.width, colour)
+        val art = app.list
+        val drawn = remember { Animatable(if (art != null) 1f else 0f) }
+        LaunchedEffect(art != null) { if (art != null) drawn.animateTo(1f, spring(.7f, 500f)) }
+        Canvas(Modifier.size(ICON.dp).onGloballyPositioned { place.at = it }) {
+            art?.draw(this, center.x, center.y, size.width * drawn.value, palette)
         }
         BasicText(
             app.name,
-            Modifier.padding(start = 34.dp - ICON / 2),
-            Name.copy(color = colour),
+            Modifier.padding(start = GAP.dp),
+            Body.copy(color = colour),
             overflow = TextOverflow.Ellipsis,
             maxLines = 1,
         )
@@ -190,11 +224,11 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage:
         val down by source.collectIsPressedAsState()
         animateFloatAsState(if (down) .86f else 1f, spring(.5f, 900f))
     }
-    val width = ((stage.size.width - 106 * stage.dp).roundToInt()).coerceAtLeast(0)
+    val width = ((stage.size.width - stage.words - MARGIN * stage.dp).roundToInt()).coerceAtLeast(0)
     return remember(apps, stage, width) {
         apps.mapIndexed { i, app ->
             val name = measurer.measure(
-                app.name, Name, TextOverflow.Ellipsis, maxLines = 1,
+                app.name, Body, TextOverflow.Ellipsis, maxLines = 1,
                 constraints = Constraints(maxWidth = width),
             )
             Top(app, name) { scales[i].value }
@@ -208,7 +242,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, stage:
  */
 @Composable
 fun TopApps(
-    top: List<Top>, onGlass: Boolean, searching: () -> Float,
+    top: List<Top>, onGlass: Boolean, latest: App?, searching: () -> Float,
     list: LazyListState, stretch: Stretch, stage: Stage, palette: Palette,
 ) = Canvas(Modifier.fillMaxSize()) {
     val scrolled = list.layoutInfo.run {
@@ -217,36 +251,37 @@ fun TopApps(
     top.forEachIndexed { i, it ->
         val open = stage.motion.rowOpen(i * .6f)
         val rest = stage.first + i * stage.row + scrolled.coerceAtLeast(-(stage.first + 5 * stage.row).toInt()) + stage.stretched(i.toFloat(), stretch)
-        val y = lerp(stage.dockY, rest, open)
-        val x = lerp(stage.slot(i, top.size), stage.column, smooth(.08f, .94f, open)) - searching() * size.width
-        val icon = lerp(32f, 27f, open.coerceIn(0f, 1f)) * stage.dp * lerp(it.scale(), 1f, open.coerceIn(0f, 1f))
+        val seat = stage.seat(i)
+        val y = lerp(seat.y, rest, open)
+        val x = lerp(seat.x, stage.column, smooth(.08f, .94f, open)) - searching() * size.width
+        val near = open.coerceIn(0f, 1f)
+        // The app just closed lands in its place with a bounce. The others are nudged by it.
+        val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i))
+        val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back, 1f, near)
         if (y < -stage.row) return@forEachIndexed
         val inDock = open < .45f
         if (onGlass) {
-            if (inDock) clipRect(top = stage.glass.top) { icon(it.app, x, y, icon, palette.text) }
+            if (inDock) clipRect(top = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
             return@forEachIndexed
         }
-        if (inDock) clipRect(bottom = stage.glass.top) { icon(it.app, x, y, icon, palette.text) }
-        else icon(it.app, x, y, icon, palette.text)
+        if (inDock) clipRect(bottom = stage.bar.top) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
+        else icon(it.app.home, it.app.list, open, x, y, icon, palette)
         val told = smooth(.62f, .98f, open)
-        if (told > 0) clipRect(left = x + 18 * stage.dp, right = x + 18 * stage.dp + (it.name.size.width + 24 * stage.dp) * told) {
-            drawText(it.name, palette.text, Offset(x + (34 - (1 - told) * 18) * stage.dp, y - it.name.size.height / 2f))
-        }
+        if (told <= 0) return@forEachIndexed
+        // The name comes out from behind the icon, with a soft edge.
+        val soft = 48 * stage.dp
+        val edge = told * (it.name.size.width + soft)
+        drawText(
+            it.name, Brush.horizontalGradient(listOf(palette.text, palette.text.copy(alpha = 0f)), edge - soft, edge),
+            Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, y - it.name.size.height / 2f),
+        )
     }
-}
-
-private fun DrawScope.icon(app: App, x: Float, y: Float, size: Float, colour: Color) {
-    val image = app.icon ?: return
-    withTransform({
-        translate(x - size / 2, y - size / 2)
-        scale(size / image.width, size / image.height, Offset.Zero)
-    }) { drawImage(image, colorFilter = ColorFilter.tint(colour)) }
 }
 
 /** What a finger can hit where [TopApps] draws: icons in the dock while closed, rows of the list while open. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, modifier: Modifier, taps: Taps) {
+private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, side: Dp, modifier: Modifier, taps: Taps) {
     val place = remember { Place() }
     Box(
         modifier
@@ -254,21 +289,21 @@ private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, m
             .combinedClickable(
                 source,
                 indication = null,
-                onLongClick = { taps.details(app, place.bounds) },
+                onLongClick = { taps.hold(app, place.bounds) },
                 onClick = { taps.open(app, place.bounds) },
             ),
         Alignment.CenterStart,
-    ) { Box(icon.size(ICON).onGloballyPositioned { place.at = it }) }
+    ) { Box(icon.size(side).onGloballyPositioned { place.at = it }) }
 }
 
 @Composable
 fun DockTargets(top: List<Top>, pressed: List<MutableInteractionSource>, stage: Stage, taps: Taps) = top.forEachIndexed { i, it ->
-    val half = 36 * stage.dp
+    val half = stage.touch / 2
     Target(
-        it.app, pressed[i], Modifier.offset(36.dp - ICON / 2),
+        it.app, pressed[i], Modifier.offset(Dp(half / stage.dp - DOCKED / 2)), DOCKED.dp,
         Modifier
-            .offset { IntOffset((stage.slot(i, top.size) - half).roundToInt(), (stage.dockY - half).roundToInt()) }
-            .size(72.dp),
+            .offset { IntOffset((stage.slot(i) - half).roundToInt(), (stage.dockY - half).roundToInt()) }
+            .size(Dp(stage.touch / stage.dp)),
         taps,
     )
 }

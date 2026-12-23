@@ -2,6 +2,7 @@ package app.cautley
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -26,43 +27,63 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var letters by mutableStateOf(emptyList<Char>())
 
     val dp = with(density) { 1.dp.toPx() }
-    val row = max(54 * dp, with(density) { 25.sp.toPx() } * 1.7f)
-    val column = 48 * dp
+    val row = max(68 * dp, with(density) { 19.sp.toPx() } * 1.7f)
+    val column = (MARGIN + ICON / 2) * dp
+    val words = (MARGIN + ICON + GAP) * dp
 
     val first get() = statusBar + 56 * dp
     val dockY get() = size.height - max(navigationBar + 8 * dp, 26 * dp) - 38 * dp
     val travel get() = dockY - first
-    private val dockHalf get() = min(size.width / 2 - 18 * dp, 220 * dp)
+    private val dockHalf get() = min(size.width / 2 - SIDE * dp, 220 * dp) * lerp(.78f, 1f, motion.arrived)
 
     val keyboardTop: Float
         get() {
             val now = keyboard().toFloat()
-            return size.height - lerp(now, max(now, usualKeyboard), motion.hold)
+            return size.height - lerp(now, max(now, usualKeyboard), motion.waiting)
         }
+
+    /** The dock at rest. */
+    val dockWide get() = 2 * min(size.width / 2 - SIDE * dp, 220 * dp)
 
     /** 1 when search waits in its bubble. Pulling the sheet down turns the bubble back into the dock. */
     val gathered get() = motion.gathered * smooth(.4f, 1f, motion.open)
 
-    /** The glass: a dock at 0, a search bar at 1, one shape all the way between. */
-    val glass: Rect
+    /** Where the dock is now. It comes up as the home screen arrives, and leaves when the alphabet takes its place. */
+    val dock get() = lifted(motion.arrived)
+    private fun lifted(arrived: Float) = dockY + (1 - arrived) * 44 * dp + motion.out.coerceAtLeast(0f) * (size.height - dockY + 76 * dp)
+
+    /** Coming home sends a ripple through the dock, from the icon of the app just closed. */
+    var source by mutableIntStateOf(0)
+    fun landed(i: Int) = motion.landed(abs(i - source))
+    fun seat(i: Int) = Offset(slot(i), lifted(landed(i)))
+
+    /** The lower floor: a dock at 0, a search bar at 1, one shape all the way between. */
+    val bar: Rect
         get() {
             val open = motion.open
-            val seat = min(keyboardTop - 14 * dp, size.height - max(navigationBar + 8 * dp, 26 * dp)) - 27 * dp
-            val y = lerp(dockY, seat, open)
+            val seat = min(keyboardTop - 14 * dp, size.height - max(navigationBar + 8 * dp, 26 * dp)) - 28 * dp
+            val y = lerp(dock, seat, open)
             val turned = smooth(.08f, .9f, open)
             val pull = min(abs(motion.speed) * 2.2f, 9f) * dp
-            val half = dockHalf - 4 * dp * turned - pull * 1.6f
-            val tall = lerp(38f, 27f, turned) * dp + pull * .9f
+            val half = dockHalf - pull * 1.6f
+            val tall = lerp(38f, 28f, turned) * dp + pull * .9f
             val low = motion.sunk * smooth(.4f, 1f, open) * 130 * dp
             return Rect(
                 lerp(size.width / 2 - half, size.width - 80 * dp, gathered),
-                y - tall - gathered * dp + low,
+                y - tall + low,
                 lerp(size.width / 2 + half, size.width - 24 * dp, gathered),
-                y + tall + gathered * dp + low,
+                y + tall + low,
             )
         }
 
-    fun slot(i: Int, count: Int) = size.width / 2 + (i - (count - 1) / 2f) * (dockHalf - 44 * dp) * 2 / 3
+    /** The one piece of glass. */
+    val glass get() = bar.run { copy(top = top - rise) }
+    val round get() = bar.height / 2
+
+    /** Four apps, then a narrower place for the chevron. Everything on the glass lines up with them. */
+    val pitch get() = (2 * dockHalf - 76 * dp) / 3.8f
+    fun slot(i: Int) = size.width / 2 - dockHalf + 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
+    val touch get() = min(72 * dp, (dockWide - 76 * dp) / 3.8f)
 
     /** The letters stay put when the rail slips away from under them. */
     val lettersX get() = side(lerp(28f, 20f, motion.free) * dp - (1 - motion.out) * 70 * dp)
@@ -92,13 +113,36 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     fun letterY(i: Int) = railY + (i - (letters.size - 1) / 2f) * gap
     fun letterAt(y: Float) = ((y - letterY(0)) / gap).roundToInt().coerceIn(letters.indices)
 
-    /** Rows of one letter gather round it, as far as the screen allows. */
-    fun gather(count: Int, i: Int): Float {
-        val gap = min(row * 1.06f, (dockY - 60 * dp - first) / count)
-        val reach = (count - 1) / 2f * gap
-        val middle = letterY(letters.indexOf(motion.letter).coerceAtLeast(0))
-        return middle.coerceIn(first + reach, max(first + reach, dockY - 70 * dp - reach)) + (i - (count - 1) / 2f) * gap
+    val floor get() = size.height - navigationBar - 24 * dp
+
+    fun overflows(rows: Int) = rows * row > floor - first + row / 2
+
+    /** Rows of one letter gather round it. Too many to fit start at the top, and scroll. */
+    fun gather(rows: Int, letter: Char?): Float {
+        val top = first - row / 2
+        val middle = letterY(letters.indexOf(letter).coerceAtLeast(0))
+        return (middle - rows * row / 2).coerceIn(top, max(top, floor - rows * row))
     }
+
+    /** How tall the thing on the dock's upper floor is. */
+    var upper: () -> Float = { 0f }
+
+    /** The dock grows a floor for the widgets. Letters and the list want the room back. */
+    val rise get() = motion.card * (1 - max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))) * upper()
+
+    /** What is being held, and where its menu opens. */
+    var held by mutableStateOf(Rect.Zero)
+    var menuSize by mutableStateOf(Size.Zero)
+    val menuOpen: Rect
+        get() {
+            val left = (held.center.x - 36 * dp).coerceIn(SIDE * dp, max(SIDE * dp, size.width - SIDE * dp - menuSize.width))
+            val top = if (held.center.y < size.height * .45f) held.bottom + 14 * dp else min(held.top, glass.top + 12 * dp) - 22 * dp - menuSize.height
+            return Rect(Offset(left, top), menuSize)
+        }
+    val menu get() = androidx.compose.ui.geometry.lerp(held, menuOpen, motion.menu)
 
     private fun side(inset: Float) = if (motion.side > 0) size.width - inset else inset
 }
+
+/** A floor with one row on it. */
+const val ROOM = 86

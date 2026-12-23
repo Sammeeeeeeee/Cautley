@@ -1,7 +1,6 @@
 package app.cautley
 
 import android.annotation.SuppressLint
-import android.app.ActivityOptions
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -14,18 +13,21 @@ import android.view.View
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.verticalDrag
@@ -56,10 +58,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -67,15 +71,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -89,6 +96,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.ImeAction
@@ -101,22 +109,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
+fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visit: Visit) {
     val view = LocalView.current
     val context = LocalContext.current
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    val palette = palette()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val night = isSystemInDarkTheme()
+    val picture = pictures.of(night)
+    val palette = palette(picture)
+    val now = visit.now
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -133,10 +147,28 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
     val pressed = remember { List(TOP) { MutableInteractionSource() } }
 
     val typed = query.text.isNotBlank()
-    val found = remember(apps.all, query.text.toString()) { search(apps.all, query.text.toString()) }
+    val found = remember(apps.used, apps.opened, apps.dock, query.text.toString()) {
+        if (query.text.isBlank()) apps.used - apps.dock.toSet() else search(apps.opened, query.text.toString())
+    }
+    val sure = !typed || found.isNotEmpty() && isSure(found[0], query.text.toString())
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
     val groups = remember(apps.all) { apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })).toMap() }
-    val top = rememberTop(apps.top, pressed, stage)
+    val top = rememberTop(apps.dock, pressed, stage)
+    var held by remember { mutableStateOf<Held?>(null) }
+    var opening by remember { mutableStateOf<Opening?>(null) }
+    val grown = remember { Animatable(0f) }
+    val ids = choices.widgets.keys.toList()
+    val pager = rememberPagerState { choices.widgets.size + 2 }
+    SideEffect {
+        stage.upper = {
+            val from = widgets.floor(pager.currentPage, ids)
+            val away = pager.currentPageOffsetFraction
+            val to = widgets.floor(pager.currentPage + if (away < 0) -1 else 1, ids)
+            lerp(from.toFloat(), to.toFloat(), abs(away)) * stage.dp
+        }
+    }
+    /** Closed by hand while the music played: it stays closed until something new starts. */
+    var dismissed by remember { mutableStateOf(false) }
 
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
@@ -147,27 +179,82 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
     }
 
     val taps = remember {
+        fun open(app: App, art: Art?, from: Rect) {
+            if (!apps.open(app, from.pixels(), context.opening())) return
+            opening = Opening(art, from)
+            scope.launch {
+                grown.snapTo(0f)
+                grown.animateTo(1f, spring(1f, 190f, .001f))
+            }
+        }
         Taps(
-            open = { app, from ->
-                val options = ActivityOptions.makeClipRevealAnimation(
-                    view, from.left.toInt(), from.top.toInt(), from.width.toInt(), from.height.toInt(),
-                )
-                apps.open(app, from.pixels(), options.toBundle())
-            },
-            details = { app, from ->
+            open = { app, from -> open(app, if (motion.listOpen || motion.lettersOpen || app.home == null) app.list else app.home, from) },
+            hold = { app, from ->
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                apps.details(app, from.pixels())
+                keyboard?.hide()
+                held = Held(app)
+                stage.held = from
+                motion.moveMenu(true)
             },
         )
     }
 
     LaunchedEffect(motion) { motion.follow() }
     LaunchedEffect(stretch) { stretch.follow() }
-    LaunchedEffect(visits) {
+    LaunchedEffect(visit.leavings) {
         focus.clearFocus()
         query.clearText()
+        opening = null
+        grown.snapTo(0f)
         motion.reset()
+        motion.leave()
         list.scrollToItem(0)
+    }
+    LaunchedEffect(visit.arrivals) {
+        stage.source = top.indexOfFirst { it.app === apps.latest }.coerceAtLeast(0)
+        motion.arrive()
+    }
+    LaunchedEffect(visit.calls) {
+        if (visit.calls == 0) return@LaunchedEffect
+        // The home gesture first puts away whatever is open. With nothing left to put away, it brings up search.
+        val busy = motion.menuOpen || motion.lettersOpen || motion.settingsOpen || motion.listOpen
+        motion.moveMenu(false)
+        motion.hideLetters()
+        motion.moveSettings(false)
+        if (motion.listOpen) motion.move(false) else if (!busy && visit.already) motion.move(true)
+    }
+    // An app that never came: the icon goes back to its place.
+    LaunchedEffect(opening) {
+        if (opening == null) return@LaunchedEffect
+        delay(900)
+        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        grown.animateTo(0f, spring(1f, 300f, .001f))
+        opening = null
+    }
+    LaunchedEffect(music.playing, choices.music) {
+        if (!choices.music) return@LaunchedEffect
+        if (music.playing) {
+            if (dismissed || motion.cardOpen) return@LaunchedEffect
+            pager.requestScrollToPage(0)
+            motion.moveCard(true)
+        } else {
+            delay(6000)
+            dismissed = false
+            if (motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
+        }
+    }
+    LaunchedEffect(palette.dark) {
+        val window = (view.context as android.app.Activity).window
+        androidx.core.view.WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = !palette.dark
+            isAppearanceLightNavigationBars = !palette.dark
+        }
+    }
+    SideEffect {
+        visit.where = { app ->
+            val i = apps.dock.indexOfFirst { it.info.componentName == app || it.packageName == app.packageName }
+            if (i < 0) null else Rect(Offset(stage.slot(i), stage.dockY), DOCKED / 2 * stage.dp)
+        }
     }
     LaunchedEffect(motion.listOpen, motion.tucked) {
         if (motion.listOpen && !motion.tucked) {
@@ -203,8 +290,16 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
             motion.release()
         }
     }
-    PredictiveBackHandler(motion.listOpen || motion.lettersOpen) { progress ->
+    PredictiveBackHandler(motion.listOpen || motion.lettersOpen || motion.menuOpen || motion.settingsOpen) { progress ->
         try {
+            if (motion.menuOpen) {
+                progress.collect {}
+                return@PredictiveBackHandler motion.moveMenu(false)
+            }
+            if (motion.settingsOpen) {
+                progress.collect { motion.dragSettings(1 - it.progress * .12f) }
+                return@PredictiveBackHandler motion.moveSettings(false)
+            }
             if (motion.listOpen) {
                 motion.grab()
                 var before = 0f
@@ -215,12 +310,18 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
                 motion.hideLetters()
             }
         } catch (_: CancellationException) {
-            if (motion.listOpen) motion.move(true)
+            if (motion.settingsOpen) motion.moveSettings(true) else if (motion.listOpen) motion.move(true)
         }
     }
 
+    val corner = remember(view) {
+        view.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+    }
     val pull = remember(stage) { Pull(stage, stretch) { keyboard?.hide() } }
-    val letterApps by rememberUpdatedState(groups)
+    val lock = {
+        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (!Lock.now()) motion.moveSettings(true)
+    }
 
     Box(
         Modifier
@@ -234,56 +335,42 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
             }
             .pointerInput(stage) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (motion.listOpen) return@awaitEachGesture
-                    val reach = (if (motion.lettersOpen) 56 else EDGE) * stage.dp
-                    val side = when {
-                        down.position.x < reach && (motion.side < 0 || !motion.lettersOpen) -> -1
-                        down.position.x > size.width - reach && (motion.side > 0 || !motion.lettersOpen) -> 1
-                        else -> 0
-                    }
-                    if (side != 0 && motion.open < .05f && down.position.y < stage.dockY - 38 * stage.dp) {
-                        if (stage.letters.isEmpty()) return@awaitEachGesture
-                        fun follow(at: Offset) {
-                            val inward = if (side > 0) size.width - at.x else at.x
-                            val chosen = motion.letter
-                            if (chosen != null && chosen != SEARCH && inward > PICK * stage.dp) {
-                                val rows = letterApps[chosen].orEmpty()
-                                val row = rows.indices.minByOrNull { abs(stage.gather(rows.size, it) - at.y) } ?: -1
-                                if (row != motion.picked) view.performHapticFeedback(TICK)
-                                motion.picked = row
-                                return
-                            }
-                            motion.picked = -1
-                            val i = stage.letterAt(at.y)
-                            if (stage.letters[i] == chosen) return
-                            view.performHapticFeedback(TICK)
-                            motion.point(stage.letters[i], i, stage.letterY(i))
-                        }
+                    // The edge asks first. Otherwise a finger resting there becomes a long press, and the letters stop following it.
+                    val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+                    if (motion.listOpen || motion.menuOpen || motion.settingsOpen) return@awaitEachGesture
+                    val side = if (down.position.x > size.width / 2) 1 else -1
+                    val inward = if (side > 0) size.width - down.position.x else down.position.x
+                    val onDock = !motion.lettersOpen && down.position.y > stage.glass.top
+                    val beside = motion.open < .05f && !onDock && stage.letters.isNotEmpty()
+                    val rail = if (motion.lettersOpen && motion.side == side) 64 else EDGE
+                    if (beside && inward < rail * stage.dp) {
                         down.consume()
-                        motion.showLetters(side)
-                        follow(down.position)
-                        drag(down.id) {
-                            it.consume()
-                            follow(it.position)
-                        }
-                        currentEvent.changes.find { it.id == down.id }?.let { follow(it.position) }
-                        if (motion.letter == SEARCH) {
-                            motion.move(true)
-                            return@awaitEachGesture
-                        }
-                        val app = letterApps[motion.letter]?.getOrNull(motion.picked) ?: return@awaitEachGesture
-                        val y = stage.gather(letterApps[motion.letter].orEmpty().size, motion.picked)
-                        taps.open(app, Rect(Offset(stage.column, y), 14 * stage.dp))
-                        return@awaitEachGesture
+                        return@awaitEachGesture letters(down.id, down.position, side, stage, view)
                     }
+                    awaitFirstDown(requireUnconsumed = false)
                     val tracker = VelocityTracker()
                     tracker.addPointerInputChange(down)
-                    var over = 0f
-                    val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, slop ->
+                    var past = Offset.Zero
+                    val start = awaitTouchSlopOrCancellation(down.id) { change, slop ->
                         change.consume()
-                        over = slop
+                        past = slop
                     } ?: return@awaitEachGesture
+                    if (abs(past.x) > abs(past.y)) {
+                        if (!onDock || past.x < 0 == motion.cardOpen) return@awaitEachGesture
+                        val whole = stage.dockWide * .6f
+                        motion.pullCard(-past.x / whole)
+                        horizontalDrag(start.id) {
+                            tracker.addPointerInputChange(it)
+                            motion.pullCard(-it.positionChange().x / whole)
+                            it.consume()
+                        }
+                        motion.settleCard(-tracker.calculateVelocity().x / whole)
+                        dismissed = !motion.cardOpen && music.playing
+                        return@awaitEachGesture
+                    }
+                    val over = past.y
+                    if (beside && over > 0 && !motion.lettersOpen && inward < WIDE * stage.dp)
+                        return@awaitEachGesture letters(start.id, start.position, side, stage, view)
                     motion.hideLetters()
                     if (over > 0 && motion.open < .02f) {
                         var pulled = over
@@ -316,59 +403,90 @@ fun Launcher(apps: Apps, now: Long, visits: Int, isHome: Boolean) {
                 .graphicsLayer {
                     clip = true
                     if (stage.size.height > 0) renderEffect = glass.over(stage, palette)
-                }
-                .background(palette.ground),
+                },
         ) {
+            Backdrop(picture, stage, palette)
             Clock(now, stage, palette)
-            Box(Modifier.fillMaxSize().nestedScroll(pull)) {
+            Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                 AppList(found, top, pressed, typed, searching::value, list, stretch, stage, palette, taps)
-                TopApps(top, false, searching::value, list, stretch, stage, palette)
+                TopApps(top, false, apps.latest, searching::value, list, stretch, stage, palette)
             }
             // Above the list, which would otherwise take every touch while it is closed.
             if (!motion.listOpen) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(horizontal = (if (motion.lettersOpen) 56 else EDGE).dp)
                         .combinedClickable(
                             null,
                             indication = null,
-                            onLongClickLabel = "Wallpaper",
-                            onLongClick = { context.go(Intent(Intent.ACTION_SET_WALLPAPER)) },
+                            onLongClickLabel = "Settings",
+                            onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
+                            onDoubleClick = lock.takeIf { choices.lock },
                             onClick = motion::hideLetters,
                         )
                         .semantics {
                             customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
                         },
                 )
-                ClockTarget(now, stage)
-                Ask(apps, isHome, stage, palette)
+                ClockTarget(now, stage, lock.takeIf { choices.lock }) { motion.moveSettings(true) }
+                Ask(apps, visit.isHome, stage, palette)
             }
-            LetterApps(groups[motion.letter].orEmpty(), stage, palette, taps)
-            Fade(stage, palette)
+            Events(now, visit.arrivals, choices.events, stage, palette)
+            LetterApps(groups, stage, palette, taps)
         }
-        TopApps(top, true, searching::value, list, stretch, stage, palette)
+        TopApps(top, true, apps.latest, searching::value, list, stretch, stage, palette)
         Letters(stage, palette)
-        if (!motion.listOpen) DockTargets(top, pressed, stage, taps)
-        Search(query, field, stage, palette) { found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), 14 * stage.dp)) } }
+        if (!motion.listOpen && !motion.lettersOpen) DockTargets(top, pressed, stage, taps)
+        Search(query, field, stage, palette, if (typed && !sure) query.text.toString() else null) {
+            found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
+        }
         SearchTarget(stage)
+        Floor(
+            pager, music, widgets, ids, stage, palette,
+            open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
+            add = { motion.moveSettings(true) },
+            closed = { dismissed = music.playing },
+        )
+        if (!motion.listOpen && !motion.lettersOpen) Box(
+            Modifier
+                .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
+                .size(Dp(stage.touch / stage.dp))
+                .semantics { contentDescription = "Widgets"; selected = motion.cardOpen }
+                .clickable(null, null) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    motion.moveCard(!motion.cardOpen)
+                    dismissed = !motion.cardOpen && music.playing
+                },
+        )
+        Menu(held, apps, choices, stage, palette) { app, instead ->
+            motion.moveMenu(false)
+            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            scope.launch { apps.favourite(app, instead) }
+        }
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, stage, palette)
+        Grow(opening, grown::value, corner, stage, palette)
     }
 }
 
-/** Nothing shows below the bar, and rows go out before the status bar. */
-@Composable
-private fun Fade(stage: Stage, palette: Palette) = Canvas(Modifier.fillMaxSize()) {
-    val open = (stage.motion.open * 6).coerceIn(0f, 1f)
-    if (open <= 0) return@Canvas
-    val clear = palette.ground.copy(alpha = 0f)
-    val bar = stage.glass
-    drawRect(Brush.verticalGradient(listOf(clear, palette.ground), bar.center.y, bar.bottom), Offset(0f, bar.center.y), alpha = open)
-    val top = stage.statusBar + 20 * stage.dp
-    drawRect(
-        Brush.verticalGradient(0f to palette.ground, stage.statusBar / top to palette.ground.copy(alpha = .94f), 1f to clear, startY = 0f, endY = top),
-        size = size.copy(height = top),
-        alpha = smooth(.75f, 1f, stage.motion.open),
-    )
+/** A finger on the edge: the alphabet comes out and the letter follows. */
+private suspend fun AwaitPointerEventScope.letters(finger: PointerId, from: Offset, side: Int, stage: Stage, view: View) {
+    val motion = stage.motion
+    fun follow(at: Offset) {
+        // Reaching in for an app must not change the letter on the way.
+        if (motion.letter != null && (if (side > 0) size.width - at.x else at.x) > REACH * stage.dp) return
+        val i = stage.letterAt(at.y)
+        if (stage.letters[i] == motion.letter) return
+        view.performHapticFeedback(TICK)
+        motion.point(stage.letters[i], i, stage.letterY(i))
+    }
+    motion.showLetters(side)
+    follow(from)
+    drag(finger) {
+        it.consume()
+        follow(it.position)
+    }
+    currentEvent.changes.find { it.id == finger }?.let { follow(it.position) }
+    if (motion.letter == SEARCH) motion.move(true)
 }
 
 @Composable
@@ -377,18 +495,21 @@ private fun Search(
     field: FocusRequester,
     stage: Stage,
     palette: Palette,
+    unknown: String?,
     go: () -> Unit,
 ) {
     val motion = stage.motion
     if (!motion.listOpen && motion.open < .01f) return
+    val context = LocalContext.current
+    val elsewhere by animateFloatAsState(if (unknown != null) 1f else 0f, spring(.55f, 420f))
     val active = motion.listOpen && !motion.tucked
-    val hint = androidx.compose.ui.text.rememberTextMeasurer().let { it.measure("Search", Name.copy(fontSize = Name.fontSize * .84f)) }
+    val hint = androidx.compose.ui.text.rememberTextMeasurer().let { it.measure("Search", Body) }
     Box(
         Modifier
             .graphicsLayer {
-                translationY = stage.glass.center.y - size.height / 2
+                translationY = stage.bar.center.y - size.height / 2
                 // Clipping also keeps touches beside the glass for the rows behind it.
-                shape = Span(stage.glass.left, stage.glass.right)
+                shape = Span(stage.bar.left, stage.bar.right)
                 clip = true
             }
             .fillMaxWidth()
@@ -401,32 +522,43 @@ private fun Search(
                 onDragStopped = { motion.settle(-it / stage.travel) },
             )
             .drawWithContent {
-                // As the bar gathers into its bubble, its edge wipes the words away and leaves the icon.
-                val bar = stage.glass
-                val x = 48 * stage.dp
-                clipRect(left = bar.left + 20 * stage.dp * stage.gathered.coerceIn(0f, 1f), right = bar.right - 18 * stage.dp) {
+                // The bar is laid out like a row of the list. As it gathers into its bubble, the icon wipes the words away.
+                val bar = stage.bar
+                val gathered = stage.gathered.coerceIn(0f, 1f)
+                val icon = lerp(stage.column, bar.right - bar.height / 2, gathered)
+                clipRect(left = icon + 16 * stage.dp, right = bar.right - 20 * stage.dp) {
                     this@drawWithContent.drawContent()
-                    if (query.text.isEmpty()) clipRect(right = x + hint.size.width * smooth(.32f, .72f, motion.open) * 1.1f) {
-                        drawText(hint, palette.text.copy(alpha = .5f), Offset(x + 2 * stage.dp, (size.height - hint.size.height) / 2))
-                    }
+                    if (query.text.isEmpty()) drawText(
+                        hint, palette.quiet, Offset(stage.words, (size.height - hint.size.height) / 2),
+                        alpha = smooth(.4f, .9f, motion.open),
+                    )
                 }
-                val icon = smooth(.55f, 1f, stage.gathered)
-                if (icon > 0) magnifier(bar.right - bar.height / 2, size.height / 2, 28 * stage.dp * icon, palette.text)
+                magnifier(icon, size.height / 2, 26 * stage.dp * smooth(.35f, .85f, motion.open), palette.text)
             },
-        contentAlignment = androidx.compose.ui.Alignment.CenterStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
         BasicTextField(
             query,
-            Modifier.fillMaxWidth().padding(horizontal = 48.dp).focusRequester(field).semantics { contentDescription = "Search apps" },
+            Modifier.fillMaxWidth().padding(start = (MARGIN + ICON + GAP).dp, end = lerp(48f, 128f, elsewhere).coerceAtLeast(48f).dp).focusRequester(field).semantics { contentDescription = "Search apps" },
             enabled = active,
-            textStyle = Name.copy(color = palette.text, fontSize = Name.fontSize * .84f),
+            textStyle = Body.copy(color = palette.text),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
             onKeyboardAction = { go() },
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(palette.ink),
         )
+        if (elsewhere > .01f) androidx.compose.foundation.layout.Row(Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)) {
+            Elsewhere("Ask Claude", { elsewhere }, { burst(it, palette.text) }) { context.askClaude(unknown ?: return@Elsewhere) }
+            Elsewhere("Search the web", { elsewhere }, { globe(it, palette.text) }) { context.searchWeb(unknown ?: return@Elsewhere) }
+        }
     }
 }
+
+/** Somewhere else to take what was typed. */
+@Composable
+private fun Elsewhere(name: String, shown: () -> Float, draw: DrawScope.(Float) -> Unit, act: () -> Unit) = Canvas(
+    Modifier.size(48.dp, 56.dp).semantics { contentDescription = name }.clickable(null, null, onClick = act),
+) { draw(25 * density * shown().coerceAtLeast(0f)) }
 
 private data class Span(val left: Float, val right: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
@@ -439,15 +571,16 @@ private fun SearchTarget(stage: Stage) {
     if (!stage.motion.listOpen || !stage.motion.tucked) return
     Box(
         Modifier
-            .offset { stage.glass.center.let { IntOffset((it.x - 32 * stage.dp).roundToInt(), (it.y - 32 * stage.dp).roundToInt()) } }
+            .offset { stage.bar.center.let { IntOffset((it.x - 32 * stage.dp).roundToInt(), (it.y - 32 * stage.dp).roundToInt()) } }
             .size(64.dp)
             .semantics { contentDescription = "Search" }
             .clickable(null, null, onClick = stage.motion::untuck),
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClockTarget(now: Long, stage: Stage) {
+private fun ClockTarget(now: Long, stage: Stage, twice: (() -> Unit)?, hold: () -> Unit) {
     val context = LocalContext.current
     val motion = stage.motion
     if (stage.size.height == 0f || motion.lettersOpen) return
@@ -458,7 +591,7 @@ private fun ClockTarget(now: Long, stage: Stage) {
             .offset { IntOffset(at.left.roundToInt(), at.top.roundToInt()) }
             .size(Dp(at.width / stage.dp), Dp(at.height / stage.dp))
             .semantics { contentDescription = android.text.format.DateFormat.getTimeFormat(context).format(now) }
-            .clickable(null, null) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) },
+            .combinedClickable(null, null, onLongClick = hold, onDoubleClick = twice) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) },
     )
 }
 
@@ -482,8 +615,8 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
                 else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))
                     context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
-            .padding(horizontal = 32.dp, vertical = 14.dp),
-        Name.copy(color = palette.text),
+            .padding(horizontal = MARGIN.dp, vertical = 14.dp),
+        Body.copy(color = palette.text),
     )
 }
 
@@ -521,15 +654,17 @@ private class Pull(private val stage: Stage, private val stretch: Stretch, priva
     }
 }
 
+/** Touching this close to the side brings the alphabet at once. Pulling down does it from further in. */
 private const val EDGE = 28
-private const val PICK = 110
+private const val WIDE = 76
+private const val REACH = 110
 private val TICK = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
 private val POP = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.CONFIRM
 
 private fun Rect.pixels() = PixelRect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
 
 /** A launcher that crashes stops being the home app, so nothing that fails to open may bring it down. */
-private fun Context.go(intent: Intent) = runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+fun Context.go(intent: Intent) = runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
 /** There is no public call for this; every launcher does it this way. */
 @SuppressLint("WrongConstant", "PrivateApi")

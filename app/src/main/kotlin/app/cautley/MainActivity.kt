@@ -2,10 +2,13 @@ package app.cautley
 
 import android.app.role.RoleManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,57 +17,107 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+/** What the home screen needs to know about coming and going. */
+class Visit {
+    var now by mutableLongStateOf(System.currentTimeMillis())
+    var isHome by mutableStateOf(true)
+    /** Counted each time it comes into view, goes out of view, and is asked for by the home gesture. */
+    var arrivals by mutableIntStateOf(0)
+    var leavings by mutableIntStateOf(0)
+    var calls by mutableIntStateOf(0)
+    /** Whether it was already in front when last asked for. */
+    var already = false
+    /** Where an app's icon is on the home screen, if it has one there. */
+    var where: (ComponentName) -> Rect? = { null }
+}
+
 class MainActivity : ComponentActivity() {
-    private val apps by lazy { Apps(applicationContext) }
-    private var now by mutableLongStateOf(System.currentTimeMillis())
-    private var visits by mutableIntStateOf(0)
-    private var isHome by mutableStateOf(true)
+    private val choices by lazy { Choices(this) }
+    private val apps by lazy { Apps(applicationContext, choices) }
+    private val pictures by lazy { Pictures(applicationContext) }
+    private val music by lazy { Music(applicationContext, lifecycleScope) }
+    private lateinit var widgets: Widgets
+    private val visit = Visit()
     private var loading: Job? = null
     private var unwatch = {}
+    private var started = 0L
+    private var covered = 0L
 
     private val clock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            now = System.currentTimeMillis()
+            visit.now = System.currentTimeMillis()
         }
     }
+
+    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
+        widgets = Widgets(this, choices)
         unwatch = apps.watch(::load)
-        setContent { Launcher(apps, now, visits, isHome) }
+        lifecycleScope.launch { pictures.load(dark) }
+        setContent { Launcher(apps, choices, pictures, music, widgets, visit) }
     }
 
     override fun onStart() {
         super.onStart()
-        now = System.currentTimeMillis()
+        started = SystemClock.uptimeMillis()
+        visit.now = System.currentTimeMillis()
         val ticks = IntentFilter(Intent.ACTION_TIME_TICK).apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         registerReceiver(clock, ticks)
+        widgets.start()
+        music.start()
+        visit.arrivals++
         load()
     }
 
+    /** The home gesture itself may take the focus for a moment. An open notification panel holds it for longer. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) covered = SystemClock.uptimeMillis()
+    }
+
+    private fun since(time: Long) = SystemClock.uptimeMillis() - time
+
     override fun onResume() {
         super.onResume()
-        isHome = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
+        visit.isHome = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
     }
 
     override fun onStop() {
         unregisterReceiver(clock)
-        visits++
+        widgets.stop()
+        music.stop()
+        visit.leavings++
+        val dark = dark
+        BACKGROUND.launch { pictures.share(dark) }
         super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        visits++
+        answer(intent, visit.where)
+        visit.already = since(started) > 700 && (hasWindowFocus() || since(covered) < 700)
+        visit.calls++
+    }
+
+    @Deprecated("Widgets still answer this way")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        widgets.result(requestCode, resultCode)
     }
 
     override fun onDestroy() {
@@ -75,5 +128,10 @@ class MainActivity : ComponentActivity() {
     private fun load() {
         loading?.cancel()
         loading = lifecycleScope.launch { apps.refresh() }
+    }
+
+    private companion object {
+        /** Outlives a home screen that Android rebuilds halfway through. */
+        val BACKGROUND = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

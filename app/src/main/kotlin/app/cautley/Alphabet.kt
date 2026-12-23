@@ -5,7 +5,16 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -39,7 +48,7 @@ fun DrawScope.magnifier(x: Float, y: Float, size: Float, colour: Color, tall: Fl
     translate(x, y)
     scale(1f, tall, Offset.Zero)
 }) {
-    val line = size * .105f
+    val line = size * LINE
     val lens = Offset(-size * .09f, -size * .09f)
     drawCircle(colour, size * .33f, lens, style = Stroke(line))
     drawLine(colour, lens + Offset(size * .245f, size * .245f), Offset(size * .42f, size * .42f), line, StrokeCap.Round)
@@ -53,7 +62,7 @@ fun Letters(stage: Stage, palette: Palette) {
     val drop = remember { Path() }
     Canvas(Modifier.fillMaxSize()) {
         if (motion.out < .005f) return@Canvas
-        val big = Name.copy(fontSize = (44 * stage.dp).toSp())
+        val big = Body.copy(fontSize = (44 * stage.dp).toSp())
         fun letter(char: Char, x: Float, y: Float, wide: Float, tall: Float, colour: Color) {
             if (char == SEARCH) return magnifier(x, y, 30 * stage.dp * wide, colour, tall / wide)
             val text = measurer.measure(char.toString(), big)
@@ -85,35 +94,59 @@ fun Letters(stage: Stage, palette: Palette) {
     }
 }
 
-/** The apps that start with the chosen letter, gathered beside it. */
+/** The apps that start with the chosen letter, gathered beside it. More than fit will scroll. */
 @Composable
-fun LetterApps(apps: List<App>, stage: Stage, palette: Palette, taps: Taps) {
+fun LetterApps(groups: Map<Char, List<App>>, stage: Stage, palette: Palette, taps: Taps) {
     val motion = stage.motion
-    var shown by remember { mutableStateOf(emptyList<App>()) }
-    if (motion.letter != null) shown = apps
+    var shown by remember { mutableStateOf<Char?>(null) }
+    if (motion.letter != null) shown = motion.letter
+    val out by remember { derivedStateOf { motion.lateOut(.2f) > .001f || motion.out > .001f } }
+    if (!out) return
     val right = motion.side > 0
-    shown.forEachIndexed { i, app ->
-        key(app.id) {
-            val enter = remember { Animatable(if (motion.out > .5f) .82f else 0f) }
-            LaunchedEffect(Unit) { enter.animateTo(1f, spring(.7f, 380f)) }
-            val lit = remember { Animatable(1f) }
-            val chosen = motion.picked == -1 || motion.picked == i
-            LaunchedEffect(chosen) { lit.animateTo(if (chosen) 1f else .3f, spring(1f, 900f)) }
-            AppRow(
-                app,
-                palette.text,
-                Modifier
-                    .graphicsLayer {
-                        val away = 1 - minOf(motion.lateOut(.02f + i * .015f), enter.value)
-                        translationX = -motion.side * away * size.width
-                        translationY = stage.gather(shown.size, i) - stage.row / 2
-                        alpha = lit.value
-                    }
-                    .padding(start = if (right) 0.dp else 108.dp, end = if (right) 108.dp else 0.dp),
-                stage,
-                taps,
-                enabled = motion.letter != null,
-            )
+    val apps = groups[shown].orEmpty()
+    key(shown) {
+        val list = rememberLazyListState()
+        val started = remember { motion.out > .5f }
+        val padding = remember(stage) {
+            object : PaddingValues {
+                override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+                override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+                override fun calculateTopPadding() = Dp(stage.gather(apps.size, shown) / stage.dp)
+                override fun calculateBottomPadding() =
+                    if (stage.overflows(apps.size)) Dp((stage.size.height - stage.floor) / stage.dp) else 0.dp
+            }
+        }
+        LazyColumn(
+            Modifier
+                .fillMaxSize()
+                // The strip beside the edge stays free for changing the letter.
+                .padding(start = if (right) 0.dp else 64.dp, end = if (right) 64.dp else 0.dp)
+                .faded(stage) { if (list.canScrollForward || list.canScrollBackward) 1f else 0f }
+                .pointerInput(Unit) { detectTapGestures { motion.hideLetters() } },
+            state = list,
+            contentPadding = padding,
+            userScrollEnabled = motion.letter != null && stage.overflows(apps.size),
+            overscrollEffect = null,
+        ) {
+            itemsIndexed(apps, key = { _, app -> app.id }) { i, app ->
+                val enter = remember { Animatable(if (started && !list.canScrollBackward) .82f else 1f) }
+                LaunchedEffect(Unit) { enter.animateTo(1f, spring(.7f, 380f)) }
+                AppRow(
+                    app,
+                    palette,
+                    palette.text,
+                    Modifier
+                        .graphicsLayer {
+                            val turn = (i - list.firstVisibleItemIndex).coerceIn(0, 12)
+                            val away = 1 - minOf(motion.lateOut(.02f + turn * .015f), enter.value)
+                            translationX = -motion.side * away * stage.size.width
+                        }
+                        .padding(start = if (right) 0.dp else 44.dp, end = if (right) 44.dp else 0.dp),
+                    stage,
+                    taps,
+                    enabled = motion.letter != null,
+                )
+            }
         }
     }
 }
