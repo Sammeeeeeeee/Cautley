@@ -42,6 +42,8 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    packaging.resources.excludes += setOf("META-INF/androidx/**", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
 }
 
 dependencies {
