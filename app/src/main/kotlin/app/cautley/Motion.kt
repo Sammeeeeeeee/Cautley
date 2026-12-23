@@ -1,0 +1,245 @@
+package app.cautley
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.MotionDurationScale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.tanh
+
+/** Two numbers drive everything on screen: how far up the list is, and how far out the alphabet is. */
+class Motion(private val scope: CoroutineScope) {
+    private val list = Animatable(0f)
+    private val edge = Animatable(0f)
+    private val order = Animatable(0f)
+    private val held = Animatable(0f)
+    private val bead = Animatable(0f)
+    private val wheel = Animatable(0f)
+    private val beat = Animatable(0f)
+    private val loose = Animatable(0f)
+
+    val open get() = list.value
+    val out get() = edge.value
+    /** Height of the drop that carries the chosen letter. */
+    val drop get() = bead.value
+    val dropSpeed get() = bead.velocity
+    /** Which letter faces out of the drop. In between two, both show. */
+    val reel get() = wheel.value
+    /** Kicked by every new letter, then rings out. */
+    val pulse get() = beat.value
+    /** 0 while the drop hangs off the rail, 1 once it has let go. */
+    val free get() = loose.value
+    /** 1 while the bar waits at the height the keyboard is about to reach, 0 once it rides the keyboard. */
+    val hold get() = held.value
+
+    var listOpen by mutableStateOf(false)
+        private set
+    var side by mutableIntStateOf(1)
+    var letter by mutableStateOf<Char?>(null)
+        private set
+    var picked by mutableIntStateOf(-1)
+
+    private val sheet = Trail { list.value }
+    private val sides = Trail { edge.value }
+
+    /** Going up, the top leads. Coming down, the bottom leads. Either way nothing runs into its neighbour. */
+    fun rowOpen(row: Float) = sheet.at(lerp(row * .011f, (14 - row).coerceAtLeast(0f) * .01f, order.value))
+    fun clockOpen() = sheet.at(order.value * .175f)
+    fun lateOut(seconds: Float) = sides.at(seconds)
+    val speed get() = (list.value - sheet.at(.03f)) / .03f
+
+    suspend fun follow(): Unit = coroutineScope {
+        launch { sheet.follow() }
+        launch { sides.follow() }
+    }
+
+    /** Where the finger has put the sheet. A quick flick can end before a single frame has drawn it. */
+    private var hand = 0f
+
+    fun grab() {
+        hand = list.value
+        if (!listOpen && list.value < .05f) scope.launch { held.snapTo(1f) }
+        scope.launch { list.stop() }
+    }
+
+    fun drag(by: Float) {
+        hand = (hand + by).coerceIn(0f, 1f)
+        val at = hand
+        scope.launch { list.snapTo(at) }
+    }
+
+    fun settle(velocity: Float) = move(
+        when {
+            velocity > .7f -> true
+            velocity < -.7f -> false
+            else -> hand > if (listOpen) .85f else .15f
+        },
+        velocity,
+    )
+
+    fun move(open: Boolean, velocity: Float = 0f) {
+        listOpen = open
+        if (open) hideLetters() else release()
+        scope.launch { order.animateTo(if (open) 0f else 1f, spring(1f, 800f)) }
+        scope.launch {
+            list.animateTo(if (open) 1f else 0f, spring(.76f, if (open) 130f else 110f, .0005f), velocity)
+        }
+    }
+
+    fun release() {
+        scope.launch { held.animateTo(0f, spring(1f, 300f)) }
+    }
+
+    val lettersOpen get() = letter != null
+
+    fun showLetters(side: Int) {
+        this.side = side
+        scope.launch { edge.animateTo(1f, spring(.66f, 320f)) }
+    }
+
+    fun point(letter: Char, i: Int, y: Float) {
+        val arriving = edge.value < .02f
+        this.letter = letter
+        if (arriving) {
+            scope.launch { bead.snapTo(y) }
+            scope.launch { wheel.snapTo(i.toFloat()) }
+            scope.launch { loose.snapTo(0f) }
+            return
+        }
+        scope.launch { bead.animateTo(y, spring(.55f, 620f)) }
+        scope.launch { wheel.animateTo(i.toFloat(), spring(.62f, 480f)) }
+        scope.launch { loose.animateTo(0f, spring(.6f, 420f)) }
+        kick(26f)
+    }
+
+    /** The drop has been still for long enough: its neck snaps and the rail slips away. */
+    fun letGo() {
+        scope.launch { loose.animateTo(1f, spring(.48f, 170f)) }
+        kick(-34f)
+    }
+
+    private fun kick(speed: Float) {
+        scope.launch { beat.animateTo(0f, spring(.32f, 520f), beat.velocity * .4f + speed) }
+    }
+
+    fun hideLetters() {
+        letter = null
+        picked = -1
+        scope.launch { edge.animateTo(0f, spring(.8f, 260f)) }
+    }
+
+    suspend fun reset() {
+        listOpen = false
+        letter = null
+        picked = -1
+        list.snapTo(0f)
+        edge.snapTo(0f)
+        order.snapTo(0f)
+        held.snapTo(0f)
+    }
+}
+
+/** Remembers where a value has just been, so that one thing can follow another a moment later. */
+class Trail(private val now: () -> Float) {
+    private val times = LongArray(LENGTH)
+    private val values = FloatArray(LENGTH)
+    private var head = 0
+    private var frame by mutableLongStateOf(0)
+    private var scale = 1f
+
+    fun at(secondsAgo: Float): Float {
+        val latest = now()
+        val then = frame - (secondsAgo * scale * 1e9f).toLong()
+        if (then >= frame) return latest
+        var after = head
+        repeat(LENGTH - 1) {
+            val before = (after - 1 + LENGTH) % LENGTH
+            if (times[before] <= then) {
+                val span = (times[after] - times[before]).coerceAtLeast(1)
+                return lerp(values[before], values[after], ((then - times[before]).toFloat() / span).coerceIn(0f, 1f))
+            }
+            after = before
+        }
+        return values[after]
+    }
+
+    suspend fun follow() {
+        while (true) {
+            scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+            val rest = values[head]
+            snapshotFlow(now).first { it != rest }
+            withFrameNanos { push(it - 1, rest) }
+            var moved = 0L
+            do {
+                val time = withFrameNanos {
+                    if (now() != values[head] || moved == 0L) moved = it
+                    push(it, now())
+                    it
+                }
+            } while (time - moved < REACH * scale)
+        }
+    }
+
+    private fun push(time: Long, value: Float) {
+        head = (head + 1) % LENGTH
+        times[head] = time
+        values[head] = value
+        frame = time
+    }
+
+    private companion object {
+        const val LENGTH = 64
+        const val REACH = 300_000_000L
+    }
+}
+
+/** Scrolling stretches the rows behind the thumb and squeezes the ones ahead, then they spring level. */
+class Stretch {
+    var value by mutableFloatStateOf(0f)
+        private set
+    private var travelled by mutableFloatStateOf(0f)
+    private var speed = 0f
+
+    fun moved(rows: Float) {
+        travelled += rows
+    }
+
+    suspend fun follow() {
+        var seen = travelled
+        while (true) {
+            snapshotFlow { travelled }.first { it != seen }
+            var last = withFrameNanos { it }
+            do {
+                withFrameNanos {
+                    val dt = ((it - last) / 1e9f).coerceIn(.001f, .033f)
+                    last = it
+                    val pull = tanh((travelled - seen) / dt * .035f)
+                    seen = travelled
+                    speed += ((pull - value) * 260f - speed * 20f) * dt
+                    value += speed * dt
+                }
+            } while (abs(value) > .002f || abs(speed) > .02f)
+            value = 0f
+            speed = 0f
+        }
+    }
+}
+
+fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+fun smooth(from: Float, to: Float, x: Float): Float {
+    val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
+    return t * t * (3 - 2 * t)
+}
