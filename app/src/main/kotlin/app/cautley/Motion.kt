@@ -36,6 +36,7 @@ class Motion(private val scope: CoroutineScope) {
     private val stack = Animatable(0f)
     private val hold = Animatable(0f)
     private val page = Animatable(0f)
+    private val looks = Animatable(0f)
     private val tools = Animatable(0f)
 
     val open get() = list.value
@@ -62,6 +63,8 @@ class Motion(private val scope: CoroutineScope) {
     val card get() = stack.value
     val menu get() = hold.value
     val settings get() = page.value
+    /** How far the dock's upper floor is up, for changing the clock. */
+    val look get() = looks.value
     /** 1 while a widget is being changed. */
     val edit get() = tools.value
     /** When a finger was last on the dock's upper floor. */
@@ -80,6 +83,8 @@ class Motion(private val scope: CoroutineScope) {
     var menuOpen by mutableStateOf(false)
         private set
     var settingsOpen by mutableStateOf(false)
+        private set
+    var lookOpen by mutableStateOf(false)
         private set
 
     private val sheet = Trail { list.value }
@@ -133,6 +138,7 @@ class Motion(private val scope: CoroutineScope) {
     }
 
     fun moveCard(open: Boolean, velocity: Float = 0f) {
+        if (open && lookOpen) return
         cardOpen = open
         pulled = null
         scope.launch { stack.animateTo(if (open) 1f else 0f, spring(if (open) .7f else .82f, 230f), velocity) }
@@ -152,6 +158,13 @@ class Motion(private val scope: CoroutineScope) {
     fun moveSettings(open: Boolean) {
         settingsOpen = open
         scope.launch { page.animateTo(if (open) 1f else 0f, spring(.86f, 260f)) }
+    }
+
+    fun moveLook(open: Boolean) {
+        if (open == lookOpen) return
+        lookOpen = open
+        if (open) moveCard(false)
+        scope.launch { looks.animateTo(if (open) 1f else 0f, spring(if (open) .74f else .86f, 230f)) }
     }
 
     fun dragSettings(to: Float) {
@@ -277,6 +290,8 @@ class Motion(private val scope: CoroutineScope) {
         edge.snapTo(0f)
         order.snapTo(0f)
         held.snapTo(0f)
+        lookOpen = false
+        looks.snapTo(0f)
         shutMenu()
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -90,10 +91,17 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Pale
         alarm = if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
         events = if (choices.events && context.may(Manifest.permission.READ_CALENDAR)) withContext(Dispatchers.IO) { context.nextEvents(now) } else emptyList()
     }
-    if (events.isEmpty() && alarm == null || stage.size.height == 0f) return
+    val date = if (choices.day == Day.Line) context.date(now, "EEEdMMM") else null
+    if (events.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return
     val style = Label.copy(color = palette.text)
     Layout(
         {
+            date?.let {
+                BasicText(
+                    it, Modifier.clickable(null, null) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }.padding(vertical = 8.dp),
+                    style.copy(fontWeight = FontWeight.SemiBold), softWrap = false, maxLines = 1,
+                )
+            }
             alarm?.let {
                 val time = context.at(it.triggerTime)
                 Row(
@@ -130,8 +138,9 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Pale
         Modifier.graphicsLayer { stage.withClock(this) },
     ) { parts, room ->
         val gap = (16 * stage.dp).toInt()
-        var x = stage.clock.left.toInt()
-        val end = stage.clock.right.toInt()
+        val along = if (stage.face.tall) stage.clock else Rect(MARGIN * stage.dp, 0f, stage.size.width - MARGIN * stage.dp, 0f)
+        var x = along.left.toInt()
+        val end = (along.right - stage.beside).toInt()
         // Each takes what it needs. One that would be cut to nothing waits its turn.
         val placed = parts.mapIndexedNotNull { i, part ->
             if (i > 0 && end - x < 120 * stage.dp) return@mapIndexedNotNull null
@@ -139,7 +148,8 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Pale
             (it to x).also { _ -> x += it.width + gap }
         }
         layout(room.maxWidth, placed.maxOfOrNull { it.first.height } ?: 0) {
-            placed.forEach { (it, x) -> it.place(x, (stage.clock.top - 8 * stage.dp - it.height).toInt()) }
+            val under = stage.face == Face.Corner
+            placed.forEach { (it, x) -> it.place(x, (if (under) stage.clock.bottom + 8 * stage.dp else stage.perch - it.height).toInt()) }
         }
     }
 }

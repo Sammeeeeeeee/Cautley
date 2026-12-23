@@ -20,6 +20,15 @@ class Choices(context: Context) {
     var music by flag("music")
     var counts by flag("counts")
     var lock by flag("lock")
+    var face by pick("face", Face.entries)
+    var type by pick("type", Type.entries)
+    var fill by pick("fill", Fill.entries)
+    var tint by pick("tint", Tint.entries)
+    /** The colour picked by hand, in degrees. */
+    var hue by Kept(prefs.getFloat("hue", 330f)) { prefs.edit { putFloat("hue", it) } }
+    var behind by flag("behind", false)
+    var seconds by pick("seconds", Seconds.entries)
+    var day by pick("day", Day.entries)
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
     var hidden by text("hidden", { it.lines().filter(String::isNotEmpty).toSet() }) { it.joinToString("\n") }
 
@@ -39,7 +48,10 @@ class Choices(context: Context) {
     private fun <T> text(key: String, read: (String) -> T, write: (T) -> String) =
         Kept(read(prefs.getString(key, null).orEmpty())) { prefs.edit { putString(key, write(it)) } }
 
-    private fun flag(key: String) = Kept(prefs.getBoolean(key, true)) { prefs.edit { putBoolean(key, it) } }
+    private fun flag(key: String, first: Boolean = true) = Kept(prefs.getBoolean(key, first)) { prefs.edit { putBoolean(key, it) } }
+
+    private fun <T : Enum<T>> pick(key: String, all: List<T>) =
+        Kept(prefs.getString(key, null).let { was -> all.find { it.name == was } } ?: all[0]) { prefs.edit { putString(key, it.name) } }
 
     private class Kept<T>(first: T, private val keep: (T) -> Unit) : ReadWriteProperty<Any?, T> {
         // Two maps in a different order are equal, but not the same.

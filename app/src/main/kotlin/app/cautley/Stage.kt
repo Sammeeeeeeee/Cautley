@@ -139,7 +139,23 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = motion.card * (1 - max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))) * upper()
+    val rise get() = max(motion.card.coerceAtLeast(0f) * upper(), motion.look * ROOM * dp) * (1 - away)
+    private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
+
+    /** How far the whole scene moves up while the clock is being changed, so that it looks as it will afterwards. */
+    val lift get() = motion.look.coerceAtLeast(0f) * ROOM * dp * (1 - away) * stands()
+
+    /** How big what stands in the dock at [i] still is, while it makes way for changing the clock. */
+    fun aside(i: Int) = 1 - smooth(i * .06f, .45f + i * .06f, motion.look)
+
+    /** The clock as it is set now. */
+    var face by mutableStateOf(Face.Stacked)
+    var form by mutableStateOf(Form(emptyList(), 0f, 0f))
+    /** How many strips of numbers or days go with it, and how much of the line above it is taken. */
+    var strips by mutableIntStateOf(0)
+    var beside by mutableFloatStateOf(0f)
+    /** 1 when it stands on the dock and moves with it, 0 when it is up in the corner. */
+    var stands: () -> Float = { 1f }
 
     /** What is being held, and where its menu opens. */
     var held by mutableStateOf(Rect.Zero)

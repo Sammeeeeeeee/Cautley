@@ -1,27 +1,25 @@
 **New**
-- **Widgets**: a new page to add them. Search, one shelf for each app, and previews
-- **Hold an app**: its shortcuts, then Favourite, Icon, Hide, Info and Uninstall. Hidden apps are in Settings
-- **Icon**: search your icon packs and give one app another picture
-- **Dock**: hold and drag to arrange it. Icons show how many notifications wait
-- **Headphones**: connect them and the player opens, ready to play
-- **Archive** in the hold menu removes an app but keeps its data. Tap its icon to bring it back (Android 15 and up)
-- **Add widget** buttons in other apps now work
-- **Next alarm** beside your next events
-- **Recently installed** has its own stop in the alphabet, between # and search
+- **Clock**: hold it to change it. 8 layouts, 8 typefaces, 4 fills and 7 ways to colour it. Add seconds in 10 ways, or the date in 4
+- **Behind the subject**: the clock can stand behind what is in your photo
+- **Wallpapers**: 32 built in, from the Library of Congress, NASA, the Cleveland Museum of Art and Cautley itself
+- **Hold a widget** to change it: drag it to any height, move it left or right, set it up again, or remove it
+- **Icon packs** are named, sorted and can be filtered when you choose an icon
+- **Counts** also show in the list and in search
 
 **Better**
-- Your Android wallpaper shows. To bend it in the glass, turn on "Glass bends the wallpaper" in Settings
-- Settings and the lists follow the phone's light or dark mode, not the photo
-- Apps grow out of their icon
-- The home screen sinks as you pull the notification panel, and springs back when you let go
-- Icons in the list have your phone's own shape
-- The dot and the letter bubble appear as soon as your finger leaves the screen
+- Hold an app and its icon jumps, wobbles and stays up until you let go
+- The letter bubble falls back into the column, in line with the other letters
+- Back from an app leads to the list, the letters or the search you opened it from. Coming home still leads home
+- New haptics for everything you hold, drag, turn and let go
+- The panel closes by itself, unless music plays
+- Faster, and kinder to the battery
 
 **Fixed**
-- Home from home opens search
-- Back works in Settings and in the list. One swipe is enough, also with the keyboard up
+- Notification counts come back by themselves after an update
 
-### After you update
-Allow notification access once more, in Cautley's Settings. Music and the counts need it.
+### Good to know
+"Behind the subject" on your own photos uses Google's ML Kit. It runs on the phone and needs Google Play services. Cautley still has no internet permission.
 
-If Android refuses a switch, open App info for Cautley, then ⋮, then "Allow restricted settings", and try again.
+If the counts stay away, turn on "Notification counts" in Cautley's Settings. If Android refuses, open App info for Cautley, then ⋮, then "Allow restricted settings", and try again.
+
+[Wallpaper credits](https://github.com/Sammeeeeeeee/Cautley/blob/HEAD/WALLPAPERS.md)
