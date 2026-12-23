@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Rect as PixelRect
 import android.os.Build
-import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.View
@@ -300,7 +299,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(visit.calls) {
         if (visit.calls == 0) return@LaunchedEffect
         // Coming home from an app must not show the list it was opened from on the way.
-        if (visit.kept && SystemClock.uptimeMillis() - visit.since < 400) {
+        if (visit.kept && abs(visit.called - visit.since) < 400) {
             clear()
             return@LaunchedEffect motion.arrive()
         }
@@ -818,7 +817,7 @@ private const val EDGE = 28
 private const val WIDE = 76
 private const val REACH = 110
 /** How long the panel stays without a touch, in milliseconds. */
-private const val IDLE = 8000L
+private const val IDLE = 10_000L
 
 private fun Rect.pixels() = PixelRect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
 
