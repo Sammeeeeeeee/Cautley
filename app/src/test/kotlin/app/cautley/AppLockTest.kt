@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Process
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -116,12 +117,14 @@ class AppLockTest : Rig() {
     }
 
     @Test
-    fun `where Android has no lock there is no button`() {
+    fun `where Android has no lock the button is grey`() {
         can(lock = false)
         hold()
         shot("without")
         rule.onNode(hasText("Hide")).assertExists()
-        rule.onNode(hasText("Lock")).assertDoesNotExist()
+        rule.onNode(hasText("Lock")).assertIsNotEnabled().performClick()
+        settle()
+        rule.onNode(hasText("Hide")).assertExists()
         assertNull(asked())
     }
 
@@ -130,11 +133,11 @@ class AppLockTest : Rig() {
         can(lock = true)
         settings()
         shot("line")
-        press("Hidden and locked apps")
+        press("Hide and lock")
         shot("none")
         find("Hide Phone").assertDoesNotExist()
         press("Add apps")
-        find("Lock Maps").assertDoesNotExist()
+        find("Lock Maps").assertIsNotEnabled()
         tap("Lock Browser")
         assertEquals("app.browser" to true, asked())
         can(lock = true, locked = true)
@@ -161,20 +164,21 @@ class AppLockTest : Rig() {
         assertTrue(choices.hidden.isEmpty())
         find("Hide Phone").assertExists()
         back()
-        press("Hidden and locked apps")
+        press("Hide and lock")
         find("Hide Phone").assertDoesNotExist()
         find("Unlock Browser").assertExists()
     }
 
     @Test
-    fun `a phone that cannot lock only speaks of hiding`() {
+    fun `a phone that cannot lock says so`() {
         can(lock = false)
         settings()
-        press("Hidden apps")
+        press("Hide and lock")
+        rule.onNode(hasText("This phone can’t lock apps yet")).assertIsDisplayed()
         press("Add apps")
         shot("hiding")
         find("Hide Browser").assertExists()
-        find("Lock Browser").assertDoesNotExist()
+        find("Lock Browser").assertIsNotEnabled()
     }
 
     @Test

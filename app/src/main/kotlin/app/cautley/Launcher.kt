@@ -152,7 +152,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val picture = pictures.of(night)
     val colours = colours(picture, choices)
     val palette = colours.home
-    val page = colours.page
+    val page = colours.list
     val now = visit.now
     val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
     val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
@@ -274,11 +274,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val top = rememberTop(apps.dock, pressed, taps, stage)
 
-    /** The last thing said over the dock, and how many there have been. */
-    var told by remember { mutableStateOf("" to 0) }
+    /** The last thing said. */
+    var told by remember { mutableStateOf<Note?>(null) }
     fun tell(what: String) {
         feel.turn(false)
-        told = what to told.second + 1
+        told = Note(what)
     }
     val change = change(picture)
     val depth = depth(choices, picture, stage)
@@ -291,7 +291,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val own = rememberLauncherForActivityResult(PickVisualMedia()) {
         if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
     }
-    val backup = rememberBackup(widgets, stage, ::tell) { motion.moveSettings(false) }
+    val files = rememberLookFiles(::tell)
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -422,8 +422,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
     }
     val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen
-    val above = if (paged) page.dark else colours.high.dark
-    val below = if (paged) page.dark else palette.dark
+    val behindBars = (if (motion.settingsOpen) colours.page else page).dark
+    val above = if (paged) behindBars else colours.high.dark
+    val below = if (paged) behindBars else palette.dark
     LaunchedEffect(above, below) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
@@ -674,6 +675,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 pager, music, widgets, ids, stage, palette,
                 open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
                 add = { chosen = Page(widgets = true); motion.moveSettings(true) },
+                tell = { told = it },
                 closed = { dismissed = music.playing },
             )
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
@@ -693,7 +695,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 },
             ) { hanging = null }
             else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }
-            Told(told.first, told.second, stage)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
                     .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
@@ -718,7 +719,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, backup, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, colours.page, home, night, files, { told = it }, {
             touched = false
             motion.moveSettings(false)
             teach(Lesson.Search)
@@ -727,6 +728,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveSettings(false)
             motion.moveLook(true)
         }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
+        Told(told, stage, colours.page)
         Grow(opening, grown::value, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }
 }

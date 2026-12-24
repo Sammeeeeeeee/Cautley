@@ -91,7 +91,7 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
     setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
     setFloatUniform("dp", stage.dp)
-    setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (page.dark) 1f else 0f, stage.paged) })
+    setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (list.dark) 1f else 0f, stage.paged) })
     setColorUniform("tint", palette.ink.toArgb())
 }
 

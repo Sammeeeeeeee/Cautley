@@ -4,13 +4,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,10 +26,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -34,11 +40,13 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,6 +66,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,8 +76,12 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -152,7 +165,7 @@ private fun Either(first: String, second: String, other: Boolean, palette: Palet
 }
 
 @Composable
-fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, add: () -> Unit) = Hall("Widgets", palette, back) {
+fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, tell: (Note) -> Unit, add: () -> Unit) = Hall("Widgets", palette, back) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         item("music") {
             Switch("Open player when music starts", choices.music, grants.notices, palette, Modifier.animateItem().padding(bottom = 12.dp).fillMaxWidth(), DrawScope::bars) { choices.music = it }
@@ -161,7 +174,7 @@ fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Pale
             val name = remember(id) { widgets.info(id)?.let(widgets::label) ?: "Widget" }
             Row(Modifier.animateItem().fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(name, Modifier.weight(1f), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove $name" }.clickable(null, null) { widgets.remove(id) }) { cross(palette.quiet) }
+                Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove $name" }.clickable(null, null) { tell(widgets.remove(id)) }) { cross(palette.quiet) }
             }
         }
         item("add") { BasicText("Add widget", Modifier.animateItem().fillMaxWidth().clickable(null, null, role = Role.Button, onClick = add).padding(vertical = 18.dp), Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold)) }
@@ -200,9 +213,11 @@ fun SearchRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit)
     }
 }
 
-/** Every look that was saved, and room for one more. Tapped, it is the home screen again. */
+/** Every look that was saved, and room for one more. Tapped, everything is as it was. */
 @Composable
-fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palette, back: () -> Unit, leave: () -> Unit) = Hall("Looks", palette, back) {
+fun LookRoom(
+    looks: Looks, files: LookFiles, choices: Choices, widgets: Widgets, photo: () -> Bitmap, palette: Palette, back: () -> Unit, tell: (Note) -> Unit, leave: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val feel = LocalFeel.current
     var busy by remember { mutableStateOf(false) }
@@ -216,49 +231,190 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
             busy = false
         }
     }
-    LazyVerticalGrid(
-        GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        items(looks.all, key = Look::id) { look ->
-            val image by produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
-            Column(Modifier.animateItem()) {
-                Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
-                    once {
-                        looks.wear(look)
-                        leave()
+    /** What is here now, and the look to change to once it is clear what becomes of that. */
+    var asked by remember { mutableStateOf<Pair<Bitmap?, Look>?>(null) }
+    /** The look to put in a file, once it is clear what of it. */
+    var going by remember { mutableStateOf<Look?>(null) }
+    suspend fun wear(look: Look) {
+        looks.wear(look)
+        leave()
+        look.widgets?.let(widgets::bring)
+        widgets.sweep()
+    }
+    Box(Modifier.fillMaxSize()) {
+        Hall("Looks", palette, back, if (asked == null && going == null) Modifier else Modifier.clearAndSetSemantics {}) {
+            LazyVerticalGrid(
+                GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(looks.all, key = Look::id) { look ->
+                    val image by imageOf(look)
+                    Column(Modifier.animateItem()) {
+                        Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
+                            once { if (looks.saved(look)) wear(look) else asked = runCatching(photo).getOrNull() to look }
+                        }) { image?.let { cover(it, size) } }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Canvas(Modifier.offset(x = (-14).dp).size(48.dp).semantics { contentDescription = "Save ${look.name} to a file" }.clickable(null, null, !files.busy) { once { if (looks.hides(look)) going = look else files.save(look, true) } }.padding(14.dp)) { tray(palette.soft) }
+                            BasicTextField(
+                                look.name, { look.name = it }, Modifier.weight(1f).semantics { contentDescription = "Name" },
+                                textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
+                            )
+                            Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { tell(looks.remove(look, widgets::sweep)) }) { cross(palette.soft) }
+                        }
+                        DisposableEffect(look) {
+                            val was = look.name
+                            onDispose { if (look.name != was) looks.name(look) }
+                        }
                     }
-                }) { image?.let { cover(it, size) } }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicTextField(
-                        look.name, { look.name = it }, Modifier.weight(1f).padding(start = 48.dp).semantics { contentDescription = "Name" },
-                        textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
-                    )
-                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { looks.remove(look) }) { cross(palette.quiet) }
                 }
-                DisposableEffect(look) {
-                    val was = look.name
-                    onDispose { if (look.name != was) looks.name(look) }
+                item("new") {
+                    Tile("Save this look", palette, Modifier.animateItem(), { once { if (!looks.save(photo())) tell(Note("Your setup can’t be saved")) } }) {
+                        val arm = 9 * density
+                        drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
+                        drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
+                    }
+                }
+                item("file") {
+                    Tile("Add from a file", palette, Modifier.animateItem(), files.open.takeIf { !files.busy }) {
+                        val wide = 22 * density
+                        inset((size.width - wide) / 2, (size.height - wide) / 2) { folder(palette.text) }
+                    }
+                }
+                item("others", { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
+                        Switch("Let other apps change Cautley", choices.others, null, palette, Modifier.fillMaxWidth(), DrawScope::exchange) { choices.others = it }
+                    }
                 }
             }
         }
-        if (looks.all.size < Looks.MOST) item("new") {
-            Column(Modifier.animateItem().clickable(null, null, role = Role.Button) { once { looks.save(photo()) } }) {
-                Phone(palette) {
-                    val arm = 9 * density
-                    drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
-                    drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText("Save this look", style = Label.copy(color = palette.text)) }
-            }
+        First(asked, palette, { asked = null }) { (now, look), save ->
+            asked = null
+            once { if (!save || looks.save(now ?: photo())) wear(look) else tell(Note("Your setup can’t be saved")) }
         }
-        item("others", { GridItemSpan(maxLineSpan) }) {
-            Column {
-                if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
-                Switch("Let other apps change Cautley", choices.others, null, palette, Modifier.fillMaxWidth(), DrawScope::exchange) { choices.others = it }
+        Whole(going, palette, { going = null }) { look, whole ->
+            going = null
+            files.save(look, whole)
+        }
+    }
+}
+
+/** Asks whether to save what is here before a look takes its place. Anywhere else is a no to all of it. */
+@Composable
+private fun First(asked: Pair<Bitmap?, Look>?, palette: Palette, close: () -> Unit, choose: (Pair<Bitmap?, Look>, Boolean) -> Unit) {
+    Card(asked, "Save your current setup first?", palette, close, { choose(it, false) }, "Don’t save", { choose(it, true) }, "Save") { (now, look) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                val image = remember(now) { now?.asImageBitmap() }
+                Phone(palette) { image?.let { cover(it, size) } }
+                Under("Now", palette)
+            }
+            Canvas(Modifier.padding(bottom = 54.dp).size(24.dp)) { rotate(180f) { arrow(palette.soft) } }
+            Column(Modifier.weight(1f)) {
+                val image by imageOf(look)
+                Phone(palette) { image?.let { cover(it, size) } }
+                Under(look.name, palette)
             }
         }
     }
+}
+
+/** Asks whether a file of a look should say which apps are hidden. */
+@Composable
+private fun Whole(asked: Look?, palette: Palette, close: () -> Unit, choose: (Look, Boolean) -> Unit) =
+    Card(asked, "Include your hidden apps?", palette, close, { choose(it, false) }, "Leave out", { choose(it, true) }, "Include") {}
+
+/** Comes up from below with a question about something, [asked], and stays while it goes away again. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T : Any> Card(
+    asked: T?, question: String, palette: Palette, close: () -> Unit, no: (T) -> Unit, noSays: String, yes: (T) -> Unit, yesSays: String, about: @Composable (T) -> Unit,
+) {
+    val up by animateFloatAsState(if (asked == null) 0f else 1f, spring(.86f, 420f))
+    var last by remember { mutableStateOf(asked) }
+    if (asked != null) last = asked
+    val it = last ?: return
+    if (asked == null && up < .01f) return
+    if (asked != null) BackHandler(onBack = close)
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .45f * up.coerceIn(0f, 1f)) }.clickable(null, null, asked != null, onClick = close), Alignment.BottomCenter) {
+        Column(
+            Modifier.graphicsLayer { translationY = (1 - up) * size.height * 1.1f }
+                .navigationBarsPadding().padding(8.dp).widthIn(max = 480.dp).fillMaxWidth()
+                .background(lerp(palette.ground, Color.White, if (palette.dark) .07f else .8f), RoundedCornerShape(36.dp))
+                .clickable(null, null) {}.semantics { paneTitle = question }
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(question, Modifier.padding(top = 6.dp, bottom = 22.dp), Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+            about(it)
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
+                Press(noSays, false, palette, Modifier.weight(1f)) { if (asked != null) no(it) }
+                Press(yesSays, true, palette, Modifier.weight(1f)) { if (asked != null) yes(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Under(name: String, palette: Palette) =
+    BasicText(name, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 22.dp), Label.copy(color = palette.text, textAlign = TextAlign.Center), overflow = TextOverflow.Ellipsis, maxLines = 1)
+
+/** Something to press, the [first] of them in colour. */
+@Composable
+private fun Press(name: String, first: Boolean, palette: Palette, modifier: Modifier, act: () -> Unit) = Box(
+    modifier.heightIn(min = 52.dp).background(if (first) palette.ink else palette.text.copy(alpha = .07f), RoundedCornerShape(26.dp)).clickable(null, null, role = Role.Button, onClick = act),
+    Alignment.Center,
+) { BasicText(name, style = Label.copy(color = if (first) palette.over else palette.text, fontWeight = FontWeight.SemiBold), maxLines = 1) }
+
+/** The picture of a look, once it has been read. */
+@Composable
+private fun imageOf(look: Look) = produceState<ImageBitmap?>(null, look) { 
+    value = withContext(Dispatchers.IO) {
+        val file = look.image ?: return@withContext null
+        // A wallpaper is much bigger than this.
+        val small = BitmapFactory.Options().apply { inSampleSize = if (file.name == Look.IMAGE) 1 else 4 }
+        BitmapFactory.decodeFile(file.path, small)?.asImageBitmap()
+    }
+ }
+
+/** As quiet, but solid, for lines that cross. */
+private val Palette.soft get() = lerp(ground, text, .6f)
+
+/** Into a file. */
+private fun DrawScope.tray(colour: Color) {
+    val wide = size.width
+    val line = wide * LINE
+    fun at(x: Float, y: Float) = Offset(x * wide, y * wide)
+    drawLine(colour, at(.5f, .08f), at(.5f, .62f), line, StrokeCap.Round)
+    for (x in listOf(.28f, .72f)) drawLine(colour, at(x, .4f), at(.5f, .62f), line, StrokeCap.Round)
+    drawPath(Path().apply {
+        moveTo(wide * .1f, wide * .64f)
+        lineTo(wide * .1f, wide * .9f)
+        lineTo(wide * .9f, wide * .9f)
+        lineTo(wide * .9f, wide * .64f)
+    }, colour, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** What another look could come from. */
+@Composable
+private fun Tile(name: String, palette: Palette, modifier: Modifier, act: (() -> Unit)?, sign: DrawScope.() -> Unit) =
+    Column(modifier.graphicsLayer { alpha = if (act == null) .4f else 1f }.clickable(null, null, act != null, role = Role.Button) { act?.invoke() }) {
+        Phone(palette, screen = sign)
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText(name, style = Label.copy(color = palette.text)) }
+    }
+
+private fun DrawScope.folder(colour: Color) {
+    val wide = size.width
+    fun Path.to(x: Float, y: Float) = lineTo(x * wide, y * wide)
+    drawPath(Path().apply {
+        moveTo(.04f * wide, .84f * wide)
+        to(.04f, .14f)
+        to(.38f, .14f)
+        to(.5f, .28f)
+        to(.96f, .28f)
+        to(.96f, .84f)
+        close()
+    }, colour, style = Stroke(2 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 /** The outline of a phone, as tall as there is room for, and what is on it. */
@@ -276,15 +432,13 @@ private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawS
 /** What is hidden or locked. */
 val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
 
-/** Not every phone can lock apps yet. */
-val Apps.kept get() = if (locks.isEmpty()) "Hidden apps" else "Hidden and locked apps"
-
 /** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
-fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
+fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall("Hide and lock", palette, back) {
     val first = remember { apps.away }
     val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
     Blinds(choices.blinds && shown.any { it.id in apps.away })
+    if (apps.locks.isEmpty()) BasicText("This phone can’t lock apps yet", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         if (Blinds.there) item("blinds") {
             Switch("Privacy display", choices.blinds, null, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
@@ -329,18 +483,18 @@ private fun Keep(app: App, apps: Apps, palette: Palette, modifier: Modifier) = R
     if (locked != null && Build.VERSION.SDK_INT >= 37) Sign(if (locked) "Unlock ${app.name}" else "Lock ${app.name}", locked, palette, { lock(it, open = !locked) }) {
         feel.press()
         apps.lock(app, !locked)
-    }
+    } else Sign("Lock ${app.name}", false, palette, { lock(it, open = true) }, null)
     Sign(if (hidden) "Show ${app.name}" else "Hide ${app.name}", hidden, palette, { eye(it, shut = hidden) }) {
         feel.press()
         scope.launch { apps.hide(app, !hidden) }
     }
 }
 
-/** How something is, which a tap turns around. */
+/** How something is, which a [tap] turns around, or it is grey. */
 @Composable
-private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(Color) -> Unit, tap: () -> Unit) = Canvas(
-    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = does }.clickable(null, null, role = Role.Button, onClick = tap).padding(13.dp),
-) { sign(if (on) palette.ink else palette.quiet) }
+private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(Color) -> Unit, tap: (() -> Unit)?) = Canvas(
+    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = does }.clickable(null, null, tap != null, role = Role.Button) { tap?.invoke() }.padding(13.dp),
+) { sign(if (tap == null) palette.barred else if (on) palette.ink else palette.quiet) }
 
 /** What works only if Android allows it. */
 @Composable

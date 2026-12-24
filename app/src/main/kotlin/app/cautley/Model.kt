@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -85,8 +86,18 @@ fun Modifier.modelled(layer: GraphicsLayer, away: () -> Boolean) = drawWithConte
     layer.record { this@drawWithContent.drawContent() }
 }
 
-/** What the model shows, small, over [ground] where the phone's own wallpaper would be. */
-fun GraphicsLayer.photo(ground: Color): Bitmap {
+/** What the model shows, small, over [ground] where the phone's own wallpaper would be, and without what is only the person's to see. */
+fun GraphicsLayer.photo(ground: Color, stage: Stage): Bitmap {
+    // The layers in it hear of this at once. Otherwise that takes a frame.
+    fun pose(on: Boolean) {
+        stage.posing = on
+        Snapshot.sendApplyNotifications()
+    }
+    pose(true)
+    return try { photo(ground) } finally { pose(false) }
+}
+
+private fun GraphicsLayer.photo(ground: Color): Bitmap {
     val wide = 360
     val tall = size.height * wide / size.width
     // Android only draws layers within layers straight onto the graphics chip. A recording would lose them.

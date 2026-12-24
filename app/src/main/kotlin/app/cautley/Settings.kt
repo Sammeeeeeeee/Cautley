@@ -76,14 +76,14 @@ import kotlinx.coroutines.launch
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, Backup, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, backup: Backup, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, tell: (Note) -> Unit, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -141,10 +141,9 @@ fun Settings(
                 val each = Modifier.weight(1f)
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
-                Line(apps.kept, palette) { path += Room.Hidden }
+                Line("Hide and lock", palette, each) { path += Room.Hidden }
                 Line("Gestures", palette, each) { path += Room.Gestures }
                 Line("Permissions", palette, each) { path += Room.Access }
-                Line("Backup", palette, each) { path += Room.Backup }
                 Line("About", palette, each) { path += Room.About }
             }
         }
@@ -164,15 +163,14 @@ fun Settings(
             Box(Modifier.fillMaxSize().background(palette.ground).clickable(null, null) {}) {
                 when (room) {
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
-                    Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
+                    Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back, tell) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
+                    Room.Looks -> LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night), stage) }, palette, ::back, tell) { motion.moveSettings(false) }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
                     Room.Choice -> ChoiceRoom(apps, choices, palette)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
-                    Room.Backup -> BackupRoom(backup, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }
@@ -198,7 +196,7 @@ fun version(): String = LocalContext.current.run { remember { packageManager.get
 
 /** The name of a room and the way out of it, over what is in it. */
 @Composable
-fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
+fun Hall(name: String, palette: Palette, back: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
         BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1, autoSize = TextAutoSize.StepBased(18.sp, Title.fontSize))
@@ -260,7 +258,7 @@ private fun Context.own(page: String) = Intent(page, "package:$packageName".toUr
 
 /** Large words need the whole width. */
 @Composable
-private fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
+fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 
 /** Everything that is simply there or not. The model above shows what it does. */
 @OptIn(ExperimentalLayoutApi::class)

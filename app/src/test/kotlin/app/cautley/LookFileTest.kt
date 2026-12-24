@@ -1,0 +1,399 @@
+package app.cautley
+
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.os.Process
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** A look holds everything there is to choose, and goes into a file of its own. */
+@Config(shadows = [RouteTest.Phone::class])
+class LookFileTest : Rig() {
+    private val file = Uri.parse("content://files/look")
+    private val weather = ComponentName("app.maps", "app.maps.Weather")
+    private val widgets: Widgets get() = own("widgets")
+    private val shadow get() = shadowOf(app.getSystemService(AppWidgetManager::class.java))
+
+    override fun prepare() {
+        placed = intArrayOf(0)
+        shadow.addInstalledProvider(AppWidgetProviderInfo().apply {
+            provider = weather
+            widgetCategory = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
+            // Android fills this in and keeps it to itself.
+            ReflectionHelpers.setField(this, "providerInfo", ActivityInfo().apply { applicationInfo = ApplicationInfo().apply { uid = Process.myUid() } })
+        })
+    }
+
+    private fun settings() {
+        rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
+        settle()
+    }
+    private fun press(text: String) {
+        rule.onNode(hasText(text)).performClick()
+        settle()
+    }
+    private fun until(what: () -> Boolean) = rule.waitUntil(20_000) { settle(); what() }
+    private fun says(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Picks [file] in the app that keeps files, which comes up over the launcher. */
+    private fun pick(action: String) {
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult
+        assertEquals(action, asked.intent.action)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        settle()
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(file)) }
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settle()
+    }
+    /** Lets the launcher have the widget, which Android asks about. */
+    private fun allow() {
+        settle()
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult.intent
+        assertEquals(AppWidgetManager.ACTION_APPWIDGET_BIND, asked.action)
+        shadow.bindAppWidgetId(asked.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1), asked.getParcelableExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, ComponentName::class.java))
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, null) }
+        settle()
+    }
+    /** Long enough for a message to go. */
+    private fun pass() {
+        rule.mainClock.advanceTimeBy(8000)
+        settle()
+    }
+    private fun looks() {
+        settings()
+        press("Looks")
+    }
+    private fun add(what: ByteArray) {
+        shadowOf(app.contentResolver).registerInputStreamSupplier(file) { ByteArrayInputStream(what) }
+        press("Add from a file")
+        pick(Intent.ACTION_OPEN_DOCUMENT)
+    }
+    private fun change() {
+        hang(Wall.Silk)
+        choices.face = Face.Words
+        choices.elsewhere = emptyList()
+        choices.hidden = setOf(MAPS)
+        choices.others = true
+        settle()
+    }
+    private fun settingsAre() = (choices.keys - setOf("widgets", "hidden", "others")).sorted().associateWith { choices[it] }
+
+    @Test
+    fun `a look brings everything back, on this phone or from a file on another`() {
+        start()
+        hang(Wall.Fuji)
+        choices.face = Face.Dial
+        choices.elsewhere = listOf(CLAUDE)
+        choices.hidden = setOf(CAMERA)
+        rule.runOnUiThread { widgets.add(widgets.available().single()) }
+        allow()
+        val id = choices.widgets.keys.single()
+        widgets.edit(id)
+        widgets.pull(180f)
+        widgets.edit(null)
+        placed = intArrayOf(id)
+        looks()
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 1 }
+        find("Name").performTextReplacement("Night")
+        settle()
+        shot("one look")
+        val saved = app.cautley.looks.all.single()
+        val image = saved.image!!.readBytes()
+        val out = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(file, out)
+        tap("Save Night to a file")
+        until { says("Include") }
+        shot("hidden apps")
+        press("Include")
+        pick(Intent.ACTION_CREATE_DOCUMENT)
+        until { says("File saved") }
+        // They are where they left off.
+        rule.onNode(hasText("Add from a file")).assertIsDisplayed()
+        shot("look saved")
+        repeat(2) { back() }
+        val first = settingsAre()
+
+        // On this phone Android has nothing to ask.
+        rule.runOnUiThread { widgets.remove(id) }
+        change()
+        assertTrue(choices.widgets.isEmpty())
+        looks()
+        tap("Night")
+        until { says("Don’t save") }
+        press("Don’t save")
+        until { !says("Add from a file") }
+        assertEquals(first, settingsAre())
+        assertEquals(Wall.Fuji, pictures.wall(false))
+        assertEquals(mapOf(id to 180), choices.widgets)
+        assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
+        assertEquals("what was hidden since stays hidden", setOf(CAMERA, MAPS), choices.hidden)
+        assertTrue("routines still work", choices.others)
+
+        // Another phone, more or less.
+        looks()
+        tap("Remove Night")
+        assertTrue(app.cautley.looks.all.isEmpty())
+        shot("look removed")
+        press("Undo")
+        pass()
+        assertEquals("a slip is no loss", listOf(saved), app.cautley.looks.all)
+        assertArrayEquals(image, saved.image!!.readBytes())
+        tap("Remove Night")
+        pass()
+        assertFalse(says("Undo"))
+        until { !saved.folder.exists() }
+        rule.runOnUiThread { widgets.remove(id) }
+        placed = intArrayOf()
+        change()
+        add(out.toByteArray())
+        until { app.cautley.looks.all.size == 1 }
+        settle()
+        shot("look added")
+        val added = app.cautley.looks.all.single()
+        assertEquals("Night", added.name)
+        assertArrayEquals(image, added.image!!.readBytes())
+        assertEquals("only added", Face.Words to Wall.Silk, choices.face to pictures.wall(false))
+        tap("Night")
+        until { says("Don’t save") }
+        press("Don’t save")
+        until { !says("Add from a file") }
+        allow()
+        assertEquals(first, settingsAre())
+        assertEquals(Wall.Fuji, pictures.wall(false))
+        assertEquals(180, choices.widgets.values.single())
+        assertEquals(weather, widgets.info(choices.widgets.keys.single())?.provider)
+        shot("look back")
+
+        // The same file again is the same look, and its widget is here by now under another number.
+        placed = choices.widgets.keys.toIntArray()
+        looks()
+        add(out.toByteArray())
+        until { app.cautley.looks.all.single() !== added }
+        settle()
+        tap("Night")
+        until { !says("Add from a file") }
+        assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
+        assertEquals(placed.toList(), choices.widgets.keys.toList())
+        restart()
+        assertEquals(Face.Dial to 1, choices.face to app.cautley.looks.all.size)
+    }
+
+    @Test
+    fun `what is not in a look yet can be saved first`() {
+        start()
+        hang(Wall.Fuji)
+        choices.face = Face.Dial
+        looks()
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 1 }
+        // Nothing would be lost, so nothing is asked.
+        tap("Look 1")
+        until { !says("Add from a file") }
+
+        choices.face = Face.Stacked
+        hang(Wall.Sierra)
+        looks()
+        look()
+        tap("Look 1")
+        until { says("Don’t save") }
+        shot("not saved")
+        assertEquals("only asks", Face.Stacked, choices.face)
+        // Back is a no to all of it.
+        back()
+        assertFalse(says("Don’t save"))
+        assertEquals(Face.Stacked to 1, choices.face to app.cautley.looks.all.size)
+        tap("Look 1")
+        until { says("Don’t save") }
+        press("Save")
+        until { !says("Add from a file") }
+        assertEquals(Face.Dial to 2, choices.face to app.cautley.looks.all.size)
+        choices.hidden = setOf(CAMERA)
+        looks()
+        tap("Look 2")
+        until { !says("Add from a file") }
+        assertEquals(Face.Stacked to Wall.Sierra, choices.face to pictures.wall(false))
+
+        hang(Wall.Silk)
+        looks()
+        tap("Look 2")
+        // Another wallpaper is not in there.
+        until { says("Don’t save") }
+    }
+
+    @Test
+    fun `looks and backups from before still work`() {
+        start()
+        hang(Wall.Fuji)
+        rule.runOnUiThread { widgets.add(widgets.available().single()) }
+        allow()
+        val here = choices.widgets
+        looks()
+        val old = zip("home/choices" to "face=Dial\u0000elsewhere=$CLAUDE\u0000others=true\u0000top=", "home/widgets" to "${weather.flattenToString()} 90", "home/walls" to "null\nnull",
+            "looks/1700000000000/name" to "Dawn", "looks/1700000000000/choices" to "face=Words\u0000top=", "looks/1700000000000/walls" to "null\nnull")
+        add(old)
+        until { app.cautley.looks.all.size == 2 }
+        settle()
+        assertEquals(listOf("Dawn", "Look 1"), app.cautley.looks.all.map(Look::name))
+        shot("from before")
+        tap("Dawn")
+        until { says("Don’t save") }
+        press("Don’t save")
+        until { choices.face == Face.Words }
+        assertEquals("it says nothing about widgets", here, choices.widgets)
+        until { !says("Add from a file") }
+        looks()
+        tap("Look 1")
+        until { says("Don’t save") }
+        press("Don’t save")
+        until { choices.face == Face.Dial }
+        assertEquals(listOf(CLAUDE) to false, choices.elsewhere to choices.others)
+    }
+
+    @Test
+    fun `a file to share gives nothing away`() {
+        start()
+        hang(Wall.Fuji)
+        rule.runOnUiThread { widgets.add(widgets.available().single()) }
+        allow()
+        choices.icons = mapOf(MAPS to Chosen("pack", "map"), CAMERA to Chosen("pack", "lens"))
+        choices.elsewhere = listOf("app.maps", CLAUDE)
+        // The one app may be out of sight and still have drawn the icons.
+        choices.listIcons = "app.maps"
+        val events = hasText("Lunch with Alex", substring = true)
+        until { rule.onAllNodes(events).fetchSemanticsNodes().isNotEmpty() }
+        looks()
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 1 }
+        // With nothing hidden there is nothing to ask.
+        tap("Save Look 1 to a file")
+        until { shadowOf(rule.activity).nextStartedActivityForResult?.intent?.action == Intent.ACTION_CREATE_DOCUMENT }
+        choices.events = false
+        choices.alarm = false
+        choices.hidden = setOf(MAPS)
+        settle()
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 2 }
+        val (one, two) = app.cautley.looks.all.map { it.image!!.readBytes() }
+        assertArrayEquals("nothing from the calendar in the picture", two, one)
+
+        val out = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(file, out)
+        tap("Save Look 2 to a file")
+        until { says("Leave out") }
+        press("Leave out")
+        pick(Intent.ACTION_CREATE_DOCUMENT)
+        until { says("File saved") }
+        val look = app.cautley.looks.all.last()
+        fun said(what: ByteArray) = ZipInputStream(ByteArrayInputStream(what)).use { zip -> generateSequence { zip.nextEntry }.associate { it.name.substringAfterLast('/') to String(zip.readBytes()) } }
+        val shared = said(out.toByteArray())
+        val whole = said(ByteArrayOutputStream().also { runBlocking { app.cautley.looks.pack(look, it, true) } }.toByteArray())
+        assertEquals(whole.keys, shared.keys)
+        assertEquals(listOf("choices", "widgets"), whole.filterValues { "app.maps" in it }.keys.sorted())
+        val told = shared.getValue("choices").split('\u0000')
+        assertEquals("", shared["widgets"])
+        assertEquals(listOf("listIcons=app.maps"), told.filter { "app.maps" in it })
+        assertTrue("$CAMERA\tpack\tlens" in shared.getValue("choices") && "elsewhere=$CLAUDE" in told && told.none { it.startsWith("hidden=") })
+    }
+
+    @Test
+    fun `a widget comes back to its place`() {
+        placed = intArrayOf(7, 8, 9)
+        choices.widgets = mapOf(7 to 64, 8 to 128, 9 to 212)
+        start()
+        settings()
+        press("Widgets")
+        rule.onAllNodes(hasContentDescription("Remove Widget"))[1].performClick()
+        settle()
+        assertEquals(listOf(7, 9), choices.widgets.keys.toList())
+        shot("widget removed")
+        press("Undo")
+        pass()
+        assertEquals(listOf(7 to 64, 8 to 128, 9 to 212), choices.widgets.toList())
+        rule.onAllNodes(hasContentDescription("Remove Widget"))[0].performClick()
+        settle()
+        pass()
+        assertFalse(says("Undo"))
+        assertEquals(listOf(8, 9), choices.widgets.keys.toList())
+    }
+
+    @Test
+    fun `what is no look changes nothing`() {
+        start()
+        hang(Wall.Fuji)
+        choices.face = Face.Dial
+        looks()
+        add("Just some words".toByteArray())
+        until { says("This file can’t be opened") }
+        shot("no look")
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 1 }
+
+        // A file that was cut short, and one that wants to be somewhere else.
+        val looks = app.cautley.looks
+        val whole = ByteArrayOutputStream().also { runBlocking { looks.pack(looks.all.single(), it, true) } }.toByteArray()
+        val before = looks.all.single().folder.listFiles()!!.associate { it.name to it.length() }
+        assertTrue(runCatching { runBlocking { looks.unpack(ByteArrayInputStream(whole.copyOf(whole.size / 2))) } }.isFailure)
+        val sly = zip("../sly" to "1", "looks/../../sly" to "1", "looks/1/../../../sly" to "1", "/sly" to "1")
+        assertEquals("../sly", ZipInputStream(ByteArrayInputStream(sly)).nextEntry?.name)
+        assertTrue(runCatching { runBlocking { looks.unpack(ByteArrayInputStream(sly)) } }.isFailure)
+        assertTrue(app.dataDir.parentFile!!.walk().none { it.name == "sly" })
+        assertEquals(before, looks.all.single().folder.listFiles()!!.associate { it.name to it.length() })
+        assertEquals(Face.Dial to Wall.Fuji, choices.face to pictures.wall(false))
+        assertFalse(File(app.noBackupFilesDir, "unpacked").exists())
+    }
+
+    private fun zip(vararg files: Pair<String, String>) = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { zip ->
+            for ((name, said) in files) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(said.toByteArray())
+                zip.closeEntry()
+            }
+        }
+    }.toByteArray()
+    private fun back() {
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+    }
+
+    private companion object {
+        const val CAMERA = "app.camera/app.camera.Main"
+        const val MAPS = "app.maps/app.maps.Main"
+    }
+}

@@ -100,6 +100,7 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
     val halo by remember { derivedStateOf { palette().halo } }
     val plain = Label.copy(shadow = Shadow(halo, blurRadius = HALO * stage.dp))
     val strong = plain.copy(fontWeight = FontWeight.SemiBold)
+    fun Modifier.own() = graphicsLayer { alpha = if (stage.posing) 0f else 1f }
     fun Modifier.leads(to: Intent) = clickable(null, null) { context.go(to) }.padding(vertical = 8.dp)
     Layout(
         {
@@ -109,7 +110,7 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
             alarm?.let {
                 val time = context.at(it.triggerTime)
                 Row(
-                    Modifier.semantics { contentDescription = "Alarm" }.leads(Intent(AlarmClock.ACTION_SHOW_ALARMS)),
+                    Modifier.own().semantics { contentDescription = "Alarm" }.leads(Intent(AlarmClock.ACTION_SHOW_ALARMS)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Canvas(Modifier.size(15.dp)) {
@@ -125,7 +126,7 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(context.at(event.begin)) }
                         append("  ${event.title}")
                     },
-                    Modifier.leads(
+                    Modifier.own().leads(
                         Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
                             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
                             .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),

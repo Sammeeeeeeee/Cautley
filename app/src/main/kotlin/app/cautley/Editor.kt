@@ -57,7 +57,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -69,7 +68,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -275,36 +273,6 @@ fun Place(i: Int, says: String, stage: Stage, modifier: Modifier, tap: () -> Uni
         .semantics { contentDescription = says }
         .clickable(null, null, onClick = tap),
 ) { draw() }
-
-/** A few words over the dock, gone again soon. */
-@Composable
-fun Told(what: String, times: Int, stage: Stage) {
-    val up = remember { Animatable(0f) }
-    LaunchedEffect(times) {
-        if (times == 0) return@LaunchedEffect
-        up.animateTo(1f, spring(.62f, 500f))
-        delay(2200)
-        up.animateTo(0f, spring(1f, 500f))
-    }
-    if (times == 0) return
-    Box(
-        Modifier.fillMaxWidth().offset { IntOffset(0, (stage.glass.top - 58 * stage.dp).roundToInt()) }
-            .graphicsLayer {
-                val t = up.value
-                alpha = (t * 1.6f).coerceIn(0f, 1f)
-                translationY = (1 - t) * 22 * stage.dp
-                scaleX = .9f + .1f * t
-                scaleY = scaleX
-            },
-        Alignment.Center,
-    ) {
-        BasicText(
-            what, Modifier.background(Color(0xFF17171B), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 11.dp)
-                .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
-            Label.copy(color = Color.White),
-        )
-    }
-}
 
 /** Every colour the clock can have, one after another. */
 @Composable

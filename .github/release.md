@@ -1,17 +1,19 @@
 **New**
-- **Search:** choose up to 3 apps to search with, such as your browser, ChatGPT or YouTube
-- **Looks:** save your home screen and switch back to it with a tap
-- **Backup:** save all your settings, looks, wallpaper and widgets to a file, and restore them on any phone. App locks and permissions stay with the phone
-- **Hidden and locked apps:** hide and lock apps on one page in Settings. Locks need a phone with Android's App lock
-- **Privacy display:** can turn on while Cautley shows a hidden or locked app, on phones that have it
-- **Routines:** Modes and Routines, Tasker and other apps can switch looks or change the wallpaper. [How it works](https://github.com/Sammeeeeeeee/Cautley/blob/HEAD/AUTOMATION.md)
-- **Guide:** learn the gestures on your home screen. To start it again, open Settings, then Gestures
+- **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back. If your current setup isn't saved, you can save it first
+- **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file". If you share it, you can leave out your hidden apps
+- **Undo:** removed a look or a widget by mistake? Tap "Undo"
+- **Routines lose nothing:** when a routine switches looks and your setup isn't saved, it's kept as a look called "Before"
 
 **Better**
-- Simpler words in Settings
-- Permissions are named after what they turn on
-- Come back from another app to the Settings page you left
+- Backup is now part of Looks
+- You can save as many looks as you like
+- A look's picture no longer shows your calendar, alarm or widgets
+- "Hidden apps" is now "Hide and lock"
+- Where an app can't be locked, Lock is grey instead of missing
 
-If notification badges don't show, turn on "Notification badges" in Settings. If Android blocks it, open App info for Cautley, tap ⋮, then "Allow restricted settings".
+**Fixed**
+- A dark wallpaper now shows behind the app list and search in light mode too
 
-[Wallpaper credits](https://github.com/Sammeeeeeeee/Cautley/blob/HEAD/WALLPAPERS.md)
+Apps you have hidden stay hidden when you switch looks. App locks and permissions stay with the phone.
+
+Looks saved in 0.6 only have the wallpaper, clock, icons and dock. Save them again to keep everything. Backups from 0.6 still open with "Add from a file".
