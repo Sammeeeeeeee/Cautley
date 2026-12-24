@@ -58,6 +58,7 @@ class Choices(context: Context) {
     /** Whether other apps may change any of this. */
     var others by flag("others", false)
 
+    val keys: Set<String> get() = ways.keys
     operator fun get(key: String) = ways[key]?.read()
     /** Does nothing if there is no such choice, or if [said] is none of its answers. */
     operator fun set(key: String, said: String) = ways[key]?.write(said) ?: Unit

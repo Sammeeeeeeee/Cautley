@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -47,7 +48,10 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         private set
 
     private val allow = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == Activity.RESULT_OK) setUp() else drop()
+        if (it.resultCode == Activity.RESULT_OK) return@registerForActivityResult setUp()
+        // One no is enough for all of them.
+        coming.clear()
+        drop()
     }
 
     fun start() = runCatching { host.startListening() }
@@ -165,7 +169,39 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         }
     }
 
+    /** What each of them is and how tall. On another phone their numbers mean nothing. */
+    fun list() = choices.widgets.entries.mapNotNull { (id, tall) -> info(id)?.let { "${it.provider.flattenToString()} $tall" } }.joinToString("\n")
+
+    /** Those that are still to come from a [list], and how tall. The first is the one being added. */
+    private val coming = ArrayDeque<Pair<ComponentName, Int>>()
+
+    /** Adds what is on a [list] and not here, one after another: Android or the widget may have a question first. */
+    fun bring(list: String) {
+        val here = choices.widgets.keys.mapNotNull { info(it)?.provider }.toMutableList()
+        coming.clear()
+        for (line in list.lines()) {
+            val of = ComponentName.unflattenFromString(line.substringBefore(' ')) ?: continue
+            val tall = line.substringAfter(' ').toIntOrNull() ?: continue
+            if (!here.remove(of)) coming += of to tall
+        }
+        next()
+    }
+
+    private fun next() {
+        adding = 0
+        while (coming.isNotEmpty()) {
+            val (of) = coming.first()
+            manager.installedProviders.find { it.provider == of }?.let { return place(it) }
+            coming.removeFirst()
+        }
+    }
+
     fun add(info: AppWidgetProviderInfo) {
+        coming.clear()
+        place(info)
+    }
+
+    private fun place(info: AppWidgetProviderInfo) {
         adding = host.allocateAppWidgetId()
         if (manager.bindAppWidgetIdIfAllowed(adding, info.profile, info.provider, null)) return setUp()
         val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
@@ -189,14 +225,15 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     private fun keep() {
         val wants = (info(adding)?.minHeight ?: 0) / activity.resources.displayMetrics.density
         asked?.runCatching { accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, adding) }) }
-        choices.widgets += adding to (SIZES.firstOrNull { it >= wants - 8 } ?: SIZES.last())
-        adding = 0
+        choices.widgets += adding to (coming.removeFirstOrNull()?.second ?: SIZES.firstOrNull { it >= wants - 8 } ?: SIZES.last())
         added++
+        next()
     }
 
     private fun drop() {
         host.deleteAppWidgetId(adding)
-        adding = 0
+        coming.removeFirstOrNull()
+        next()
     }
 
     fun remove(id: Int) {

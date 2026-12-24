@@ -271,6 +271,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val own = rememberLauncherForActivityResult(PickVisualMedia()) {
         if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
     }
+    val backup = rememberBackup(widgets, stage, ::tell) { motion.moveSettings(false) }
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -411,7 +412,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }
     }
     SideEffect {
-        visit.deep = { motion.listOpen || motion.lettersOpen || motion.lookOpen }
+        visit.deep = { motion.listOpen || motion.lettersOpen || motion.lookOpen || motion.settingsOpen }
         visit.where = { app ->
             val i = apps.dock.indexOfFirst { it.info.componentName == app || it.packageName == app.packageName }
             if (i < 0) null else Rect(Offset(stage.slot(i), stage.dockY), DOCKED / 2 * stage.dp)
@@ -697,7 +698,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, backup, {
             touched = false
             motion.moveSettings(false)
             teach(Lesson.Search)

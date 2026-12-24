@@ -73,14 +73,14 @@ import androidx.core.net.toUri
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Gestures, Access, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Gestures, Access, Backup, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, backup: Backup, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -126,6 +126,7 @@ fun Settings(
             }
             Model(
                 stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
+                Part("Looks") { path += Room.Looks },
                 Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
@@ -138,12 +139,12 @@ fun Settings(
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
                 Line("Widgets", palette, each) { path += Room.Widgets }
-                Line("Looks", palette, each) { path += Room.Looks }
                 Line("Search", palette, each) { path += Room.Search }
                 Line("Hidden apps", palette, each) { path += Room.Hidden }
                 Line("Gestures", palette, each) { path += Room.Gestures }
                 Line("App lock", palette, each, go = appLock?.let { { context.go(it) } })
                 Line("Permissions", palette, each) { path += Room.Access }
+                Line("Backup", palette, each) { path += Room.Backup }
                 Line("About", palette, each) { path += Room.About }
             }
         }
@@ -170,6 +171,7 @@ fun Settings(
                     Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
+                    Room.Backup -> BackupRoom(backup, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }

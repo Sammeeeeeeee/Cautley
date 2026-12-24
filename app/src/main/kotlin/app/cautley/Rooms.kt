@@ -227,7 +227,7 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
                 }) { image?.let { cover(it, size) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(
-                        look.name, { look.name = it }, Modifier.weight(1f).padding(start = 34.dp).semantics { contentDescription = "Name" },
+                        look.name, { look.name = it }, Modifier.weight(1f).padding(start = 48.dp).semantics { contentDescription = "Name" },
                         textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
                     )
                     Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { looks.remove(look) }) { cross(palette.quiet) }
@@ -262,10 +262,10 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
 private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawScope.() -> Unit) = Canvas(modifier.fillMaxWidth().aspectRatio(.72f)) {
     val wide = size.height * .47f
     inset((size.width - wide) / 2, 0f) {
-        val shape = Path().apply { addRoundRect(RoundRect(size.toRect().deflate(1.5f * density), CornerRadius(wide * .15f))) }
+        val shape = Path().apply { addRoundRect(RoundRect(size.toRect().deflate(1.5f * density), CornerRadius(wide * .23f))) }
         drawPath(shape, palette.text.copy(alpha = .05f))
         clipPath(shape) { screen() }
-        drawPath(shape, palette.text.copy(alpha = .3f), style = Stroke(1.6f * density))
+        drawPath(shape, lerp(palette.ground, palette.text, .16f), style = Stroke(3 * density))
     }
 }
 

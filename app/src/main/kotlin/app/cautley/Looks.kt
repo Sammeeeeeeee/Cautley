@@ -20,6 +20,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** What there is only one of, whether the home screen is there or another app is asking. */
 class Cautley : Application() {
@@ -47,10 +52,9 @@ class Looks(private val app: Cautley) {
     private val prefs = app.getSharedPreferences("home", Context.MODE_PRIVATE)
     private val turn = Mutex()
 
-    var all by mutableStateOf(
-        place.listFiles().orEmpty().filter { File(it, NAME).exists() }.sortedBy { it.name.toLongOrNull() ?: 0 }.map { Look(it, File(it, NAME).readText()) },
-    )
+    var all by mutableStateOf(kept())
         private set
+    private fun kept() = place.listFiles().orEmpty().filter { File(it, NAME).exists() }.sortedBy { it.name.toLongOrNull() ?: 0 }.map { Look(it, File(it, NAME).readText()) }
 
     /** Keeps the home screen as it is now, which looks like [image]. */
     suspend fun save(image: Bitmap) = turn.withLock { withContext(Dispatchers.IO) {
@@ -59,7 +63,7 @@ class Looks(private val app: Cautley) {
         val done = runCatching {
             app.pictures.save(folder)
             File(folder, "image").outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            File(folder, CHOICES).writeText(PARTS.joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
+            write(folder, PARTS)
             // Without a name it was never finished.
             File(folder, NAME).writeText(name)
         }.isSuccess
@@ -69,14 +73,62 @@ class Looks(private val app: Cautley) {
         true
     } }
 
-    suspend fun wear(look: Look) = turn.withLock {
-        app.pictures.wear(look.folder)
-        val said = withContext(Dispatchers.IO) { File(look.folder, CHOICES).readText().split('\u0000').map { it.substringBefore('=') to it.substringAfter('=') } }
+    suspend fun wear(look: Look) = turn.withLock { read(look.folder, PARTS) }
+
+    private fun write(folder: File, keys: Collection<String>) =
+        File(folder, CHOICES).writeText(keys.joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
+
+    private suspend fun read(folder: File, keys: Collection<String>) {
+        app.pictures.wear(folder)
+        val said = withContext(Dispatchers.IO) { File(folder, CHOICES).readText().split('\u0000').map { it.substringBefore('=') to it.substringAfter('=') } }
         withContext(Dispatchers.Main) {
-            for ((key, value) in said) if (key == DOCK) prefs.edit { putString(DOCK, value.ifEmpty { null }) } else app.choices[key] = value
+            for ((key, value) in said) if (key == DOCK) prefs.edit { putString(DOCK, value.ifEmpty { null }) } else if (key in keys) app.choices[key] = value
             settled()
         }
     }
+
+    /** Writes everything that was chosen to [out], with every look and what there is to know about the [widgets]. */
+    suspend fun pack(out: OutputStream, widgets: String) = turn.withLock { withContext(Dispatchers.IO) {
+        val home = File(app.cacheDir, HOME).apply { deleteRecursively() }.apply { mkdirs() }
+        try {
+            app.pictures.save(home)
+            write(home, app.choices.keys - OWN)
+            File(home, WIDGETS).writeText(widgets)
+            ZipOutputStream(out.buffered()).use { zip ->
+                for ((at, folder) in all.map { "$LOOKS/${it.id}" to it.folder } + (HOME to home)) for (file in folder.listFiles().orEmpty()) {
+                    zip.putNextEntry(ZipEntry("$at/${file.name}"))
+                    file.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+        } finally { home.deleteRecursively() }
+    } }
+
+    /** The way back. Looks that are not in there stay. Gives what was said about the widgets, or fails before anything has changed. */
+    suspend fun unpack(from: InputStream): String = turn.withLock { withContext(Dispatchers.IO) {
+        // Where the looks are, so that they only have to be moved.
+        val folder = File(app.noBackupFilesDir, "unpacked").apply { deleteRecursively() }
+        try {
+            ZipInputStream(from.buffered()).use { zip ->
+                for (entry in generateSequence { zip.nextEntry }) {
+                    // Whoever made it, nothing of it may land anywhere else.
+                    if (!INSIDE.matches(entry.name)) continue
+                    File(folder, entry.name).apply { parentFile!!.mkdirs() }.outputStream().use { zip.copyTo(it) }
+                }
+            }
+            val home = File(folder, HOME)
+            check(File(home, CHOICES).exists())
+            place.mkdirs()
+            for (look in File(folder, LOOKS).listFiles().orEmpty()) File(place, look.name).let {
+                it.deleteRecursively()
+                look.renameTo(it)
+            }
+            all = kept()
+            publish()
+            read(home, app.choices.keys - OWN)
+            File(home, WIDGETS).takeIf(File::exists)?.readText().orEmpty()
+        } finally { folder.deleteRecursively() }
+    } }
 
     /** Keeps the name it has been given. */
     fun name(look: Look) {
@@ -145,6 +197,12 @@ class Looks(private val app: Cautley) {
         const val MOST = 8
         private const val NAME = "name"
         private const val CHOICES = "choices"
+        private const val WIDGETS = "widgets"
+        private const val HOME = "home"
+        private const val LOOKS = "looks"
+        private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
+        /** What means nothing on another phone. */
+        private val OWN = setOf("guided", "widgets")
         /** Which app is where in the dock. */
         private const val DOCK = "top"
         /** What other apps may change one by one, and what a look is made of besides the wallpaper and the dock. */

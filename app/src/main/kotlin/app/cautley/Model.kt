@@ -110,7 +110,7 @@ class Part(val name: String, val remove: (() -> Unit)? = null, val go: () -> Uni
  * Lines lead from its parts to their names.
  */
 @Composable
-fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, modifier: Modifier, wallpaper: Part, clock: Part, icons: Part) {
+fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, modifier: Modifier, looks: Part, wallpaper: Part, clock: Part, icons: Part) {
     val motion = stage.motion
     val feel = LocalFeel.current
     val whole = stage.size
@@ -128,22 +128,26 @@ fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?
     val need = with(LocalDensity.current) { Body.fontSize.toPx() * 1.4f }.coerceAtLeast(48 * dp)
     val time = stage.clock
     val dock = stage.dockY * small
-    val low = time.center.y > whole.height * .45f
-    val clockY = min(time.center.y * small, dock - need)
-    val wallY = if (low) min(tall * .17f, clockY - need) else (clockY + dock) / 2
+    val top = need / 2
+    // Whether there is room for the wallpaper over it.
+    val low = time.center.y * small > top + 2 * need
+    val clockY = min(max(time.center.y * small, top + need), dock - need)
+    val wallY = if (low) min(max(tall * .17f, top + need), clockY - need) else (clockY + dock) / 2
     val spots = listOf(
-        Lead(wallpaper, Offset(edge * .84f, max(wallY, need / 2)), max(wallY, need / 2)),
-        Lead(clock, Offset(min(time.right * small, edge - 12 * dp), time.center.y * small), max(clockY, need / 2)),
+        // All of it, so from the edge.
+        Lead(looks, Offset(edge, top), top),
+        Lead(wallpaper, Offset(edge * .84f, if (low) min(tall * .17f, wallY) else wallY), wallY),
+        Lead(clock, Offset(min(time.right * small, edge - 12 * dp), time.center.y * small), clockY),
         Lead(icons, Offset((whole.width + stage.dockWide) / 2 * small, dock), dock),
     )
-    val taps = remember { List(3) { MutableInteractionSource() } }
+    val taps = remember { List(4) { MutableInteractionSource() } }
     val pressed = taps.map { it.collectIsPressedAsState().value }
     var under by remember { mutableStateOf<Int?>(null) }
-    val swell = List(3) { animateFloatAsState(if (pressed[it] || under == it) 1f else 0f, spring(.45f, 700f)) }
+    val swell = List(4) { animateFloatAsState(if (pressed[it] || under == it) 1f else 0f, spring(.45f, 700f)) }
     fun Offset.part() = when {
-        y / small > stage.glass.top - 12 * dp -> 2
-        time.inflate(16 * dp).contains(this / small) -> 1
-        else -> 0
+        y / small > stage.glass.top - 12 * dp -> 3
+        time.inflate(16 * dp).contains(this / small) -> 2
+        else -> 1
     }
 
     Box(modifier.fillMaxWidth().height((tall / dp).dp)) {
@@ -210,7 +214,7 @@ private class Lead(val part: Part, val from: Offset, val y: Float)
 /** How far a line reaches out from the model. */
 private const val REACH = 22
 
-private fun drawn(i: Int, stage: Stage) = smooth(.7f + i * .06f, .86f + i * .06f, stage.motion.settings)
+private fun drawn(i: Int, stage: Stage) = smooth(.7f + i * .045f, .86f + i * .045f, stage.motion.settings)
 
 /** From a part of the model to its name. */
 private fun DrawScope.lead(spot: Lead, edge: Float, dp: Float, drawn: Float, swell: Float, palette: Palette) {
