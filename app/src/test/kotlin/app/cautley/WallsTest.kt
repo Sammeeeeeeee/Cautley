@@ -1,7 +1,9 @@
 package app.cautley
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -11,6 +13,8 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 @Config(qualifiers = "en-rGB-w360dp-h780dp-mdpi")
 class WallsTest : Rig() {
@@ -39,14 +43,26 @@ class WallsTest : Rig() {
     }
 
     @Test
-    fun `each has a colour of its own and another that is clearly not the same`() {
+    fun `each has a colour of its own and another that is clearly not the same, and the smallest clock can be read on it`() {
         start()
+        choices.face = Face.Corner
         for (dark in listOf(false, true)) for (wall in Wall.entries) {
             hang(wall, dark)
             val home = choices.colours(app, pictures.of(dark), dark, Tint.Two).home
             val (one, other) = listOf(0, 2).map { home.ink(it).convert(ColorSpaces.Oklab) }
             assertTrue("$wall", hypot(hypot(one.green - other.green, one.blue - other.blue), one.red - other.red) > .1f)
+            // Only the one for the day is to be seen.
+            if (!dark) clear().let { assertTrue("$wall $it", it > 1.6f) }
         }
+    }
+
+    /** How well the clock in the corner stands out from the fifth around it that is worst for it. */
+    private fun clear(): Float {
+        val ink = choices.colours(app, pictures.day, false, choices.tint).high.ink
+        val light = ink.luminance() + .05f
+        val around = look().run { IntArray(170 * 50).also { getPixels(it, 0, 170, 24, 52, 170, 50) } }.map(::Color)
+            .filter { hypot(hypot(it.red - ink.red, it.green - ink.green), it.blue - ink.blue) > .2f }
+        return around.map { it.luminance() + .05f }.map { max(it, light) / min(it, light) }.sorted()[around.size / 5]
     }
 
     /** What stands above the dock, as few pixels. */

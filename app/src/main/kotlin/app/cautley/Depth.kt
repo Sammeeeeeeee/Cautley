@@ -31,10 +31,10 @@ class Depth(private val hidden: Map<Int, Hidden> = emptyMap(), val why: String? 
     /** What goes behind it: every line that is still mostly there, or else the one that loses least. */
     val lines = hidden.filterValues { it.part <= MOST }.keys.ifEmpty { setOfNotNull(hidden.minByOrNull { it.value.part }?.key) }
 
-    /** How far that shines through it. Where the photo is only seen through the clock, it is the subject around it that gets fainter. */
-    fun through(fill: Fill) =
-        if (fill == Fill.Window) .65f * smooth(.02f, .4f, hidden.values.maxOfOrNull { it.worst } ?: 0f)
-        else (if (fill == Fill.Solid) .5f else .75f) * smooth(.3f, .9f, lines.maxOfOrNull { hidden.getValue(it).worst } ?: 0f)
+    /** How far that shines through it, less if it is [solid]. Where the photo is only seen through the clock, it is the subject around it that gets fainter. */
+    fun through(window: Boolean, solid: Boolean) =
+        if (window) .65f * smooth(.02f, .4f, hidden.values.maxOfOrNull { it.worst } ?: 0f)
+        else (if (solid) .5f else .75f) * smooth(.3f, .9f, lines.maxOfOrNull { hidden.getValue(it).worst } ?: 0f)
 
     companion object {
         const val NO_PHOTO = "Choose a wallpaper first"
@@ -100,14 +100,18 @@ private fun hidden(subject: Bitmap, area: RectF, form: Form, cut: Cut, screen: S
         }
         return Hidden(gone.sum() / whole.sum().coerceAtLeast(1).toFloat(), whole.indices.maxOf { gone[it] / whole[it].coerceAtLeast(1).toFloat() })
     }
-    fun disc(half: Float) = Path().apply { addCircle(0f, -.5f, half, Path.Direction.CW) }
+    val disc = Path().apply { addCircle(0f, -.5f, .5f, Path.Direction.CW) }
+    fun hand(hour: Int) = Path().apply {
+        addRect(-.05f, -.86f, .05f, -.5f, Path.Direction.CW)
+        transform(Matrix().apply { setRotate(hour * 30f, 0f, -.5f) })
+    }
     return form.places.groupBy(Mark::line) { mark ->
         when {
             // Small letters, and words that change every second, stay in front.
             mark.says == SPELT || mark.shape != null -> emptyList()
-            // The dial is read in its middle.
-            mark.says == DIAL -> listOf(hidden(mark, DIAL, disc(.5f)), hidden(mark, DIAL, disc(.25f)))
-            mark.says == SUN || mark.says == MOON -> listOf(hidden(mark, SUN, disc(.5f)))
+            // The dial is read by its hands, and they go everywhere.
+            mark.says == DIAL -> listOf(Hidden(hidden(mark, DIAL, disc).part, (0 until 12).maxOf { hidden(mark, DIAL, hand(it)).part }))
+            mark.says == SUN || mark.says == MOON -> listOf(hidden(mark, SUN, disc))
             mark.says == TENS || mark.says == ONES || mark.says.length == 1 -> ('0'..'9').map { hidden(mark, it.toString()) }
             else -> listOf(hidden(mark, mark.says))
         }

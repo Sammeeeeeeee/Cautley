@@ -153,7 +153,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val page = colours.page
     val now = visit.now
     val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
-    val clockPalette = turning(palette)
+    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -390,12 +390,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(music.headphones) {
         if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
     }
-    val dark = if (motion.listOpen || motion.lettersOpen || motion.settingsOpen) page.dark else palette.dark
-    LaunchedEffect(dark) {
+    val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen
+    val above = if (paged) page.dark else colours.high.dark
+    val below = if (paged) page.dark else palette.dark
+    LaunchedEffect(above, below) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            isAppearanceLightStatusBars = !above
+            isAppearanceLightNavigationBars = !below
         }
     }
     SideEffect {
@@ -619,7 +621,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                         feel.lift()
                         motion.moveLook(true)
                     }
-                    Ask(apps, visit.isHome, stage, palette)
+                    Ask(apps, visit.isHome, stage, colours.high)
                 }
                 Events(now, visit.arrivals, choices, stage, clockPalette)
                 LetterApps(groups, stage, page, taps)

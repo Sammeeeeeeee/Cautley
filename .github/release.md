@@ -8,6 +8,8 @@
 - **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it says so
 - **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts
 - **Two colours** are always two colours, and **Window** always stands out from its ground
+- **Glass** can be read on light photos too
+- The corner clock and the status bar go by the top of the photo, whatever the rest is like
 - Changing wallpaper fades from one into the next
 
 **Fixed**

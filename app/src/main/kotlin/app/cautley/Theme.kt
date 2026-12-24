@@ -67,8 +67,8 @@ fun turning(palette: Palette): () -> Palette {
     return { ends[0].towards(ends[1], turn.value) }
 }
 
-/** What stands on the wallpaper has to be clear of it. Everything on a page is as light or dark as the phone. */
-class Colours(val home: Palette, val page: Palette) {
+/** What stands on the wallpaper has to be clear of it, which [high] up may take other colours than below. Everything on a page is as light or dark as the phone. */
+class Colours(val home: Palette, val high: Palette, val page: Palette) {
     fun at(paged: Float) = home.towards(page, paged)
 }
 
@@ -78,7 +78,7 @@ fun colours(picture: Picture?, choices: Choices): Colours {
     val night = isSystemInDarkTheme()
     val context = LocalContext.current
     // The phone's own colours change with its settings.
-    return remember(picture, night, choices.tint, choices.fill, choices.hue, LocalConfiguration.current) { choices.colours(context, picture, night, choices.tint) }
+    return remember(picture, night, choices.tint, choices.fill, choices.hue, choices.face, LocalConfiguration.current) { choices.colours(context, picture, night, choices.tint) }
 }
 
 /** Whether the wallpaper is only seen through the clock. */
@@ -97,25 +97,26 @@ fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: T
         Tint.Plain -> Color.Gray
         else -> first
     }
-    val page = palette(base, night)
-    val through = window(picture)
-    fun home(of: Color) = when {
-        // What is seen through the clock has to stand out from the ground around it.
-        tint == Tint.Block -> block(of, if (through) !picture!!.dark else night, night)
-        through -> paper(of, !picture!!.dark, night)
-        picture == null -> palette(of, night)
-        else -> palette(of, picture.dark, photo = true)
-    }
-    val home = home(base)
     val inks = when (tint) {
-        Tint.Two -> home(second).ink.let { listOf(home.ink, home.ink, it, it) }
-        Tint.Four -> FOUR.map { home(oklch(.6f, .15f, it)).ink }
-        else -> null
+        Tint.Two -> listOf(first, first, second, second)
+        Tint.Four -> FOUR
+        else -> emptyList()
     }
-    return Colours(home.copy(inks = inks ?: emptyList()), page)
+    val through = window(picture)
+    // What is seen through the clock has to stand out from the ground around it.
+    val ground = if (through) !(if (face == Face.Corner) picture!!.high else picture!!.dark) else night
+    fun on(dark: Boolean): Palette {
+        fun of(colour: Color) = when {
+            tint == Tint.Block -> block(colour, ground, night)
+            through -> paper(colour, ground, night)
+            else -> palette(colour, dark, photo = picture != null)
+        }
+        return of(base).copy(inks = inks.map { of(it).ink })
+    }
+    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night))
 }
 
-private val FOUR = listOf(263f, 330f, 20f, 200f)
+private val FOUR = listOf(263f, 330f, 20f, 200f).map { oklch(.6f, .15f, it) }
 
 /** A breath of the colour round a photo. */
 private fun paper(accent: Color, dark: Boolean, night: Boolean): Palette {

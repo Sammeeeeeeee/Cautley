@@ -135,11 +135,13 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         LaunchedEffect(place) { if (form.places.isNotEmpty()) figure.become(place, lately, after = (3 - i).coerceAtLeast(0) * 60L) }
     }
     val style = choices.fill
+    // These can be seen through already. What the seconds fill them with cannot.
+    val hollow = style == Fill.Outline || style == Fill.Glass
     val brush = remember(picture) { Brushes(picture) }
     // Each line goes behind the subject, or comes back, by itself.
     val behind = List(LINES) { animateFloatAsState(if (it in depth.lines) 1f else 0f, spring(1f, 300f)) }
     val window = choices.window(picture)
-    val through = animateFloatAsState(depth.through(if (window) Fill.Window else if (style == Fill.Window) Fill.Solid else style), spring(1f, 300f))
+    val through = animateFloatAsState(depth.through(window, solid = !hollow && seconds != Seconds.Woven), spring(1f, 300f))
     // On plain ground it stands out wherever it is.
     val out = shown(choices.behind && (depth.lines.isNotEmpty() || choices.bare(picture)))
     val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
@@ -211,12 +213,12 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                     when (seconds) {
                         // The date is above it all, so nothing would ever reach it.
                         Seconds.Rise, Seconds.Level -> if (place.slot == DATE) fill() else {
-                            fill(alpha = if (style == Fill.Outline) 1f else .42f)
-                            clipRect(top = level) { fill(if (style == Fill.Outline) Fill.Solid else style) }
+                            fill(alpha = if (hollow) 1f else .42f)
+                            clipRect(top = level) { fill(if (hollow) Fill.Solid else style) }
                         }
                         Seconds.Woven -> {
                             // The thinner the letters, the less of a number is in them.
-                            fill(alpha = if (style == Fill.Outline) 1f else lerp(.65f, .38f, smooth(3 * dp, 8 * dp, wish.cut.solid(small) * place.size)))
+                            fill(alpha = if (hollow) 1f else lerp(.65f, .38f, smooth(3 * dp, 8 * dp, wish.cut.solid(small) * place.size)))
                             drawContext.canvas.nativeCanvas.drawPath(path, weave.paint(small, second, 15 * dp, ink, 1f))
                         }
                         Seconds.Shadow -> {
@@ -226,11 +228,13 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                         }
                         else -> fill()
                     }
-                    // With colours to spare, the hands of the dial get some.
+                    // With colours to spare, the hands of the dial get some. Over the subject they need one, for there is nothing to see through them.
                     if (says == DIAL && colours.inks.isNotEmpty()) hands.each(wish.cut.type, fat = fat).forEachIndexed { hand, it ->
                         val paint = colours.ink(2 + hand)
                         val plain = window || style == Fill.Solid
                         fill(figure.lay(it), listOf(if (plain) colours.against(paint) else paint), if (plain) Fill.Solid else style, colours, stage, brush, 1f, place.size)
+                    } else if (says == DIAL && !back && under > 0 && !window && style != Fill.Outline) hands.each(wish.cut.type, if (seconds == Seconds.Full) beat.passed / 60 else null, fat).forEach {
+                        drawPath(figure.lay(it).asComposePath(), colours.ground, under)
                     }
                     if (seconds == Seconds.Full && sky) rays(figure.point(Offset(0f, -.5f)), place.size / 2, stage.shrunk, second, says == MOON, ink, dp)
                 }
@@ -248,6 +252,9 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         }
         val come = change.come.value
         val front = out.value * (1 - stage.quiet) * if (window) 1 - through.value else 1f
+        val high = (1 - stands.value).coerceIn(0f, 1f) * (1 - stage.quiet) * (1 - bare())
+        change.before?.picture?.let { haze(it, high * (1 - come)) }
+        picture?.let { haze(it, high * come) }
         draw(back = true)
         change.before?.subject(this, stage, front * (1 - come))
         brush.subject(this, stage, front * come)

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -57,6 +58,8 @@ class Picture(
     /** Its next strongest colour. */
     val second: Color,
     val dark: Boolean, val veil: Float = 0f,
+    /** Whether it is dark high up, where the status bar is and the smallest clock, and how much more veil that one needs. */
+    val high: Boolean = dark, val haze: Float = 0f,
     /** How much dark it takes for light words to be clear on it. */
     val shade: Float = .72f,
 ) {
@@ -258,17 +261,19 @@ class Pictures(private val context: Context) {
 
     private fun picture(photo: Bitmap, night: Boolean): Picture {
         val small = photo.scale(54, (54f * photo.height / photo.width).roundToInt().coerceAtLeast(1))
+        val sky = small.height / 4
+        fun Bitmap.rows(from: Int, to: Int) = List((to - from) * width / 3) { it * 3 }.map { Color(getPixel(it % width, from + it / width)) }
         // Judged by where the clock and the dock are, not the sky above them.
-        val from = small.height / 4
-        val behind = List((small.height - from) * small.width / 3) { it * 3 }.map { Color(small.getPixel(it % small.width, from + it / small.width)) }
-        val (dark, veil) = stand(behind, night)
+        val (dark, veil) = stand(small.rows(sky, small.height), night)
         val shade = Paint().apply { color = (if (dark) Color.Black else Color.White).copy(alpha = veil).toArgb() }
         fun Bitmap.veiled() = if (veil == 0f) this else copy(Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawPaint(shade) }
         // Straight to where the screen is drawn from. Otherwise the first frame has to take it there, and there are two of it.
         val sharp = photo.veiled().run { copy(Bitmap.Config.HARDWARE, false) ?: this }
         val accent = accent(WallpaperColors.fromBitmap(photo))
-        val soft = blur(small.veiled())
-        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small)), dark, shade = shade(soft))
+        val pale = small.veiled()
+        val (high, haze) = stand(pale.rows(0, sky), night)
+        val soft = blur(pale)
+        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small)), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
 
@@ -369,6 +374,12 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
         cover(soft, size, stage.zoom, quiet)
         drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
     }
+}
+
+/** The veil high up on [picture], for the smallest clock. */
+fun DrawScope.haze(picture: Picture, alpha: Float) {
+    val veil = (if (picture.high) Color.Black else Color.White).copy(alpha = picture.haze * alpha)
+    if (veil.alpha > 0) drawRect(Brush.verticalGradient(.5f to veil, 1f to veil.copy(alpha = 0f), endY = size.height * .45f))
 }
 
 /** While the clock is being changed the whole scene stands higher. Its reflection fills the gap. */

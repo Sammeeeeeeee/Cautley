@@ -94,7 +94,8 @@ fun DrawScope.fill(path: Path, inks: List<Color>, fill: Fill, palette: Palette, 
             else if (palette.inks.isNotEmpty()) drawPath(shape, paint(), alpha, blendMode = BlendMode.Color)
         Fill.Glass -> {
             if (palette.photo) brush.fill(this, path, true, stage, alpha)
-            drawPath(shape, paint(::stained), (if (palette.dark) .32f else .5f) * alpha)
+            // The smaller, the less of the photo it can afford to show.
+            drawPath(shape, paint(palette::stained), lerp(.75f, .5f, smooth(60 * stage.dp, 240 * stage.dp, size)) * alpha)
             // Lit from the upper left, with an answer from the lower right, like the dock.
             drawPath(
                 shape,
@@ -108,8 +109,8 @@ fun DrawScope.fill(path: Path, inks: List<Color>, fill: Fill, palette: Palette, 
 /** This [ink], but clear of the others, which are all as light or as dark as each other, and of a photo that is seen through the clock. */
 fun Palette.against(ink: Color) = Lab(ink.toArgb()).let { vivid(if (dark) .42f else .86f, it.hue, .17f * it.strength) }
 
-/** Glass of this colour. */
-private fun stained(ink: Color) = Lab(ink.toArgb()).let { if (it.chroma > .02f) vivid(.8f, it.hue, .14f) else Color.White }
+/** Glass of this colour: lit on what is dark, smoked on what is light. */
+private fun Palette.stained(ink: Color) = Lab(ink.toArgb()).let { vivid(if (dark) .85f else .5f, it.hue, .14f * it.strength) }
 
 /** All sixty seconds round the sun, or as many stars round the moon, those that have been lit. */
 fun DrawScope.rays(middle: Offset, half: Float, by: Float, second: Int, stars: Boolean, colour: Color, dp: Float) {
