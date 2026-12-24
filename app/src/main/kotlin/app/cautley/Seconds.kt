@@ -49,6 +49,9 @@ enum class Seconds(val says: String) {
     None("No seconds"), Punched("Punched"), Full("In full"), Level("Level"), Woven("Woven"), Tape("Tape"), Travel("Travelling"), Perched("Perched"),
     Rise("Filling up"), Weight("Gaining weight"), Shadow("Shadow");
 
+    /** Whether it can be read, and not only seen. */
+    val read get() = this < Rise
+
     /** Whether something moves on the way from one second to the next. */
     fun glides(face: Face) = this == Level || this == Tape || this == Travel || this == Rise || this == Shadow || this == Full && face == Face.Dial
 }
@@ -68,11 +71,12 @@ class Beat {
     /** How far through the minute. */
     val part get() = passed.mod(60f) / 60
 
-    suspend fun count(glides: Boolean) {
+    /** Moves [every] so many seconds. */
+    suspend fun count(glides: Boolean, every: Int) {
         first = System.currentTimeMillis() / 60_000 * 60
         way.snapTo((System.currentTimeMillis() / 1000 - first).toFloat())
         while (true) {
-            delay(1000 - System.currentTimeMillis() % 1000)
+            delay(every * 1000 - System.currentTimeMillis() % (every * 1000))
             val to = (System.currentTimeMillis() / 1000 - first).toFloat()
             if (glides) way.animateTo(to, tween(240)) else way.snapTo(to)
         }
@@ -80,10 +84,10 @@ class Beat {
 }
 
 @Composable
-fun beat(on: Boolean, glides: Boolean): Beat {
+fun beat(on: Boolean, glides: Boolean, every: Int): Beat {
     val beat = remember { Beat() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(on, glides) { if (on) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { beat.count(glides) } }
+    LaunchedEffect(on, glides, every) { if (on) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { beat.count(glides, every) } }
     return beat
 }
 

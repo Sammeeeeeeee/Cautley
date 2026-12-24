@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, and behind a photo nobody has seen before.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, and behind a photo nobody has seen before.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -57,6 +57,12 @@ adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
+
+# Saving its battery it draws in another way. Android only does so off the charger.
+adb shell dumpsys battery unplug; adb shell cmd power set-mode 1; sleep 2
+[ "$(adb shell settings get global low_power | tr -d '\r')" = 1 ] || { echo "== it saves nothing"; bad=1; }
+stays saving
+adb shell cmd power set-mode 0; adb shell dumpsys battery reset
 
 # Without the name of the wallpaper it is anyone's photo.
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity

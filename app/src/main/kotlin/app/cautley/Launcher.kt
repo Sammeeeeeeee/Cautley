@@ -288,8 +288,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val out = shown(depth.out)
     val unfolded = animateFloatAsState(if (stage.more) 1f else 0f, spring(.8f, 380f))
     SideEffect { stage.unfolded = unfolded::value }
-    LaunchedEffect(picture, choices.behind || motion.lookOpen, visit.arrivals) {
-        if (choices.behind || motion.lookOpen) pictures.seek(night)
+    val may = motion.lookOpen || !Thrift.on
+    LaunchedEffect(picture, choices.behind || motion.lookOpen, may, visit.arrivals) {
+        if (choices.behind || motion.lookOpen) pictures.seek(night, may)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }
@@ -551,7 +552,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = seen }
-            .preferredFrameRate(fastest)
+            .preferredFrameRate(if (Thrift.on) fastest.coerceAtMost(60f) else fastest)
             .onSizeChanged {
                 stage.size = it.toSize()
                 if (stage.usualKeyboard == 0f) stage.usualKeyboard = it.height * .36f

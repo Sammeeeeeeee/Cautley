@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private val clock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            visit.now = System.currentTimeMillis()
+            if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) thrift() else visit.now = System.currentTimeMillis()
         }
     }
 
@@ -92,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        thrift()
         visit.now = System.currentTimeMillis()
         visit.since = SystemClock.uptimeMillis()
         // After a while nobody remembers where they were.
@@ -100,6 +103,7 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
         registerReceiver(clock, ticks)
         widgets.start()
@@ -160,6 +164,11 @@ class MainActivity : ComponentActivity() {
         unwatch()
         unhear()
         super.onDestroy()
+    }
+
+    private fun thrift() {
+        Thrift.look(this)
+        if (Build.VERSION.SDK_INT >= 35 && window.frameRateBoostOnTouchEnabled == Thrift.on) window.frameRateBoostOnTouchEnabled = !Thrift.on
     }
 
     private fun load() {
