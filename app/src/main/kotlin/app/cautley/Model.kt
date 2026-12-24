@@ -2,6 +2,8 @@ package app.cautley
 
 import android.app.UiModeManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Picture as Recording
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -34,17 +36,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
@@ -60,7 +65,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -78,6 +85,23 @@ fun Modifier.modelled(layer: GraphicsLayer, away: () -> Boolean) = drawWithConte
     layer.record { this@drawWithContent.drawContent() }
 }
 
+/** What the model shows, small, over [ground] where the phone's own wallpaper would be. */
+fun GraphicsLayer.photo(ground: Color): Bitmap {
+    val wide = 360
+    val tall = size.height * wide / size.width
+    // Android only draws layers within layers straight onto the graphics chip. A recording would lose them.
+    val picture = object : Recording() {
+        override fun getWidth() = wide
+        override fun getHeight() = tall
+        override fun requiresHardwareAcceleration() = true
+        override fun draw(canvas: android.graphics.Canvas) = CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(canvas), Size(wide.toFloat(), tall.toFloat())) {
+            drawRect(ground)
+            scale(wide / this@photo.size.width.toFloat(), Offset.Zero) { drawLayer(this@photo) }
+        }
+    }
+    return Bitmap.createBitmap(picture, wide, tall, Bitmap.Config.HARDWARE).copy(Bitmap.Config.ARGB_8888, false)
+}
+
 /** Something on the home screen that can be changed. */
 class Part(val name: String, val remove: (() -> Unit)? = null, val go: () -> Unit)
 
@@ -86,7 +110,7 @@ class Part(val name: String, val remove: (() -> Unit)? = null, val go: () -> Uni
  * Lines lead from its parts to their names.
  */
 @Composable
-fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, modifier: Modifier, wallpaper: Part, clock: Part, icons: Part) {
+fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, modifier: Modifier, looks: Part, wallpaper: Part, clock: Part, icons: Part) {
     val motion = stage.motion
     val feel = LocalFeel.current
     val whole = stage.size
@@ -104,22 +128,26 @@ fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?
     val need = with(LocalDensity.current) { Body.fontSize.toPx() * 1.4f }.coerceAtLeast(48 * dp)
     val time = stage.clock
     val dock = stage.dockY * small
-    val low = time.center.y > whole.height * .45f
-    val clockY = min(time.center.y * small, dock - need)
-    val wallY = if (low) min(tall * .17f, clockY - need) else (clockY + dock) / 2
+    val top = need / 2
+    // Whether there is room for the wallpaper over it.
+    val low = time.center.y * small > top + 2 * need
+    val clockY = min(max(time.center.y * small, top + need), dock - need)
+    val wallY = if (low) min(max(tall * .17f, top + need), clockY - need) else (clockY + dock) / 2
     val spots = listOf(
-        Lead(wallpaper, Offset(edge * .84f, max(wallY, need / 2)), max(wallY, need / 2)),
-        Lead(clock, Offset(min(time.right * small, edge - 12 * dp), time.center.y * small), max(clockY, need / 2)),
+        // All of it, so from the edge.
+        Lead(looks, Offset(edge, top), top),
+        Lead(wallpaper, Offset(edge * .84f, if (low) min(tall * .17f, wallY) else wallY), wallY),
+        Lead(clock, Offset(min(time.right * small, edge - 12 * dp), time.center.y * small), clockY),
         Lead(icons, Offset((whole.width + stage.dockWide) / 2 * small, dock), dock),
     )
-    val taps = remember { List(3) { MutableInteractionSource() } }
+    val taps = remember { List(4) { MutableInteractionSource() } }
     val pressed = taps.map { it.collectIsPressedAsState().value }
     var under by remember { mutableStateOf<Int?>(null) }
-    val swell = List(3) { animateFloatAsState(if (pressed[it] || under == it) 1f else 0f, spring(.45f, 700f)) }
+    val swell = List(4) { animateFloatAsState(if (pressed[it] || under == it) 1f else 0f, spring(.45f, 700f)) }
     fun Offset.part() = when {
-        y / small > stage.glass.top - 12 * dp -> 2
-        time.inflate(16 * dp).contains(this / small) -> 1
-        else -> 0
+        y / small > stage.glass.top - 12 * dp -> 3
+        time.inflate(16 * dp).contains(this / small) -> 2
+        else -> 1
     }
 
     Box(modifier.fillMaxWidth().height((tall / dp).dp)) {
@@ -143,7 +171,7 @@ fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?
             if (spot.part.remove != null) Canvas(
                 Modifier.align(Alignment.TopEnd).offset { IntOffset((14 * dp).roundToInt(), (spot.y - 24 * dp).roundToInt()) }.size(48.dp)
                     .graphicsLayer { alpha = drawn(i, stage) }
-                    .semantics { contentDescription = "Remove the dark wallpaper" }.clickable(null, null, onClick = spot.part.remove),
+                    .semantics { contentDescription = "Remove dark wallpaper" }.clickable(null, null, onClick = spot.part.remove),
             ) { cross(palette.quiet) }
         }
         Canvas(
@@ -186,7 +214,7 @@ private class Lead(val part: Part, val from: Offset, val y: Float)
 /** How far a line reaches out from the model. */
 private const val REACH = 22
 
-private fun drawn(i: Int, stage: Stage) = smooth(.7f + i * .06f, .86f + i * .06f, stage.motion.settings)
+private fun drawn(i: Int, stage: Stage) = smooth(.7f + i * .045f, .86f + i * .045f, stage.motion.settings)
 
 /** From a part of the model to its name. */
 private fun DrawScope.lead(spot: Lead, edge: Float, dp: Float, drawn: Float, swell: Float, palette: Palette) {
@@ -339,6 +367,17 @@ fun DrawScope.bars(colour: Color, t: Float) {
         val high = r * lerp(.24f, listOf(.6f, 1f, .72f, .42f)[i], t) * (1 + .5f * sin(t * PI.toFloat() * (3 + i)) * (1 - t))
         val x = center.x + (i - 1.5f) * r * .6f
         drawLine(colour, Offset(x, center.y - high), Offset(x, center.y + high), pen * 1.25f, StrokeCap.Round)
+    }
+}
+
+/** Something coming in and something going out, which change places. */
+fun DrawScope.exchange(colour: Color, t: Float) {
+    val r = 8 * density
+    for (way in listOf(-1, 1)) rotate(if (way < 0) 180f else 0f) {
+        val y = center.y - r * .42f
+        val tip = center.x + r * lerp(.55f, 1f, t)
+        drawLine(colour, Offset(tip - 1.7f * r, y), Offset(tip, y), pen, StrokeCap.Round)
+        for (up in listOf(-1, 1)) drawLine(colour, Offset(tip - r * .42f, y + up * r * .42f), Offset(tip, y), pen, StrokeCap.Round)
     }
 }
 

@@ -75,13 +75,13 @@ fun AboutRoom(palette: Palette, back: () -> Unit, enter: (Room) -> Unit) = Hall(
                 BasicText(version, style = Body.copy(color = palette.quiet))
             }
         }
-        Line("What's new", "", palette) { visit("releases/tag/v$version") }
-        Line("Report a problem", "", palette) {
+        Line("What’s new", palette) { visit("releases/tag/v$version") }
+        Line("Report a problem", palette) {
             visit("issues/new?body=" + android.net.Uri.encode("\n\nCautley $version, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"))
         }
-        Line("Source code", "", palette) { visit("") }
-        Line("Open source", "", palette) { enter(Room.Source) }
-        Line("Wallpapers", "", palette) { enter(Room.Credits) }
+        Line("Source code", palette) { visit("") }
+        Line("Licences", palette) { enter(Room.Source) }
+        Line("Wallpaper credits", palette) { enter(Room.Credits) }
     }
 }
 
@@ -113,10 +113,8 @@ private fun Mark() {
 /** Something somebody else made that Cautley is made with. */
 class Work(val name: String, val by: String, val terms: Terms, val link: String, @FontRes val font: Int = 0, val weight: Int? = null)
 
-/** A licence is there to read in full. Without one it has to be said. */
-enum class Terms(val says: String = "", @RawRes val text: Int = 0) {
-    Apache(text = R.raw.apache), Ofl(text = R.raw.ofl), Free("Public domain"),
-}
+/** What is in the public domain has no licence to read, only a page of its own. */
+enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Free }
 
 /** The names and years are those written in the fonts themselves. */
 private val FONTS = listOf(
@@ -139,12 +137,12 @@ private val CODE = listOf(
     Work("JSpecify", "The JSpecify Authors", Terms.Apache, "https://github.com/jspecify/jspecify"),
     Work("U²-Net", "Xuebin Qin and others", Terms.Apache, "https://github.com/xuebinqin/U-2-Net"),
     Work("MediaPipe Selfie Segmentation", "Google", Terms.Apache, "https://github.com/google-ai-edge/mediapipe"),
-    Work("Time zone places", "The tz database", Terms.Free, "https://www.iana.org/time-zones"),
-    Work("Sunrise and sunset", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
+    Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
+    Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )
 
 @Composable
-fun SourceRoom(palette: Palette, back: () -> Unit, read: (Work) -> Unit) = Hall("Open source", palette, back) {
+fun SourceRoom(palette: Palette, back: () -> Unit, read: (Work) -> Unit) = Hall("Licences", palette, back) {
     val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         items(FONTS + CODE, key = Work::name) { work ->
@@ -156,7 +154,6 @@ fun SourceRoom(palette: Palette, back: () -> Unit, read: (Work) -> Unit) = Hall(
                 // A typeface is its own best sample.
                 val style = remember(work) { if (work.font == 0) Body else Title.copy(fontFamily = work.face(), fontWeight = FontWeight.Normal, letterSpacing = Body.letterSpacing) }
                 BasicText(work.name, style = style.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = if (work.font == 0) 2 else 1)
-                if (work.terms.says.isNotEmpty()) BasicText(work.terms.says, Modifier.padding(top = 2.dp), Label.copy(color = palette.quiet))
             }
         }
     }
@@ -202,7 +199,7 @@ val FOUND = mapOf(
 )
 
 @Composable
-fun CreditRoom(palette: Palette, back: () -> Unit) = Hall("Wallpapers", palette, back) {
+fun CreditRoom(palette: Palette, back: () -> Unit) = Hall("Wallpaper credits", palette, back) {
     val context = LocalContext.current
     val small by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { ImageBitmap.imageResource(context.resources, R.drawable.walls) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
@@ -225,12 +222,6 @@ fun CreditRoom(palette: Palette, back: () -> Unit) = Hall("Wallpapers", palette,
                     BasicText(wall.by, style = Label.copy(color = palette.quiet), overflow = TextOverflow.Ellipsis, maxLines = 2)
                 }
             }
-        }
-        item {
-            BasicText(
-                "All are free to use and to change. They are cropped, and some are extended upwards. NASA does not endorse this app. The others are drawn by Cautley.",
-                Modifier.padding(top = 16.dp), Label.copy(color = palette.quiet),
-            )
         }
     }
 }

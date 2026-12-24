@@ -130,7 +130,7 @@ fun Floor(
                     0 -> Playing(music, stage, palette, open)
                     ids.size + 1 -> Box(
                         Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null, onClick = add), Alignment.Center,
-                    ) { BasicText("Add a widget", style = Body.copy(color = palette.text)) }
+                    ) { BasicText("Add widget", style = Body.copy(color = palette.text)) }
                     else -> key(ids[page - 1], palette) {
                         val id = ids[page - 1]
                         val room = wide / stage.dp - 2 * EDGE
@@ -305,7 +305,7 @@ private fun Playing(music: Music, stage: Stage, palette: Palette, open: (String,
     val track = music.track
     if (!music.allowed) return Box(
         Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null) { context.askForNotices() }, Alignment.Center,
-    ) { BasicText("Show what is playing", style = Body.copy(color = palette.text)) }
+    ) { BasicText("Show music", style = Body.copy(color = palette.text)) }
     Box(Modifier.fillMaxWidth().height(ROOM.dp)) {
         Row(Modifier.fillMaxSize().padding(start = if (track == null || music.cover == null) 24.dp else 87.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(

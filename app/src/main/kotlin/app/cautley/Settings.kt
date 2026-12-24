@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -67,23 +68,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
-import java.text.NumberFormat
+import kotlinx.coroutines.launch
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room(val says: String) {
-    Icons("Icons"), Widgets("Widgets"), Shelves("Add a widget"), Hidden("Hidden apps"), Gestures("Gestures"), Access("Permissions"),
-    About("About"), Source("Open source"), Licence("Licence"), Credits("Wallpapers"),
-}
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, Backup, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, backup: Backup, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -110,8 +110,6 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
-    // Android's own. Not every phone has it yet.
-    val appLock = remember(visits) { Intent("android.settings.APP_LOCK_SETTINGS").takeIf { it.resolveActivity(context.packageManager) != null } }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
             Modifier.fillMaxSize()
@@ -121,7 +119,7 @@ fun Settings(
                 .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp),
         ) {
             Row(Modifier.fillMaxWidth().rising(stage, 0), verticalAlignment = Alignment.CenterVertically) {
-                BasicText("Cautley", Modifier.weight(1f), Title.copy(color = palette.text))
+                BasicText("Settings", Modifier.weight(1f), Title.copy(color = palette.text))
                 Daylight(choices.shade, palette) {
                     choices.shade = it
                     it.fall(context)
@@ -129,6 +127,7 @@ fun Settings(
             }
             Model(
                 stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
+                Part("Looks") { path += Room.Looks },
                 Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
@@ -138,14 +137,15 @@ fun Settings(
             )
             Switches(choices, grants, palette, Modifier.rising(stage, 1))
             Spacer(Modifier.height(8.dp))
-            Column(Modifier.rising(stage, 2)) {
-                fun count(n: Int) = if (n == 0) "" else NumberFormat.getInstance().format(n)
-                Line("Widgets", count(choices.widgets.size), palette) { path += Room.Widgets }
-                Line("Hidden apps", count(apps.hidden.size), palette) { path += Room.Hidden }
-                Line("App lock", if (appLock == null) "Coming soon" else "", palette, go = appLock?.let { { context.go(it) } })
-                Line("Gestures", "", palette) { path += Room.Gestures }
-                Line("Permissions", grants.all.run { "${count { it.given }} of $size" }, palette) { path += Room.Access }
-                Line("About", "", palette) { path += Room.About }
+            FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
+                val each = Modifier.weight(1f)
+                Line("Widgets", palette, each) { path += Room.Widgets }
+                Line("Search", palette, each) { path += Room.Search }
+                Line(apps.kept, palette) { path += Room.Hidden }
+                Line("Gestures", palette, each) { path += Room.Gestures }
+                Line("Permissions", palette, each) { path += Room.Access }
+                Line("Backup", palette, each) { path += Room.Backup }
+                Line("About", palette, each) { path += Room.About }
             }
         }
         AnimatedContent(
@@ -166,9 +166,13 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
-                    Room.Gestures -> GestureRoom(palette, ::back)
+                    Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
+                    Room.Search -> SearchRoom(apps, choices, palette, ::back)
+                    Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
+                    Room.Choice -> ChoiceRoom(apps, choices, palette)
+                    Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
+                    Room.Backup -> BackupRoom(backup, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }
@@ -197,23 +201,22 @@ fun version(): String = LocalContext.current.run { remember { packageManager.get
 fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
-        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1, autoSize = TextAutoSize.StepBased(18.sp, Title.fontSize))
     }
     content()
 }
 
-/** A line that leads somewhere, and how things stand there. As long as there is nowhere to [go], it is grey. */
+/** A line that leads somewhere. As long as there is nowhere to [go], it is grey. */
 @Composable
-fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
+fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
     modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
     verticalAlignment = Alignment.CenterVertically,
 ) {
     BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = if (go == null) palette.quiet else palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-    if (says.isNotEmpty()) BasicText(says, style = Body.copy(color = palette.quiet), maxLines = 1)
 }
 
 /** Something Android only lets the person allow. */
-class Grant(val name: String, val why: String, val given: Boolean, val ask: () -> Unit)
+class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
 
 class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
     val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
@@ -236,18 +239,18 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
     // Only a wallpaper set in Android needs this. One chosen here is ours to read.
     val foreign = pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
     return Grants(
-        Grant("Home app", "Makes this your home screen", isHome) {
+        Grant("Home app", isHome) {
             if (isHome) context.go(Intent(Settings.ACTION_HOME_SETTINGS)) else role.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
         },
-        Grant("Usage access", "Puts the apps you use most first", apps.usageAllowed) {
+        Grant("Most used apps", apps.usageAllowed) {
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
-        Grant("Notifications", "Counts them, and shows what is playing", music.allowed, context::askForNotices),
-        Grant("Calendar", "Shows what is next", mayRead) {
+        Grant("Notifications", music.allowed, context::askForNotices),
+        Grant("Calendar events", mayRead) {
             if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
-        Grant("Accessibility", "Locks the phone when you double tap", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        if (!foreign) null else Grant("All files", "Lets the glass bend a wallpaper set in Android", pictures.readable) {
+        Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         },
     )
@@ -255,16 +258,20 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
 
 private fun Context.own(page: String) = Intent(page, "package:$packageName".toUri())
 
+/** Large words need the whole width. */
+@Composable
+private fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
+
 /** Everything that is simply there or not. The model above shows what it does. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifier: Modifier) = FlowRow(
-    modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale < 1.3f) 2 else 1,
+    modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val each = Modifier.weight(1f)
-    Switch("Next events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
-    Switch("Notification counts", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
+    Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
 }
 

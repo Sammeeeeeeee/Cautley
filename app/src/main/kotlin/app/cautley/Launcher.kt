@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
@@ -124,6 +125,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -176,9 +178,28 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val sure = !typed || found.isNotEmpty() && isSure(found[0], query.text.toString())
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
+    val elsewhere = rememberElsewhere(apps).chosen(choices)
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
     }
+    // Android asks in front of the launcher before it locks an app.
+    LifecycleResumeEffect(apps.all) {
+        val look = scope.launch { apps.seeLocks() }
+        onPauseOrDispose { look.cancel() }
+    }
+    // Something locked can be in the dock, beside a letter, or in the list as far as it is scrolled.
+    val secret by remember(groups) {
+        derivedStateOf {
+            val away = apps.away
+            val docked = apps.dock.any { it.id in away }
+            when {
+                away.isEmpty() || motion.settingsOpen -> false
+                motion.open > .05f -> list.layoutInfo.visibleItemsInfo.any { if (it.key == "top") docked && query.text.isBlank() else it.key in away }
+                else -> docked || groups[motion.letter].orEmpty().any { it.id in away }
+            }
+        }
+    }
+    Blinds(choices.blinds && secret)
     val feel = LocalFeel.current
     val lift = remember { Lift(scope) }
     val carry = remember(stage) { Carry(scope, stage, apps, lift, feel) }
@@ -200,12 +221,20 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     /** Closed by hand while the music played: it stays closed until something new starts. */
     var dismissed by remember { mutableStateOf(false) }
 
+    var lesson by rememberSaveable { mutableStateOf<Lesson?>(null) }
+    var touched by remember { mutableStateOf(false) }
+    fun teach(what: Lesson?) {
+        lesson = what
+        if (what == null) choices.guided = true
+    }
+    LaunchedEffect(visit.isHome) { if (visit.isHome && lesson == null && !choices.guided && context.canSwipe()) teach(Lesson.Search) }
+
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
-        stage.asking = if (visit.isHome && apps.usageAllowed) 0f else 42 * stage.dp
+        stage.asking = if (visit.isHome && apps.usageAllowed && lesson == null) 0f else 42 * stage.dp
         stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
@@ -230,9 +259,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 scope.launch {
                     val offers = apps.shortcuts(app)
                     val archivable = apps.mayArchive(app)
+                    val locked = apps.locked(app)
                     // By now it may be on its way along the dock instead.
                     if (carry.app != null) return@launch
-                    held = Held(app, offers, archivable)
+                    held = Held(app, offers, archivable, locked)
                     stage.held = from
                     motion.moveMenu(true)
                 }
@@ -261,6 +291,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val own = rememberLauncherForActivityResult(PickVisualMedia()) {
         if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
     }
+    val backup = rememberBackup(widgets, stage, ::tell) { motion.moveSettings(false) }
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -401,7 +432,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }
     }
     SideEffect {
-        visit.deep = { motion.listOpen || motion.lettersOpen || motion.lookOpen }
+        visit.deep = { motion.listOpen || motion.lettersOpen || motion.lookOpen || motion.settingsOpen }
         visit.where = { app ->
             val i = apps.dock.indexOfFirst { it.info.componentName == app || it.packageName == app.packageName }
             if (i < 0) null else Rect(Offset(stage.slot(i), stage.dockY), DOCKED / 2 * stage.dp)
@@ -507,6 +538,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 stage.size = it.toSize()
                 if (stage.usualKeyboard == 0f) stage.usualKeyboard = it.height * .36f
             }
+            .then(if (lesson == null) Modifier else Modifier.pointerInput(Unit) {
+                awaitPointerEventScope { while (true) touched = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
+            })
             .pointerInput(stage) {
                 awaitEachGesture {
                     // The edge asks first. Otherwise a finger resting there becomes a long press, and the letters stop following it.
@@ -614,14 +648,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                                 onClick = motion::hideLetters,
                             )
                             .semantics {
-                                customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
+                                customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
                             },
                     )
                     ClockTarget(now, stage, lock.takeIf { choices.lock }) {
                         feel.lift()
                         motion.moveLook(true)
                     }
-                    Ask(apps, visit.isHome, stage, colours.high)
+                    if (lesson == null) Ask(apps, visit.isHome, stage, colours.high) else Upper("Skip guide", stage, colours.high) { teach(null) }
                 }
                 Events(now, visit.arrivals, choices, stage, clockPalette)
                 LetterApps(groups, stage, page, taps)
@@ -631,7 +665,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
-            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null) {
+            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
                 found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
             }
             SearchTarget(stage, feel)
@@ -672,6 +706,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     },
             )
         }
+        lesson?.let { now ->
+            Guide(now, stage, groups[motion.letter].orEmpty().size, typed, touched) {
+                teach(Lesson.entries.drop(now.ordinal + 1).firstOrNull { it != Lesson.App || apps.dock.isNotEmpty() })
+            }
+        }
         Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
             motion.moveMenu(false)
             if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
@@ -679,7 +718,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, backup, {
+            touched = false
+            motion.moveSettings(false)
+            teach(Lesson.Search)
+        }, {
             hanging = it
             motion.moveSettings(false)
             motion.moveLook(true)
@@ -719,12 +762,13 @@ private fun Search(
     stage: Stage,
     palette: Palette,
     unknown: String?,
+    elsewhere: List<Elsewhere>,
     go: () -> Unit,
 ) {
     val motion = stage.motion
     if (!motion.listOpen && motion.open < .01f) return
     val context = LocalContext.current
-    val elsewhere by animateFloatAsState(if (unknown != null) 1f else 0f, spring(.55f, 420f))
+    val shown by animateFloatAsState(if (unknown != null && elsewhere.isNotEmpty()) 1f else 0f, spring(.55f, 420f))
     val active = motion.listOpen && !motion.tucked
     val hint = androidx.compose.ui.text.rememberTextMeasurer().let { it.measure("Search", Body) }
     Box(
@@ -762,7 +806,7 @@ private fun Search(
     ) {
         BasicTextField(
             query,
-            Modifier.fillMaxWidth().padding(start = (MARGIN + ICON + GAP).dp, end = lerp(48f, 128f, elsewhere).coerceAtLeast(48f).dp).focusRequester(field).semantics { contentDescription = "Search apps" },
+            Modifier.fillMaxWidth().padding(start = (MARGIN + ICON + GAP).dp, end = lerp(48f, 32f + 48 * elsewhere.size, shown).coerceAtLeast(48f).dp).focusRequester(field).semantics { contentDescription = "Search apps" },
             enabled = active,
             textStyle = Body.copy(color = palette.text),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
@@ -770,18 +814,14 @@ private fun Search(
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(palette.ink),
         )
-        if (elsewhere > .01f) androidx.compose.foundation.layout.Row(Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)) {
-            Elsewhere("Ask Claude", { elsewhere }, { burst(it, palette.text) }) { context.askClaude(unknown ?: return@Elsewhere) }
-            Elsewhere("Search the web", { elsewhere }, { globe(it, palette.text) }) { context.searchWeb(unknown ?: return@Elsewhere) }
+        if (shown > .01f) androidx.compose.foundation.layout.Row(Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)) {
+            for (it in elsewhere) Canvas(
+                Modifier.size(48.dp, 56.dp).semantics { contentDescription = "Search with ${it.name}" }
+                    .clickable(null, null, role = Role.Button) { it.search(context, unknown ?: return@clickable) },
+            ) { it.draw(this, 30 * density * shown.coerceAtLeast(0f), palette) }
         }
     }
 }
-
-/** Somewhere else to take what was typed. */
-@Composable
-private fun Elsewhere(name: String, shown: () -> Float, draw: DrawScope.(Float) -> Unit, act: () -> Unit) = Canvas(
-    Modifier.size(48.dp, 56.dp).semantics { contentDescription = name }.clickable(null, null, onClick = act),
-) { draw(25 * density * shown().coerceAtLeast(0f)) }
 
 private data class Span(val left: Float, val right: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
@@ -828,19 +868,27 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     val text = when {
         !isHome -> "Set as home app"
-        !apps.usageAllowed -> "Show my most used apps"
+        !apps.usageAllowed -> "Show most used apps"
         else -> return
     }
-    if (stage.motion.lettersOpen) return
-    BasicText(
+    Upper(text, stage, palette) {
+        if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
+        else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))
+            context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+}
+
+/** Something to tap at the top of the home screen. */
+@Composable
+private fun Upper(text: String, stage: Stage, palette: Palette, act: () -> Unit) {
+    if (!stage.motion.lettersOpen) BasicText(
         text,
         Modifier
-            .graphicsLayer { translationY = stage.statusBar - stage.motion.open * stage.travel }
-            .clickable(null, null) {
-                if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
-                else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))
-                    context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            .graphicsLayer {
+                translationY = stage.statusBar - stage.motion.open * stage.travel
+                alpha = 1 - smooth(0f, .4f, stage.motion.look)
             }
+            .clickable(null, null, role = Role.Button, onClick = act)
             .padding(horizontal = MARGIN.dp, vertical = 14.dp),
         Body.copy(color = palette.text),
     )

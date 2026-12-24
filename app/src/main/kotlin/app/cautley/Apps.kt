@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.app.ActivityOptions
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.app.PendingIntent
@@ -74,7 +75,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     private var profiles = emptyList<UserHandle>()
 
     /** Everything on the phone, by name and most used first. What is hidden is in no other list. */
-    private var named = emptyList<App>()
+    var named = emptyList<App>()
+        private set
     private var ranked = emptyList<App>()
     var hidden by mutableStateOf(emptyList<App>())
         private set
@@ -92,6 +94,9 @@ class Apps(private val context: Context, private val choices: Choices) {
     var fresh by mutableStateOf(emptyList<App>())
         private set
     var dock by mutableStateOf(emptyList<App>())
+        private set
+    /** Every app that Android can lock, and whether it has. */
+    var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
     var usageAllowed by mutableStateOf(true)
         private set
@@ -252,6 +257,25 @@ class Apps(private val context: Context, private val choices: Choices) {
             context, 0, Intent(ARCHIVE).setPackage(context.packageName), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         context.packageManager.packageInstaller.requestArchive(app.packageName, answer.intentSender)
+    }
+
+    /** Whether Android asks who it is before it opens [app], or null if it cannot. It only tells the home app. */
+    suspend fun locked(app: App): Boolean? {
+        if (Build.VERSION.SDK_INT < 37 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2 || app.info.user != Process.myUserHandle()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { launcher.getApplicationInfo(app.packageName, 0, app.info.user).takeIf { it.isAppLockSupported }?.isAppLockEnabled }.getOrNull()
+        }
+    }
+
+    suspend fun seeLocks() {
+        locks = withContext(Dispatchers.IO) { named.mapNotNull { app -> locked(app)?.let { app.id to it } }.toMap() }
+    }
+
+    /** Android asks for a fingerprint or the PIN first, and does the rest. */
+    @RequiresApi(37)
+    fun lock(app: App, on: Boolean) = runCatching {
+        val options = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+        context.packageManager.getEnableAppLockIntentForPackage(app.packageName, on)?.send(options.toBundle())
     }
 
     suspend fun hide(app: App, away: Boolean) {

@@ -34,8 +34,8 @@ enum class Type(val says: String, @FontRes val font: Int, val weight: Int, val l
 enum class Fill(val says: String) { Solid("Solid"), Outline("Outline"), Glass("Glass"), Window("Window") }
 
 enum class Tint(val says: String) {
-    First("Wallpaper's colour"), Second("Its second colour"), Two("Two colours"), Four("Four colours"),
-    Plain("No colour"), Block("Coloured ground"), Hue("Any colour"),
+    First("Wallpaper colour"), Second("Second wallpaper colour"), Two("Two colours"), Four("Four colours"),
+    Plain("No colour"), Block("Coloured background"), Hue("Custom colour"),
 }
 
 /** The outlines of a typeface, for a size of 1. */

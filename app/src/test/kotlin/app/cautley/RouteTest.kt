@@ -71,8 +71,7 @@ class RouteTest : Rig() {
         }
         for (i in first.indices) {
             mix(i)
-            rule.activityRule.scenario.recreate()
-            start()
+            restart()
             // By now the sun has moved on a little.
             rule.waitUntil(20_000) { differ(first[i], rested()) < 10 }
         }

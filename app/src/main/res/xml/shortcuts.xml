@@ -1,0 +1,15 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="next"
+        android:shortcutShortLabel="@string/next">
+        <intent
+            android:action="app.cautley.CHANGE"
+            android:targetClass="app.cautley.Act"
+            android:targetPackage="app.cautley">
+            <extra
+                android:name="wallpaper"
+                android:value="next" />
+        </intent>
+    </shortcut>
+</shortcuts>

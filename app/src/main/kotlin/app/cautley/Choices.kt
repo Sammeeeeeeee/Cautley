@@ -12,7 +12,16 @@ import kotlin.reflect.KProperty
 /** Everything the person can change, kept between visits. */
 class Choices(context: Context) {
     private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
+    private class Way(val read: () -> String, val write: (String) -> Unit)
+    /** To what can be said in a word, by name. */
+    private val ways = HashMap<String, Way>()
 
+    init {
+        if ("guided" !in prefs) prefs.edit { putBoolean("guided", prefs.all.isNotEmpty()) }
+    }
+
+    /** Whether they know their way about. Whoever has used the launcher before does. */
+    var guided by flag("guided")
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")
@@ -20,6 +29,7 @@ class Choices(context: Context) {
     var music by flag("music")
     var counts by flag("counts")
     var lock by flag("lock")
+    var blinds by flag("blinds", false)
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)
@@ -27,10 +37,13 @@ class Choices(context: Context) {
     var tint by pick("tint", Tint.entries)
     /** The colour picked by hand, in degrees. */
     var hue by Kept(prefs.getFloat("hue", 330f)) { prefs.edit { putFloat("hue", it) } }
+        .by("hue") { it.toFloatOrNull()?.takeIf(Float::isFinite)?.mod(360f) }
     var behind by flag("behind", false)
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
+    /** Where to take what is typed, when it is no app. */
+    var elsewhere by text("elsewhere", { it.split('\n').filter(String::isNotEmpty) }, "$USUAL\n$CLAUDE") { it.joinToString("\n") }
     var hidden by text("hidden", { it.lines().filter(String::isNotEmpty).toSet() }) { it.joinToString("\n") }
 
     /** The icons chosen by hand, by app. */
@@ -43,24 +56,40 @@ class Choices(context: Context) {
         all.split(' ').mapNotNull { it.split(':').mapNotNull(String::toIntOrNull).takeIf { it.size == 2 } }.associate { it[0] to it[1] }
     }) { it.entries.joinToString(" ") { (id, tall) -> "$id:$tall" } }
 
-    private fun text(key: String, first: String) = Kept(prefs.getString(key, null) ?: first) { prefs.edit { putString(key, it) } }
+    /** Whether other apps may change any of this. */
+    var others by flag("others", false)
+
+    val keys: Set<String> get() = ways.keys
+    operator fun get(key: String) = ways[key]?.read()
+    /** Does nothing if there is no such choice, or if [said] is none of its answers. */
+    operator fun set(key: String, said: String) = ways[key]?.write(said) ?: Unit
+
+    private fun text(key: String, first: String) = Kept(prefs.getString(key, null) ?: first) { prefs.edit { putString(key, it) } }.by(key) { it }
 
     /** Read once and kept as what it means: these are asked for in every frame. */
-    private fun <T> text(key: String, read: (String) -> T, write: (T) -> String) =
-        Kept(read(prefs.getString(key, null).orEmpty())) { prefs.edit { putString(key, write(it)) } }
+    private fun <T> text(key: String, read: (String) -> T, first: String = "", write: (T) -> String) =
+        Kept(read(prefs.getString(key, null) ?: first)) { prefs.edit { putString(key, write(it)) } }.apply { ways[key] = Way({ write(now) }) { keep(read(it)) } }
 
     private fun flag(key: String, first: Boolean = true) = Kept(prefs.getBoolean(key, first)) { prefs.edit { putBoolean(key, it) } }
+        .by(key) { said -> when (said.lowercase()) { "true", "on" -> true; "false", "off" -> false; else -> null } }
 
     private fun <T : Enum<T>> pick(key: String, all: List<T>) =
         Kept(prefs.getString(key, null).let { was -> all.find { it.name == was } } ?: all[0]) { prefs.edit { putString(key, it.name) } }
+            .by(key) { said -> all.find { it.name.equals(said, true) } }
 
-    private class Kept<T>(first: T, private val keep: (T) -> Unit) : ReadWriteProperty<Any?, T> {
+    private fun <T> Kept<T>.by(key: String, read: (String) -> T?) = apply {
+        ways[key] = Way({ "${(now as? Enum<*>)?.name ?: now}" }) { said -> read(said)?.let(::keep) }
+    }
+
+    private class Kept<T>(first: T, private val write: (T) -> Unit) : ReadWriteProperty<Any?, T> {
         // Two maps in a different order are equal, but not the same.
-        private var now by mutableStateOf(first, referentialEqualityPolicy())
+        var now by mutableStateOf(first, referentialEqualityPolicy())
+            private set
         override fun getValue(thisRef: Any?, property: KProperty<*>) = now
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = keep(value)
+        fun keep(value: T) {
             now = value
-            keep(value)
+            write(value)
         }
     }
 }
