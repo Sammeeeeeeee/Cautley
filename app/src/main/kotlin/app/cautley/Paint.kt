@@ -37,8 +37,7 @@ class Brushes(val picture: Picture?) {
     private val sharp = picture?.sharp?.asAndroidBitmap()?.let(::shader)
     private val soft = picture?.soft?.asAndroidBitmap()?.let(::shader)
     private val matrix = Matrix()
-    private var cut: Pair<Subject, ComposeShader>? = null
-    private var mask: BitmapShader? = null
+    private val cuts = mutableMapOf<Bitmap, Pair<BitmapShader, ComposeShader>>()
 
     /** Smooth at any size. One shader inside another takes no notice of what the paint says about that. */
     private fun shader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
@@ -61,24 +60,24 @@ class Brushes(val picture: Picture?) {
     }
 
     /** Draws only what of the photo is in front of the clock, over whatever is there. */
-    fun subject(scope: DrawScope, stage: Stage, alpha: Float) {
+    fun front(scope: DrawScope, stage: Stage, alpha: Float) {
         if (alpha <= 0) return
-        val subject = picture?.front ?: return
-        val image = picture.sharp ?: return
+        val image = picture?.sharp ?: return
         val photo = sharp ?: return
-        if (cut?.first !== subject) {
-            val shape = shader(subject.shape)
-            mask = shape
-            cut = subject to ComposeShader(photo, shape, PorterDuff.Mode.DST_IN)
-        }
         val at = lay(image, scope.size, stage)
         photo.setLocalMatrix(at)
-        val area = RectF(subject.box.left * image.width, subject.box.top * image.height, subject.box.right * image.width, subject.box.bottom * image.height)
+        val area = RectF(0f, 0f, image.width.toFloat(), image.height.toFloat())
         at.mapRect(area)
-        mask?.setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, subject.shape.width.toFloat(), subject.shape.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
-        paint.shader = cut?.second
-        paint.alpha = (alpha * 255).roundToInt()
-        scope.drawContext.canvas.nativeCanvas.drawRect(area, paint)
+        val fronts = picture.fronts()
+        cuts.keys.retainAll(fronts.map { it.first.shape }.toSet())
+        for ((front, much) in fronts) {
+            val shape = front.shape
+            val (mask, cut) = cuts.getOrPut(shape) { shader(shape).let { it to ComposeShader(photo, it, PorterDuff.Mode.DST_IN) } }
+            mask.setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, shape.width.toFloat(), shape.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
+            paint.shader = cut
+            paint.alpha = (alpha * much * 255).roundToInt()
+            scope.drawContext.canvas.nativeCanvas.drawRect(area, paint)
+        }
     }
 }
 

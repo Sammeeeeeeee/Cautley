@@ -114,7 +114,7 @@ private fun Mark() {
 class Work(val name: String, val by: String, val terms: Terms, val link: String, @FontRes val font: Int = 0, val weight: Int? = null)
 
 /** What is in the public domain has no licence to read, only a page of its own. */
-enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Mit(R.raw.mit), Free }
+enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Free }
 
 /** The names and years are those written in the fonts themselves. */
 private val FONTS = listOf(
@@ -135,9 +135,7 @@ private val CODE = listOf(
     Work("Kotlin coroutines and serialization", "JetBrains and contributors", Terms.Apache, "https://github.com/Kotlin/kotlinx.coroutines"),
     Work("Guava ListenableFuture", "The Guava Authors", Terms.Apache, "https://github.com/google/guava"),
     Work("JSpecify", "The JSpecify Authors", Terms.Apache, "https://github.com/jspecify/jspecify"),
-    Work("U²-Net", "Xuebin Qin and others", Terms.Apache, "https://github.com/xuebinqin/U-2-Net"),
-    Work("MediaPipe Selfie Segmentation", "Google", Terms.Apache, "https://github.com/google-ai-edge/mediapipe"),
-    Work("MiDaS", "2019 Intel ISL (Intel Intelligent Systems Lab)", Terms.Mit, "https://github.com/isl-org/MiDaS"),
+    Work("Depth Anything V2", "Lihe Yang and others", Terms.Apache, "https://github.com/DepthAnything/Depth-Anything-V2"),
     Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
     Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )

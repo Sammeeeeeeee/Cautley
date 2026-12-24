@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.annotation.Config
@@ -37,7 +36,6 @@ class WallsTest : Rig() {
                 seen[wall] = look().small()
                 assertEquals(wall, pictures.wall(false))
                 assertEquals(wall.says, 360 to 780, pictures.day!!.sharp!!.run { width to height })
-                if (wall.shaped) assertNotNull(wall.says, pictures.day!!.subject)
             }
         }
         assertEquals(Wall.entries.size, seen.size)

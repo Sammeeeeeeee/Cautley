@@ -63,12 +63,36 @@ class Picture(
     /** How much dark it takes for light words to be clear on it. */
     val shade: Float = .72f,
 ) {
-    /** What stands out from it and how near everything is, once somebody wants to know, and what of all that is in front of the clock. */
-    var subject by mutableStateOf<Subject?>(null)
-    var near by mutableStateOf<Subject?>(null)
-    var front by mutableStateOf<Subject?>(null)
-    var search by mutableStateOf(Search.Looking)
+    /** How near everything in it is, once somebody wants to know, or that nobody can say. */
+    var near by mutableStateOf<Bitmap?>(null)
+    var lost by mutableStateOf(false)
+    var front by mutableStateOf<Front?>(null)
+        private set
+    private var last by mutableStateOf<Front?>(null)
+    private val come = Animatable(1f)
+
+    /** Puts something else in front of the clock. */
+    suspend fun show(next: Front) {
+        if (next === front) return
+        last = front
+        come.snapTo(0f)
+        front = next
+        try { if (last != null) come.animateTo(1f, tween(220)) } finally { last = null }
+    }
+
+    /** What is in front, and how much of it. Of two of them one is always part of the other, so that one is all there while the rest comes or goes. */
+    fun fronts(): List<Pair<Front, Float>> {
+        val now = front ?: return emptyList()
+        val old = last?.takeIf { it.than != now.than } ?: return listOf(now to 1f)
+        return if (old.than > now.than) listOf(now to come.value, old to 1f) else listOf(old to 1 - come.value, now to 1f)
+    }
+
+    /** The same for what is blurred. */
+    fun fars() = listOf(last to 1 - come.value, front to if (last == null) 1f else come.value)
 }
+
+/** What of a photo is in front of the clock, as how much of each pixel is: all that is nearer [than] this. The rest is there as [far], if it is to [blur]. */
+class Front(val than: Int, val shape: Bitmap, val blur: Int, val far: ImageBitmap?)
 
 private val NAMES = listOf("day", "late", "night")
 private const val WALLS = "walls"
@@ -97,7 +121,7 @@ class Pictures(private val context: Context) {
 
     fun of(dark: Boolean) = (if (dark) night ?: late ?: day else day) ?: phone
     private fun file(name: String) = File(context.filesDir, "$name.jpg")
-    private fun kept(name: String) = File(context.filesDir, "$name.subject")
+    private fun kept(name: String) = File(context.filesDir, "$name.near")
 
     suspend fun load(darkFirst: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
         for (name in if (darkFirst) listOf("night", "late", "day") else listOf("day", "night", "late")) {
@@ -156,18 +180,18 @@ class Pictures(private val context: Context) {
         ensureActive()
         came(dark, wall)
         runCatching {
-            for ((name, it) in made) hang(name, it.first) { subject = it.second }
+            for ((name, it) in made) hang(name, it)
             if (!dark && "late" !in names) forget("late")
         }.isSuccess
     } }
 
     /** Keeps a photo, and shows what was kept: a few pixels can decide on its colours, and those have to be the same after a restart. */
-    private fun hang(name: String, photo: Bitmap, known: Picture.() -> Unit = {}) {
+    private fun hang(name: String, photo: Bitmap) {
         // The one before may just be on its way to the phone.
         val fresh = File(context.filesDir, "$name.new")
         fresh.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         fresh.renameTo(file(name))
-        set(name, saved(name)?.apply(known))
+        set(name, saved(name))
     }
 
     private fun saved(name: String) = file(name).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, name != "day") }
@@ -193,35 +217,31 @@ class Pictures(private val context: Context) {
         prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
     }
 
-    /** Finds out what of the wallpaper the clock can go behind. */
-    suspend fun seek(dark: Boolean) {
-        val picture = of(dark) ?: return
-        val sharp = picture.sharp ?: return
-        seeking.withLock { withContext(Dispatchers.Default) {
-            if (picture.search != Search.Looking) return@withContext
-            // Whoever hangs a photo says last which it is.
-            val (name, kept, wall) = turn.withLock {
-                val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
-                val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
-                val kept = kept(name)
-                // What was found in the photo before this one is of no use.
-                if (prefs.getString(kept.name, null) != of) {
-                    kept.delete()
-                    prefs.edit { putString(kept.name, of) }
+    /** Finds out how near everything in the wallpaper is. */
+    suspend fun seek(dark: Boolean) = withContext(Dispatchers.Default) {
+        val picture = of(dark) ?: return@withContext
+        val sharp = picture.sharp ?: return@withContext
+        if (picture.near != null || picture.lost) return@withContext
+        // Whoever hangs a photo says last which it is.
+        val kept = turn.withLock {
+            val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
+            // Of ours it is known.
+            if (picture !== phone) wall(name == "night")?.let { wall ->
+                picture.near = wall.near(context, name != "day", sharp.width, sharp.height)
+                return@withContext
+            }
+            val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
+            // What was found in the photo before this one is of no use.
+            kept(name).also {
+                if (prefs.getString(it.name, null) != of) {
+                    it.delete()
+                    prefs.edit { putString(it.name, of) }
                 }
-                Triple(name, kept, if (picture === phone) null else wall(name == "night")?.takeIf(Wall::shaped))
             }
-            // Of ours it is known what stands out.
-            runCatching { finder.find(sharp.asAndroidBitmap(), kept) { picture.subject ?: wall?.paint(context, name != "day", sharp.width, sharp.height)?.second } }.onSuccess {
-                picture.subject = it.subject
-                picture.near = it.near
-                picture.search = Search.Found
-            }.onFailure {
-                // No memory left: there will be another time.
-                kept.delete()
-                picture.search = Search.Nothing
-            }
-        } }
+        }
+        seeking.withLock {
+            if (picture.near == null) runCatching { finder.near(sharp.asAndroidBitmap(), kept) }.onSuccess { picture.near = it }.onFailure { picture.lost = true }
+        }
     }
     private val finder by lazy { Finder(context) }
     /** One at a time: each takes all cores, and a lot of memory. */
@@ -422,14 +442,14 @@ fun change(picture: Picture?): Change {
 
 /** Behind everything: the wallpaper or, as far as it is [bare], the [ground]. It goes quiet behind a list, in the light or the dark of the [page]. */
 @Composable
-fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette) = Drawing(Modifier.fillMaxSize()) {
+fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette, out: () -> Float) = Drawing(Modifier.fillMaxSize()) {
     val come = change.come.value
     if (come < 1) change.before?.picture?.sharp?.let { scene(it, stage, 1f) }
-    behind(picture, bare(), stage, page, come)
+    behind(picture, bare(), stage, page, come, out())
     if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
 }
 
-private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float) {
+private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float, out: Float) {
     val quiet = stage.quiet
     if (bare == 1f) return drawRect(page.ground)
     val sharp = picture?.sharp
@@ -439,6 +459,7 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
         return drawRect(page.ground, alpha = (if (page.dark && picture != null) picture.shade else .92f) * quiet)
     }
     if (quiet < 1) scene(sharp, stage, come)
+    if (quiet < 1 && out > 0) for ((it, much) in picture.fars()) it?.far?.let { far -> scene(far, stage, come * out * much) }
     if (quiet > 0) translate(0f, -stage.lift) {
         cover(soft, size, stage.zoom, quiet)
         drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)

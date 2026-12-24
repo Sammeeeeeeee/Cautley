@@ -299,6 +299,6 @@ class Looks(private val app: Cautley) {
         /** What a look only adds to. */
         private val STAYS = setOf("hidden", "blinds")
         /** What other apps may change one by one. */
-        private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "seconds", "day", "events", "alarm", "counts", "shade")
+        private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "hides", "blur", "seconds", "day", "events", "alarm", "counts", "shade")
     }
 }

@@ -23,10 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -153,7 +153,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     LaunchedEffect(wish.cut.type, seconds) { if (seconds == Seconds.Weight) withContext(Dispatchers.Default) { for (i in 0..WEIGHTS) Cut.of(context, wish.cut.type, wish.cut.type.at(i)) } }
     // The number is punched into the biggest figure there is, the last of them if there are more.
     val target = form.places.filter { it.slot < 4 }.maxWithOrNull(compareBy({ it.size }, { it.slot }))
-    val over = picture?.front?.takeIf { target?.slot in depth.behind }
+    val over = picture?.front?.shape?.takeIf { target?.slot in depth.behind }
     // On a disc it has its place, unless something is in front of that.
     val spot = remember(target, seconds, over, now.takeIf { face == Face.Dial && over != null }) {
         if (target == null || seconds != Seconds.Punched || form.rest.disc != null || face.round && over == null) null else roomiest(
@@ -161,8 +161,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             // What is behind the dock is no place for it.
             ((-40 * stage.dp - target.at.y) / target.size).coerceAtMost(0f),
             small,
-            over?.shape,
-            over?.on(stage.size.width, stage.size.height, picture.sharp!!.run { Size(width.toFloat(), height.toFloat()) })?.let {
+            over,
+            over?.let { stage.size.under(picture.sharp!!.asAndroidBitmap()) }?.let {
                 it.offset(-stage.size.width / 2 - target.at.x, -stage.dockY + 8 * stage.dp - target.at.y)
                 RectF(it.left / target.size, it.top / target.size, it.right / target.size, it.bottom / target.size)
             },
@@ -251,8 +251,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         change.before?.picture?.let { haze(it, high * (1 - come)) }
         picture?.let { haze(it, high * come) }
         draw(back = true)
-        change.before?.subject(this, stage, front * (1 - come))
-        brush.subject(this, stage, front * come)
+        change.before?.front(this, stage, front * (1 - come))
+        brush.front(this, stage, front * come)
         draw(back = false)
 
         withTransform({
@@ -271,7 +271,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
 
 /** From nothing to all of it, or back. */
 @Composable
-private fun shown(on: Boolean) = animateFloatAsState(if (on) 1f else 0f, spring(1f, 400f))
+fun shown(on: Boolean) = animateFloatAsState(if (on) 1f else 0f, spring(1f, 400f))
 
 /** How heavy it is after so many of the [WEIGHTS] steps that a minute takes. */
 private const val WEIGHTS = 16

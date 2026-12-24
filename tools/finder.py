@@ -1,151 +1,153 @@
-"""Makes app/src/main/res/raw/finder, which finds what the clock can go behind, out of three open models. Net.kt runs it.
+"""Makes app/src/main/res/raw/finder, which says how near everything in a photo is, out of Depth Anything V2 (the small one). Net.kt runs it.
 
-    pip install onnx onnxruntime pillow
-    python3 tools/finder.py u2netp.onnx selfie.onnx midas_v21_small_256.onnx photos app/src/main/res/raw/finder
+    pip install torch transformers pillow
+    python3 tools/finder.py photos app/src/main/res/raw
 
-U²-Netp finds what stands out: https://huggingface.co/BritishWerewolf/U-2-Netp (onnx/model.onnx)
-MediaPipe's selfie model finds people: https://huggingface.co/onnx-community/mediapipe_selfie_segmentation (onnx/model.onnx)
-MiDaS says how near everything is: https://huggingface.co/Heliosoph/midas-small-onnx (midas_v21_small_256.onnx)
-Its weights are rounded a lot, and a dozen [photos] of any kind show how to make up for that.
+The model: https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf
+Its weights are rounded to 5 or 6 bits, and a dozen [photos] of any kind show how to make up for that. This is GPTQ: https://arxiv.org/abs/2210.17323
+It also looks at each wallpaper that comes with the launcher, so that the phone does not have to.
 """
 import pathlib
-import struct
 import sys
-import tempfile
 
 import numpy as np
-import onnx
-import onnxruntime
-from onnx import helper, numpy_helper, shape_inference
+import torch
 from PIL import Image
+from torch import nn
+from transformers import AutoModelForDepthEstimation
 
-ACTS = {"Relu": 1, "HardSwish": 2, "Sigmoid": 3, "Clip": 4}
-
-
-def convert(model, end, bits=lambda w: 16):
-    """The steps that lead up to the weights called [end], which give the answer. [bits] says how many a weight gets."""
-    graph = shape_inference.infer_shapes(model).graph
-    fixed = {t.name: numpy_helper.to_array(t) for t in graph.initializer}
-    size = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim][2:] for v in graph.value_info}
-    made = {n.output[0]: n for n in graph.node}
-    uses = {}
-    for n in graph.node:
-        for i in n.input: uses.setdefault(i, []).append(n)
-    last = next(n for n in graph.node if end in n.input)
-    needed, todo = set(), [last]
-    while todo:
-        n = todo.pop()
-        if n.output[0] not in needed: needed.add(n.output[0]); todo += [made[i] for i in n.input if i in made]
-    index, steps = {graph.input[0].name: 0}, []
-
-    def measured(name):
-        """What a size was read from."""
-        n = made.get(name)
-        return [] if n is None else [n.input[0]] if n.op_type == "Shape" else [s for i in n.input for s in measured(i)]
-
-    def step(name, kind, inputs, more=b""):
-        steps.append(struct.pack(f">BB{len(inputs)}H", kind, len(inputs), *(index[i] for i in inputs)) + more)
-        index[name] = len(steps)
-
-    def conv(n, inputs, w, b, stride=1, spread=1, pad=0, deep=False):
-        after = uses.get(n.output[0], [])
-        act = ACTS.get(after[0].op_type, 0) if len(after) == 1 else 3 if n is last else 0
-        by, whole = rounded(w, bits(w))
-        step(after[0].output[0] if act and n is not last else n.output[0], 0, inputs, struct.pack(">HBBBBBBBH", len(w), w.shape[2], stride, spread, pad, deep, act, 2 if bits(w) > 8 else 1, w.shape[1])
-             + by.astype(">f4").tobytes() + b.astype(">f4").tobytes() + whole.astype(">i2" if bits(w) > 8 else "i1").tobytes())
-
-    for n in graph.node:
-        if n.output[0] not in needed or n.output[0] in index: continue
-        a = {x.name: helper.get_attribute_value(x) for x in n.attribute}
-        if n.op_type == "Conv":
-            joined = made.get(n.input[0])
-            conv(n, joined.input if joined is not None and joined.op_type == "Concat" else n.input[:1], fixed[n.input[1]], fixed[n.input[2]],
-                 a["strides"][0], a["dilations"][0], a["pads"][0], a["group"] > 1)
-        # It only doubles the size of the answer. Its mean at the size before that will do.
-        elif n.op_type == "ConvTranspose": conv(n, n.input[:1], fixed[n.input[1]].mean((2, 3), keepdims=True).transpose(1, 0, 2, 3), fixed[n.input[2]])
-        elif n.op_type == "MaxPool": step(n.output[0], 1, n.input)
-        elif n.op_type == "Resize" and a["coordinate_transformation_mode"] == b"align_corners": step(n.output[0], 6, n.input[:1])
-        elif n.op_type == "Resize" and n.input[2] in fixed: step(n.output[0], 7, n.input[:1])
-        elif n.op_type == "Resize":
-            like = [s for s in measured(n.input[3]) if s != n.input[0]] or [k for k in index if size.get(k) == size[n.output[0]]]
-            step(n.output[0], 2, [n.input[0], like[-1]])
-        elif n.op_type == "ReduceMean": step(n.output[0], 3, n.input)
-        elif n.op_type == "Mul": step(n.output[0], 4, n.input)
-        elif n.op_type == "Add": step(n.output[0], 5, n.input)
-        elif n.op_type == "Relu": step(n.output[0], 8, n.input)
-    return struct.pack(">H", len(steps)) + b"".join(steps)
+MIDDLE, RANGE = torch.tensor([.485, .456, .406]).view(3, 1, 1), torch.tensor([.229, .224, .225]).view(3, 1, 1)
+SHORT = 196
 
 
-def rounded(w, bits):
-    """Whole numbers of so many [bits], and what to multiply each channel with. A few weights may be cut off if that is better for the rest."""
+def seen(path):
+    """As Finder.kt shows it to the network."""
+    photo = Image.open(path).convert("RGB")
+    by = SHORT / 14 / min(photo.size)
+    photo = photo.resize([round(side * by) * 14 for side in photo.size], Image.BOX)
+    return ((torch.tensor(np.asarray(photo)).permute(2, 0, 1) / 255 - MIDDLE) / RANGE)[None]
+
+
+def scale(w, bits):
+    """What to multiply whole numbers of so many [bits] with, for each row. A few weights may be cut off if that is better for the rest."""
     most = 2 ** (bits - 1) - 1
-    flat = w.reshape(len(w), -1)
-    full = np.abs(flat).max(1, keepdims=True)
-    full[full == 0] = 1
-    tries = [full * part / most for part in (np.linspace(.35, 1, 14) if bits < 8 else [1])]
-    lost = np.stack([((np.clip(np.round(flat / by), -most, most) * by - flat) ** 2).sum(1) for by in tries]).argmin(0)
-    by = np.stack(tries)[lost, np.arange(len(w))]
-    return by[:, 0], np.clip(np.round(flat / by), -most, most).reshape(w.shape)
+    full = w.abs().amax(1, keepdim=True).clamp(min=1e-9)
+    tries = [full * part / most for part in (np.linspace(.3, 1, 29) if bits < 7 else [1])]
+    lost = torch.stack([(((w / by).round().clamp(-most, most) * by - w) ** 2).sum(1) for by in tries]).argmin(0)
+    return torch.stack(tries)[lost, torch.arange(len(w))]
 
 
-def depth(path, photos):
-    """MiDaS without what it does to the photo first, and with every mean as it was before the weights were [rounded]."""
-    model = onnx.load(path)
-    for d, n in zip(model.graph.input[0].type.tensor_type.shape.dim[2:], (416, 192)): d.dim_value = n
-    del model.graph.value_info[:]
-    for i, d in enumerate(model.graph.output[0].type.tensor_type.shape.dim): d.dim_param = f"o{i}"
-    how = onnxruntime.SessionOptions()
-    how.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_BASIC
-    with tempfile.NamedTemporaryFile(suffix=".onnx") as plain:
-        how.optimized_model_filepath = plain.name
-        onnxruntime.InferenceSession(model.SerializeToString(), how)
-        model = onnx.load(plain.name)
-    fixed = {t.name: t for t in model.graph.initializer}
-    convs = [n for n in model.graph.node if n.op_type == "Conv"]
-    for i, n in enumerate(convs):
-        if len(n.input) > 2: continue
-        n.input.append(f"none{i}")
-        fixed[f"none{i}"] = numpy_helper.from_array(np.zeros(fixed[n.input[1]].dims[0], np.float32), f"none{i}")
-        model.graph.initializer.append(fixed[f"none{i}"])
-        fixed[f"none{i}"] = model.graph.initializer[-1]
-    seen = [np.asarray(Image.open(p).convert("RGB").resize((192, 416), Image.BOX), np.float32).transpose(2, 0, 1)[None] / 255 for p in sorted(pathlib.Path(photos).iterdir())]
-
-    def means(of):
-        probe = onnx.ModelProto()
-        probe.CopyFrom(model)
-        del probe.graph.output[:]
-        for n in of:
-            probe.graph.node.append(helper.make_node("ReduceMean", [n.output[0]], [n.output[0] + "_mean"], axes=[0, 2, 3], keepdims=0))
-            probe.graph.output.append(helper.make_tensor_value_info(n.output[0] + "_mean", 1, None))
-        run = onnxruntime.InferenceSession(probe.SerializeToString())
-        return [np.mean(of, 0) for of in zip(*(run.run(None, {model.graph.input[0].name: photo}) for photo in seen))]
-
-    before = dict(zip([n.output[0] for n in convs], means(convs)))
-    for n in convs:
-        t = fixed[n.input[1]]
-        w = numpy_helper.to_array(t)
-        by, whole = rounded(w, squeezed(w))
-        t.CopyFrom(numpy_helper.from_array((by.reshape(-1, 1, 1, 1) * whole).astype(np.float32), t.name))
-    # In order, for each shift goes on into the layers after it.
-    for i in range(0, len(convs), 4):
-        for _ in range(2):
-            for n, now in zip(convs[i:i + 4], means(convs[i:i + 4])):
-                t = fixed[n.input[2]]
-                t.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(t) + (before[n.output[0]] - now).astype(np.float32), t.name))
-    convs[0].input[0] = model.graph.input[0].name
-    return model
+def rounded(w, bits, seen=None):
+    """Whole numbers for [w], and their scale. Where it is known what is [seen] together, each column makes up for what was lost in those before it."""
+    most, by = 2 ** (bits - 1) - 1, scale(w, bits)
+    if seen is None: return by[:, 0], (w / by).round().clamp(-most, most)
+    w, seen, by = w.double(), seen.double(), by[:, 0].double()
+    order = torch.argsort(seen.diag(), descending=True)
+    w, seen = w[:, order], seen[order][:, order]
+    seen += torch.eye(len(seen)) * .01 * seen.diag().mean()
+    share = torch.linalg.cholesky(torch.cholesky_inverse(torch.linalg.cholesky(seen)), upper=True)
+    whole = torch.zeros_like(w)
+    for i in range(w.shape[1]):
+        whole[:, i] = (w[:, i] / by).round().clamp(-most, most)
+        w[:, i:] -= ((w[:, i] - whole[:, i] * by) / share[i, i])[:, None] * share[i, i:]
+    return by.float(), whole[:, torch.argsort(order)].float()
 
 
-def squeezed(w):
-    """Most of MiDaS is in a few wide layers that see 6 by 13 pixels. The thin ones take next to no room, and need to be exact."""
-    return 16 if w.shape[1] == 1 or w.size < 4000 else 4 if w.shape[2] == 3 and w.shape[1] >= 128 else 7
+def squeeze(model, photos):
+    """Rounds every layer, in order, and says what it became."""
+    became = {}
+
+    def put(layer, w, by, whole):
+        became[layer] = by, whole
+        w.copy_((by[:, None] * whole).reshape(w.shape))
+
+    for block in model.backbone.encoder.layer:
+        layers = [layer for layer in block.modules() if isinstance(layer, nn.Linear)]
+        sums = {layer: [0, 0] for layer in layers}
+
+        def look(layer, given, _):
+            x = given[0].reshape(-1, given[0].shape[-1])
+            sums[layer][0] += x.T @ x / len(x) / len(photos)
+            sums[layer][1] += x.mean(0) / len(photos)
+
+        hooks = [layer.register_forward_hook(look) for layer in layers]
+        for photo in photos: model(photo)
+        for hook in hooks: hook.remove()
+        for layer in layers:
+            before = layer.weight.clone()
+            put(layer, layer.weight, *rounded(before, 5, sums[layer][0]))
+            layer.bias += (before - layer.weight) @ sums[layer][1]
+    for layer in model.modules():
+        if isinstance(layer, nn.ConvTranspose2d): layer.weight.data = layer.weight.transpose(0, 1).contiguous()
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d)): put(layer, layer.weight, *rounded(layer.weight.flatten(1), 6 if layer.weight.numel() > 30000 else 8))
+        if isinstance(layer, nn.ConvTranspose2d): layer.weight.data = layer.weight.transpose(0, 1).contiguous()
+    return became
+
+
+def written(model, became):
+    """All of it, in the order Net.kt reads it."""
+    out = []
+
+    def floats(of): out.append(of.detach().numpy().astype(">f4").tobytes())
+
+    def lens(layers, by=1):
+        """Several at once count as one. What comes [by] is part of its scale."""
+        layers = layers if isinstance(layers, list) else [layers]
+        floats(torch.cat([became[it][0] for it in layers]) * by)
+        floats(torch.cat([it.bias if it.bias is not None else torch.zeros(len(became[it][0])) for it in layers]) * by)
+        out.extend(became[it][1].numpy().astype("i1").tobytes() for it in layers)
+
+    def even(norm):
+        floats(norm.weight)
+        floats(norm.bias)
+
+    def wider(layer):
+        """Makes a square of [side] by [side] pixels out of each. For Net.kt that is so many pictures, one for each place in the square."""
+        by, whole = became[layer]
+        side = layer.kernel_size[0]
+        floats(by.repeat_interleave(side * side))
+        floats(layer.bias.repeat_interleave(side * side))
+        out.append(whole.reshape(len(by), -1, side * side).transpose(1, 2).numpy().astype("i1").tobytes())
+
+    ends, neck, head = model.backbone, model.neck, model.head
+    lens(ends.embeddings.patch_embeddings.projection)
+    places = ends.embeddings.position_embeddings[0]
+    floats(ends.embeddings.cls_token[0, 0] + places[0])
+    by, whole = rounded(places[1:].T, 8)
+    floats(by)
+    out.append(whole.numpy().astype("i1").tobytes())
+    for block in ends.encoder.layer:
+        look = block.attention
+        even(block.norm1)
+        lens([look.q_proj, look.k_proj, look.v_proj])
+        lens(look.o_proj, block.layer_scale1.lambda1)
+        even(block.norm2)
+        lens(block.mlp.fc1)
+        lens(block.mlp.fc2, block.layer_scale2.lambda1)
+    even(ends.layernorm)
+    for i, layer in enumerate(neck.reassemble_stage.layers):
+        lens(layer.projection)
+        if i < 2: wider(layer.resize)
+        if i == 3: lens(layer.resize)
+        lens(neck.convs[i])
+    for i, layer in enumerate(neck.fusion_stage.layers):
+        # There is nothing yet to join the first with.
+        for unit in ([layer.residual_layer1] if i else []) + [layer.residual_layer2]:
+            lens(unit.convolution1)
+            lens(unit.convolution2)
+        lens(layer.projection)
+    for layer in (head.conv1, head.conv2, head.conv3): lens(layer)
+    return b"".join(out)
 
 
 if __name__ == "__main__":
-    general, people, near, photos, out = sys.argv[1:]
-    model = depth(near, photos)
-    with open(out, "wb") as file:
-        # Its second answer is half the size of the photo it is given, as good as its first, and takes less than half the work.
-        file.write(convert(onnx.load(general), "side2.weight"))
-        file.write(convert(onnx.load(people), "conv_transpose.weight"))
-        file.write(convert(model, next(n for n in reversed(model.graph.node) if n.op_type == "Conv").input[1], squeezed))
+    photos, raw = map(pathlib.Path, sys.argv[1:])
+    with torch.no_grad():
+        model = AutoModelForDepthEstimation.from_pretrained("depth-anything/Depth-Anything-V2-Small-hf").eval()
+        became = squeeze(model, [seen(path) for path in sorted(photos.iterdir())])
+        (raw / "finder").write_bytes(written(model, became))
+        for wall in sorted(raw.glob("*.webp")):
+            if wall.stem.endswith("_near"): continue
+            near = model(seen(wall)).predicted_depth[0]
+            near = (near - near.min()) / (near.max() - near.min()) * 255
+            Image.fromarray(near.round().numpy().astype(np.uint8)).save(raw / f"{wall.stem}_near.webp", quality=90)

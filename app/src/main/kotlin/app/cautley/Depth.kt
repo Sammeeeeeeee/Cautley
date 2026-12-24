@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -14,35 +13,38 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** The figures of the clock that go [behind] part of the photo, by their slots, whether that is seen [out] in front, or [why] not. */
-class Depth(val behind: Set<Int> = emptySet(), val out: Boolean = false, val why: String? = null) {
+/**
+ * The figures of the clock that go [behind] part of the photo, by their slots, whether that is seen [out] in front, or [why] not.
+ * There may be more than one place for it, from front to back: for each it says what it takes to [hides] so much, and it is [at] one of them.
+ */
+class Depth(val behind: Set<Int> = emptySet(), val out: Boolean = false, val why: String? = null, val hides: List<Float> = emptyList(), val at: Int = 0) {
     companion object {
         const val NO_PHOTO = "Choose a wallpaper first"
         const val NO_SUBJECT = "No clear subject in this photo"
-        const val APART = "The subject is not near the clock"
-        const val HIDES = "The subject would hide the clock"
+        const val NO_PLACE = "Try another layout for this photo"
     }
 }
 
-/** How much of a figure may be hidden. If it were more, it comes to the front. */
-private const val MOST = .9f
-/** What is hidden less than this cannot be seen to be behind anything. */
-private const val LEAST = .03f
+/** As much blur as there is. Each step is twice as much. */
+const val BLURS = 4
 
-/** What of the photo [of] stands in [front], and what of the clock goes [behind] it, or [why] nothing does. */
-private class Plan(val of: Picture, val front: Subject?, val behind: Set<Int> = emptySet(), val why: String? = null)
+/** How much of a figure may be hidden. If it were more, it comes to the front. */
+private const val MOST = .9
+
+/** Where the clock stands in a photo: behind all that is nearer [than] this. */
+private class Plan(val of: Picture, val depth: Depth, val than: Int = 0)
 
 @Composable
 fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
@@ -52,55 +54,67 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
     val wanted = choices.behind || stage.motion.lookOpen
     val window = choices.window(picture)
     val bare = choices.bare(picture)
-    val found by produceState<Plan?>(null, wanted, picture, picture?.subject, picture?.near, window) {
-        if (!wanted || picture?.sharp == null) value = null
+    val found by produceState<Plan?>(null, wanted, picture, picture?.near, window) {
+        val near = picture?.near
+        val photo = picture?.sharp?.asAndroidBitmap()
+        if (!wanted || near == null || photo == null) value = null
         else snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
             val (form, screen, foot) = at
             if (form.places.isEmpty()) return@collectLatest
-            val plan = withContext(Dispatchers.Default) { Judge(form, cut, screen, foot.first, foot.second).plan(picture, finder, window) } ?: return@collectLatest
-            if (plan.front !== picture.front && picture.front != null && value?.of === picture && value?.front != null) {
-                // One goes before the other comes.
-                value = Plan(picture, null)
-                delay(300)
+            val judge = withContext(Dispatchers.Default) { Judge(picture, photo, near, window, form, cut, screen, foot.first, foot.second) }
+            snapshotFlow { choices.hides to choices.blur }.collectLatest { (hides, blur) ->
+                val plan = withContext(Dispatchers.Default) { judge.plan(hides) }
+                val last = picture.front
+                // Whoever slides sees at once where that is.
+                if (last != null || !plan.depth.out) value = plan
+                if (!plan.depth.out || last?.than == plan.than && last.blur == blur) return@collectLatest
+                val front = withContext(Dispatchers.Default) {
+                    val shape = last?.shape?.takeIf { last.than == plan.than } ?: finder.front(photo, near, plan.than)
+                    Front(plan.than, shape, blur, if (blur > 0) finder.far(photo, near, plan.than, blur).asImageBitmap() else null)
+                }
+                value = plan
+                picture.show(front)
             }
-            picture.front = plan.front
-            value = plan
         }
     }
-    return remember(found, picture, picture?.search, choices.behind, bare) {
-        val plan = found?.takeIf { it.of === picture }
-        val out = plan?.front != null && (bare || plan.behind.isNotEmpty())
-        val why = when {
-            picture?.sharp == null -> Depth.NO_PHOTO
-            out -> null
-            plan == null -> Depth.NO_SUBJECT.takeIf { picture.search == Search.Nothing }
-            else -> plan.why
+    return remember(found, picture, picture?.lost, choices.behind, bare) {
+        val depth = found?.takeIf { it.of === picture }?.depth
+        when {
+            picture?.sharp == null -> Depth(why = Depth.NO_PHOTO)
+            depth == null -> Depth(why = Depth.NO_SUBJECT.takeIf { picture.lost })
+            !choices.behind -> Depth(why = depth.why)
+            else -> depth
         }
-        if (choices.behind && out) Depth(plan.behind, true) else Depth(why = why)
     }
 }
 
-/** Finds out what of a photo a clock can go behind. It is drawn small for that, each figure as the mean of all that may stand there, so that nothing changes with the time. */
-private class Judge(form: Form, cut: Cut, private val screen: Size, foot: Offset, by: Float) {
+/** Finds out where in a photo a clock can stand. It is drawn small for that, each figure as the mean of all that may stand there, so that nothing changes with the time. */
+private class Judge(private val picture: Picture, private val photo: Bitmap, near: Bitmap, private val window: Boolean, form: Form, cut: Cut, private val screen: Size, foot: Offset, by: Float) {
     private val less = WIDE / screen.width
     private val tall = (screen.height * less).roundToInt()
-    private val seen = createBitmap(WIDE, tall, Bitmap.Config.ALPHA_8)
-    private val canvas = Canvas(seen)
+    private val small = Matrix().apply { setScale(less, less) }
+    private val paper = createBitmap(WIDE, tall)
+    private val canvas = Canvas(paper)
 
     private fun drawn(draw: Canvas.() -> Unit): IntArray {
-        seen.eraseColor(0)
+        paper.eraseColor(0)
         canvas.draw()
-        val bytes = ByteBuffer.allocate(seen.rowBytes * tall).also(seen::copyPixelsToBuffer).array()
-        return IntArray(WIDE * tall) { bytes[it / WIDE * seen.rowBytes + it % WIDE].toInt() and 255 }
+        return IntArray(WIDE * tall).also { paper.getPixels(it, 0, WIDE, 0, 0, WIDE, tall) }
     }
+
+    /** How something that covers the photo lies over the screen. */
+    private fun lay(it: Bitmap) = drawn { drawBitmap(it, null, screen.under(photo).also(small::mapRect), Paint(Paint.FILTER_BITMAP_FLAG)) }
 
     /** The ink of each figure that can go behind something. */
     private val figures: Map<Int, IntArray>
-    private val all: IntArray
+    private val levels = lay(near).also { for (i in it.indices) it[i] = it[i] and 255 }
+    private val colours = lay(photo)
+    /** How much of each figure is as near as that, or nearer. */
+    private val inks: List<DoubleArray>
+    private val whole: Double
 
     init {
         val path = Path()
-        val small = Matrix().apply { setScale(less, less) }
         val disc = Path().apply { addCircle(0f, -.5f, .5f, Path.Direction.CW) }
         fun hand(hour: Int) = Path().apply {
             addRect(-.05f, -.9f, .05f, -.5f, Path.Direction.CW)
@@ -119,81 +133,94 @@ private class Judge(form: Form, cut: Cut, private val screen: Size, foot: Offset
             for ((says, shape) in shapes) {
                 cut.lay(mark, says, shape, foot + mark.at * by, by, Matrix(), path)
                 path.transform(small)
-                drawn { drawPath(path, Paint()) }.forEachIndexed { i, ink -> sum[i] += ink }
+                drawn { drawPath(path, Paint()) }.forEachIndexed { i, ink -> sum[i] += ink ushr 24 }
             }
             mark.slot to sum
         }
-        all = IntArray(WIDE * tall) { i -> figures.values.sumOf { it[i] } }
+        inks = figures.values.map { ink ->
+            DoubleArray(257).also {
+                ink.forEachIndexed { i, much -> it[levels[i]] += much.toDouble() }
+                for (level in 255 downTo 0) it[level] += it[level + 1]
+            }
+        }
+        whole = inks.sumOf { it[0] }
     }
 
-    /** How the [subject] of this photo lies over the screen. */
-    private fun lay(subject: Subject, photo: Size) = drawn { drawBitmap(subject.shape, null, small(subject, photo), Paint(Paint.FILTER_BITMAP_FLAG)) }
-    private fun small(subject: Subject, photo: Size) = subject.on(screen.width, screen.height, photo).also(Matrix().apply { setScale(less, less) }::mapRect)
+    /** Whether there is anything at all in the photo. */
+    private val seen = edges { true }.any(Edge::clear)
+    private val edges = IntArray(WIDE * tall) { i -> figures.values.sumOf { it[i] } }.let { ink -> edges { ink[it] > 0 } }
 
-    /** How much of each figure this hides. */
-    private fun hidden(by: IntArray) = figures.mapValues { (_, ink) -> ink.indices.sumOf { ink[it] * by[it].toDouble() } / 255 / ink.sumOf(Int::toDouble).coerceAtLeast(1.0) }
-
-    /** Null as long as nothing can be said. */
-    fun plan(picture: Picture, finder: Finder, window: Boolean): Plan? {
-        val sharp = picture.sharp ?: return null
-        val photo = Size(sharp.width.toFloat(), sharp.height.toFloat())
-        fun with(front: Subject): Plan {
-            val hidden = hidden(lay(front, photo))
-            val seen = hidden.values.any { it in LEAST..MOST }
-            // A window shows the same photo as what is in front of it, so none can come to the front.
-            return if (seen && !(window && hidden.values.any { it > MOST })) Plan(picture, front, hidden.filterValues { it <= MOST }.keys)
-            else Plan(picture, front, why = if (hidden.values.any { it > MOST }) Depth.HIDES else Depth.APART)
-        }
-        val sure = picture.subject?.let(::with)
-        if (sure != null && sure.why == null) return sure
-        val near = picture.near ?: return sure?.takeIf { picture.search != Search.Looking }
-        val levels = lay(near, photo)
-        val colours = createBitmap(WIDE, tall).let { small ->
-            Canvas(small).drawBitmap(sharp.asAndroidBitmap(), null, small(near, photo), Paint(Paint.FILTER_BITMAP_FLAG))
-            IntArray(WIDE * tall).also { small.getPixels(it, 0, WIDE, 0, 0, WIDE, tall) }
-        }
-        val than = level(levels, edges(levels, colours) { all[it] > 0 }, window)
-        if (than != null) finder.before(picture, sharp.asAndroidBitmap(), near, than)?.let(::with)?.takeIf { it.why == null }?.let { return it }
-        return sure ?: Plan(picture, null, why = if (edges(levels, colours) { true }.any { it != null && it.look > PLAIN }) Depth.APART else Depth.NO_SUBJECT)
+    /** How much of the clock is hidden by what is nearer than this, or null if it is too much. What would be hidden all but whole comes to the front, and shows nothing. A window shows the same photo, so none of it can. */
+    private fun hidden(level: Int): Double? {
+        val (few, lot) = inks.partition { it[level + 1] <= MOST * it[0] }
+        return if (window && lot.isNotEmpty() || inks.sumOf { it[level + 1] } > .8 * whole) null else few.sumOf { it[level + 1] } / whole
     }
 
-    /** Where what is nearer than something ends: how much further it is behind that, how different it [look]s, and whether it is [ground] that comes nearer from top to bottom. */
-    private class Edge(val step: Float, val look: Float, val ground: Boolean)
+    /** Somewhere the clock can stand: behind all that is nearer [than] this, which [hides] so much of it. It is as [good] as its edge. */
+    private class Spot(val than: Int, val hides: Double, val good: Float) {
+        /** From 0 to 1: each step hides so many times more. */
+        val deep = (ln((hides + .05) / .1) / ln(9.0)).toFloat()
+    }
 
-    /** The edge of each level in what is [near], as far as it is [within] something. */
-    private inline fun edges(near: IntArray, colours: IntArray, within: (Int) -> Boolean): List<Edge?> {
+    private val spots = (0..255).mapNotNull { level ->
+        val edge = edges[level]
+        val hides = hidden(level)?.takeIf { it >= .05 }
+        if (hides == null || !edge.clear && !edge.ground) null
+        else Spot(level, hides, edge.good)
+    }
+
+    /** The best one that is about so [deep]. The less usual somebody wants it, the more it counts. */
+    private fun best(deep: Float) = spots.maxByOrNull { it.good - abs(it.deep - deep) * (.55f + 3.2f * abs(deep - .5f)) }
+
+    /** All that are worth choosing from, from front to back, with what it takes to get there. The usual one is always there. The others have to look different, and about as good. */
+    private val choice = buildMap<Spot, Float> {
+        val usual = best(.5f) ?: return@buildMap
+        for (deep in List(21) { it / 20f }.sortedBy { abs(it - .5f) }) best(deep)?.let { spot ->
+            if (spot.good >= usual.good / 2 && keys.none { abs(it.deep - spot.deep) < .13f || abs(it.than - spot.than) < 2 }) put(spot, deep)
+        }
+    }.toList().sortedByDescending { it.first.than }
+
+    fun plan(hides: Float): Plan {
+        val wish = best(hides) ?: return Plan(picture, Depth(why = if (seen) Depth.NO_PLACE else Depth.NO_SUBJECT))
+        val at = choice.indices.minBy { abs(choice[it].first.deep - wish.deep) }
+        val than = choice[at].first.than
+        val behind = figures.keys.filterIndexed { i, _ -> inks[i].let { it[than + 1] <= MOST * it[0] } }.toSet()
+        return Plan(picture, Depth(behind, true, null, choice.map { it.second }, at), than)
+    }
+
+    /** Where what is nearer than something ends: how big the [step] behind it is and how [sudden], how different that [look]s, and whether it is [ground] that comes nearer from top to bottom. */
+    private class Edge(val step: Float, val sudden: Float, val look: Float, val ground: Boolean) {
+        /** Whether there is something to be seen. */
+        val clear get() = look > PLAIN
+        /** Best is a wide gap with a clear edge. */
+        val good get() = sudden * .4f + min(step / 60, 1f) * .4f + min(look / 40, 1f) * .2f
+    }
+
+    /** The edge of each level, as far as it is [within] something. */
+    private inline fun edges(within: (Int) -> Boolean): List<Edge> {
         val long = IntArray(256)
         val steps = IntArray(256)
+        val sudden = IntArray(256)
         val looks = IntArray(256)
         val grounds = IntArray(256)
         val both = intArrayOf(1, WIDE)
         for (y in 1 until tall - 2) for (x in 1 until WIDE - 2) for (next in both) {
             val i = y * WIDE + x
-            if (near[i] == near[i + next] || !within(i) && !within(i + next)) continue
+            val step = abs(levels[i] - levels[i + next])
+            if (step == 0 || !within(i) && !within(i + next)) continue
             val look = (0..16 step 8).maxOf { abs((colours[i - next] shr it and 255) - (colours[i + 2 * next] shr it and 255)) }
-            for (level in min(near[i], near[i + next]) until max(near[i], near[i + next])) {
+            for (level in min(levels[i], levels[i + next]) until max(levels[i], levels[i + next])) {
                 long[level]++
-                steps[level] += abs(near[i] - near[i + next])
+                steps[level] += step
+                sudden[level] += min(step, 12)
                 looks[level] += look
-                if (next == WIDE && near[i] < near[i + next]) grounds[level]++
+                if (next == WIDE && levels[i] < levels[i + next]) grounds[level]++
             }
         }
-        return List(256) { if (long[it] == 0) null else Edge(steps[it] / long[it].toFloat(), looks[it] / long[it].toFloat(), it > FAR && grounds[it] > long[it] * .75f) }
-    }
-
-    /** From how [near] on the photo should stand in front of the clock: best where that has a clear edge, and is seen to hide about a quarter. */
-    private fun level(near: IntArray, edges: List<Edge?>, window: Boolean): Int? {
-        val inks = figures.values.map { ink -> DoubleArray(256).also { ink.forEachIndexed { i, much -> it[near[i]] += much.toDouble() } } }
-        val whole = inks.sumOf(DoubleArray::sum)
-        return (0..255).mapNotNull { level ->
-            val edge = edges[level]?.takeIf { it.look > PLAIN || it.ground } ?: return@mapNotNull null
-            val hidden = inks.map { it.drop(level + 1).sum() }
-            // What would be hidden too much comes to the front, and shows nothing.
-            val (few, lot) = hidden.indices.partition { hidden[it] <= MOST * inks[it].sum() }
-            val hides = few.sumOf(hidden::get) / whole
-            if (hides < .05 || window && lot.isNotEmpty() || hidden.sum() > .8 * whole) return@mapNotNull null
-            level to min(edge.step / 8, 1f) * .3 + min(edge.look / 40, 1f) * .3 - abs(hides - .25) * if (hides > .25) .5 else 1.2
-        }.maxByOrNull { it.second }?.first
+        return List(256) {
+            val n = max(long[it], 1).toFloat()
+            Edge(steps[it] / n, sudden[it] / n / 12, looks[it] / n, it > FAR && grounds[it] > n * .75f)
+        }
     }
 
     private companion object {

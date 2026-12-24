@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,12 +28,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,20 +58,26 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -143,44 +152,46 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                 if (slide) Arrangement.Start else Arrangement.spacedBy(2.dp),
             ) {
                 for ((i, it) in (if (slide) options.takeLast(1) else options).withIndex()) {
-                    val on by animateFloatAsState(if (it.on) 1f else 0f, spring(.6f, 600f))
-                    val able = animateFloatAsState(if (it.why == null) 1f else .32f)
                     val type = if (tab == Tab.Letters && !choices.face.round) Type.entries[i] else null
                     val letter by produceState<Cut?>(null, type) { value = type?.let { withContext(Dispatchers.Default) { Cut.of(context, it) } } }
-                    Canvas(
-                        Modifier
-                            .width(CELL.dp).fillMaxHeight()
-                            .graphicsLayer {
-                                val t = (come.value * (1 + i * .12f) - i * .12f).coerceAtLeast(0f)
-                                translationX = (1 - t) * 40 * dp
-                                alpha = t.coerceAtMost(1f) * able.value
-                            }
-                            .semantics {
-                                contentDescription = it.says
-                                selected = it.on
-                                it.why?.let { why -> stateDescription = why }
-                            }
-                            .clickable(null, null, role = Role.RadioButton) {
-                                if (it.why == null) feel.press() else tell(it.why)
-                                // The wallpaper it still needs is chosen next.
-                                if (it.why == null || it.why == Depth.NO_PHOTO) it.choose()
-                                if (it.why == Depth.NO_PHOTO) wallpaper()
-                            },
-                    ) {
-                        drawContext.transform.translate(0f, 1.5f * density)
-                        if (on > .01f) {
-                            val side = (36 + 14 * on) * density
-                            drawRoundRect(
-                                palette.chosen, Offset(center.x - side / 2, center.y - side / 2), Size(side, side), CornerRadius(side * .31f),
-                                alpha = on.coerceIn(0f, 1f),
-                            )
-                        }
-                        it.draw(this)
-                        letter?.let { put(it["2"], 25 * density, palette.text, 30 * density) }
-                    }
+                    // What goes with any of the others stands a little apart.
+                    Cell(it, palette, tell, (if (tab == Tab.Filling && i == 0) Modifier.padding(end = 12.dp) else Modifier).graphicsLayer {
+                        val t = (come.value * (1 + i * .12f) - i * .12f).coerceAtLeast(0f)
+                        translationX = (1 - t) * 40 * dp
+                        alpha = t.coerceAtMost(1f)
+                    }, { if (it.why == Depth.NO_PHOTO) wallpaper() }) { letter?.let { put(it["2"], 25 * density, palette.text, 30 * density) } }
                 }
-                if (slide) Slider(choices.hue, rainbow, Modifier.weight(1f)) { choices.hue = it }
+                if (slide) Slider(choices.hue / 360, "Colour", Modifier.weight(1f).padding(start = 6.dp, end = 12.dp), choose = { choices.hue = it * 360 }) { inset, y, x ->
+                    drawRoundRect(Brush.horizontalGradient(rainbow, inset, size.width - inset), Offset(0f, y - inset), Size(size.width, 2 * inset), CornerRadius(inset))
+                    rainbow[(x * 36).roundToInt().coerceIn(0, 36)]
+                }
             }
+        }
+    }
+
+    // Only as long as there is something behind something.
+    val more = tab == Tab.Filling && depth.out
+    DisposableEffect(more) {
+        stage.more = more
+        onDispose { stage.more = false }
+    }
+    if (more || stage.unfolded() > 0) Row(
+        Modifier
+            .offset { stage.glass.let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } }
+            .width(Dp(stage.dockWide / dp)).height(MORE.dp).padding(horizontal = 22.dp)
+            .graphicsLayer { alpha = smooth(.35f, .8f, stage.motion.look) * smooth(.3f, 1f, stage.unfolded()) },
+        Arrangement.spacedBy(20.dp),
+    ) {
+        val far = depth.hides
+        if (far.size > 1) Dial("Depth", depth.at, far.lastIndex, palette, { choices.hides = far[it] }) { i, at ->
+            // The further, the smaller. The usual one has a ring.
+            val by = lerp(3.4f, 1.6f, i.toFloat() / far.lastIndex) * density
+            drawCircle(palette.text, by, at, .6f)
+            if (far[i] == .5f) drawCircle(palette.text, by + 2.6f * density, at, .6f, Stroke(1.2f * density))
+        }
+        Dial("Blur", choices.blur, BLURS, palette, { choices.blur = it }) { i, at ->
+            val by = (2.2f + i) * density
+            drawCircle(Brush.radialGradient(0f to palette.text, 1 - i / BLURS.toFloat() * .99f to palette.text, 1f to Color.Transparent, center = at, radius = by), by, at, .6f)
         }
     }
 
@@ -216,11 +227,46 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
     Finish(stage, palette)
 }
 
+/** One thing to choose. What is chosen stands on a tile. */
+@Composable
+private fun Cell(it: Option, palette: Palette, tell: (String) -> Unit, modifier: Modifier = Modifier, tapped: () -> Unit = {}, over: DrawScope.() -> Unit = {}) {
+    val feel = LocalFeel.current
+    val on by animateFloatAsState(if (it.on) 1f else 0f, spring(.6f, 600f))
+    val able = animateFloatAsState(if (it.why == null) 1f else .32f)
+    Canvas(
+        modifier
+            .width(CELL.dp).fillMaxHeight()
+            .graphicsLayer { alpha = able.value }
+            .semantics {
+                contentDescription = it.says
+                selected = it.on
+                it.why?.let { why -> stateDescription = why }
+            }
+            .clickable(null, null, role = Role.RadioButton) {
+                if (it.why == null) feel.press() else tell(it.why)
+                // The wallpaper it still needs is chosen next.
+                if (it.why == null || it.why == Depth.NO_PHOTO) it.choose()
+                tapped()
+            },
+    ) {
+        drawContext.transform.translate(0f, 1.5f * density)
+        if (on > .01f) {
+            val side = (36 + 14 * on) * density
+            drawRoundRect(
+                palette.chosen, Offset(center.x - side / 2, center.y - side / 2), Size(side, side), CornerRadius(side * .31f),
+                alpha = on.coerceIn(0f, 1f),
+            )
+        }
+        it.draw(this)
+        over()
+    }
+}
+
 /** The upper floor of the dock, with what there is to choose from. */
 @Composable
 fun Shelf(stage: Stage, content: @Composable () -> Unit) = Box(
     Modifier
-        .offset { stage.glass.let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } }
+        .offset { stage.glass.let { IntOffset(it.left.roundToInt(), (it.top + MORE * stage.dp * stage.unfolded() * stage.motion.look).roundToInt()) } }
         .width(Dp(stage.dockWide / stage.dp)).height(ROOM.dp)
         .graphicsLayer {
             shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp)
@@ -274,26 +320,47 @@ fun Place(i: Int, says: String, stage: Stage, modifier: Modifier, tap: () -> Uni
         .clickable(null, null, onClick = tap),
 ) { draw() }
 
-/** Every colour the clock can have, one after another. */
+/** One of a few, with a word that says of what. */
 @Composable
-private fun Slider(hue: Float, colours: List<Color>, modifier: Modifier, choose: (Float) -> Unit) {
+private fun RowScope.Dial(says: String, at: Int, last: Int, palette: Palette, choose: (Int) -> Unit, dot: DrawScope.(i: Int, at: Offset) -> Unit) = Box(Modifier.weight(1f)) {
+    BasicText(says, Modifier.padding(start = 4.dp, top = 20.dp).clearAndSetSemantics {}, Body.copy(color = palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
+    Slider(at / last.toFloat(), says, Modifier, last, true, { choose((it * last).roundToInt()) }) { inset, y, _ ->
+        val half = 11 * density
+        drawRoundRect(palette.text, Offset(inset - half, y - half), Size(size.width - 2 * (inset - half), 2 * half), CornerRadius(half), alpha = .12f)
+        for (i in 0..last) dot(i, Offset(lerp(inset, size.width - inset, i / last.toFloat()), y))
+        palette.ink
+    }
+}
+
+/** From 0 to 1, with so many [steps] to feel, or only those if it [snaps]. What there is to choose from is drawn from [inset] on around y, as far as x and beyond. That says what colour the knob has. */
+@Composable
+private fun Slider(value: Float, says: String, modifier: Modifier, steps: Int = 12, snaps: Boolean = false, choose: (Float) -> Unit, draw: DrawScope.(inset: Float, y: Float, x: Float) -> Color) {
     val feel = LocalFeel.current
-    val at by animateFloatAsState(hue / 360, spring(.8f, 1200f, .0005f))
+    val at by animateFloatAsState(value, spring(.8f, 1200f, .0005f))
+    val now by rememberUpdatedState(value)
+    val to by rememberUpdatedState(choose)
+    fun near(it: Float) = it.coerceIn(0f, 1f).let { if (snaps) (it * steps).roundToInt() / steps.toFloat() else it }
+    val half = if (snaps) 14f else 18.5f
     Canvas(
-        modifier.fillMaxHeight().padding(start = 6.dp, end = 12.dp).semantics { contentDescription = "Colour" }
-            .pointerInput(Unit) {
+        modifier.fillMaxSize()
+            .semantics {
+                contentDescription = says
+                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f, if (snaps) steps - 1 else 0)
+                setProgress { to(near(it)); true }
+            }
+            .pointerInput(steps, snaps) {
                 val inset = 14 * density
-                var last = hue
-                fun follow(x: Float) {
-                    val to = ((x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f) * 360
-                    if ((to / 30).toInt() != (last / 30).toInt()) feel.step()
-                    if (kotlin.math.abs(to - last) < 1.5f && to > 0 && to < 360) return
-                    last = to
-                    choose(to)
-                }
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    var last = now
+                    fun follow(x: Float) {
+                        val next = near((x - inset) / (size.width - 2 * inset))
+                        if (abs(next - last) < .004f && next > 0 && next < 1 || next == last) return
+                        if ((next * steps + .01f).toInt() != (last * steps + .01f).toInt()) feel.step()
+                        last = next
+                        to(next)
+                    }
                     follow(down.position.x)
                     drag(down.id) {
                         it.consume()
@@ -303,14 +370,13 @@ private fun Slider(hue: Float, colours: List<Color>, modifier: Modifier, choose:
             },
     ) {
         val inset = 14 * density
-        val y = center.y + 1.5f * density
-        drawRoundRect(
-            Brush.horizontalGradient(colours, inset, size.width - inset), Offset(0f, y - inset), Size(size.width, 2 * inset), CornerRadius(inset),
-        )
+        // The word above a small one can be touched as well.
+        val y = if (snaps) size.height - 18 * density else center.y + 1.5f * density
+        val colour = draw(inset, y, at)
         val x = lerp(inset, size.width - inset, at)
-        drawCircle(Color.Black.copy(alpha = .16f), 19.5f * density, Offset(x, y + density))
-        drawCircle(Color.White, 18.5f * density, Offset(x, y))
-        drawCircle(colours[(at * 36).roundToInt().coerceIn(0, 36)], 14.5f * density, Offset(x, y))
+        drawCircle(Color.Black.copy(alpha = .16f), (half + 1) * density, Offset(x, y + density))
+        drawCircle(Color.White, half * density, Offset(x, y))
+        drawCircle(colour, (half - 4) * density, Offset(x, y))
     }
 }
 

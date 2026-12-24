@@ -104,9 +104,9 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     val drop: Rect
         get() {
-            val grown = motion.lateOut(.05f).coerceAtLeast(0f)
-            val away = 28 * dp + (grown - 1) * 70 * dp + 64 * dp * grown * (1 - motion.free)
-            val size = lerp(38f, 23f, motion.free) * dp * grown * (1 + motion.pulse * .13f)
+            val unfolded = motion.lateOut(.05f).coerceAtLeast(0f)
+            val away = 28 * dp + (unfolded - 1) * 70 * dp + 64 * dp * unfolded * (1 - motion.free)
+            val size = lerp(38f, 23f, motion.free) * dp * unfolded * (1 + motion.pulse * .13f)
             val rush = (abs(motion.dropSpeed) / (2600 * dp)).coerceAtMost(.2f)
             val half = Size(size * (1 - rush * .7f), size * (1 + rush))
             return Rect(Offset(side(away) - half.width, motion.drop - half.height), Size(half.width * 2, half.height * 2))
@@ -142,11 +142,16 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper(), motion.look * ROOM * dp) * (1 - away)
+    val rise get() = max(motion.card.coerceAtLeast(0f) * upper(), changed) * (1 - away)
     private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
 
+    /** Whether there is another floor on top of that, and how much of it is there. */
+    var more by mutableStateOf(false)
+    var unfolded: () -> Float = { 0f }
+    private val changed get() = motion.look * (ROOM + MORE * unfolded()) * dp
+
     /** How far the whole scene moves up while the clock is being changed, so that it looks as it will afterwards. */
-    val lift get() = motion.look.coerceAtLeast(0f) * ROOM * dp * (1 - away) * stands()
+    val lift get() = changed.coerceAtLeast(0f) * (1 - away) * stands()
 
     /** How big what stands in the dock at [i] still is, while it makes way for changing the clock. */
     fun aside(i: Int) = 1 - smooth(i * .06f, .45f + i * .06f, motion.look)
@@ -176,3 +181,4 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
 /** A floor with one row on it. */
 const val ROOM = 86
+const val MORE = 68

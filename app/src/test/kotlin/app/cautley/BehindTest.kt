@@ -4,23 +4,28 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.math.roundToInt
 
 @Config(qualifiers = "en-rGB-w360dp-h780dp-mdpi")
 class BehindTest : Rig() {
@@ -41,12 +46,23 @@ class BehindTest : Rig() {
         rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))) }
     }
 
+    /** Every pixel between the dock and the words over the clock that is all in front, and all around it too: its edge is soft. */
+    private fun front(): List<Int> {
+        val mask = createBitmap(360, 780)
+        Canvas(mask).drawBitmap(pictures.day!!.front!!.shape, null, Size(360f, 780f).under(pictures.day!!.sharp!!.asAndroidBitmap()), Paint(Paint.FILTER_BITMAP_FLAG))
+        val full = IntArray(360 * 780).also { mask.getPixels(it, 0, 360, 0, 0, 360, 780) }.map { it ushr 24 == 255 }
+        return (360 * 265 until 360 * 584).filter { at -> listOf(-1, 0, 1, -360, 360).all { full[at + it] } }
+    }
+
+    /** Those that show something that stands out. */
+    private val shown = Wall.entries.filter { it.kind == Style.Subjects } + Wall.Sierra + Wall.Dune
+
     @Test
     fun `the clock goes behind what our own wallpapers show, and comes back`() {
         start()
         edit()
         tap("Fill")
-        for (wall in Wall.entries.filter { it.shaped }) {
+        for (wall in shown + Wall.Dunes + Wall.Sun) {
             hang(wall)
             changes()
             changes()
@@ -59,11 +75,11 @@ class BehindTest : Rig() {
         edit()
         for (wall in listOf(Wall.Horse, Wall.Redwoods, Wall.Dune, Wall.Cities)) {
             val photo = File(app.cacheDir, "${wall.name}.jpg")
-            photo.outputStream().use { wall.paint(app, false, 720, 1560).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            photo.outputStream().use { wall.paint(app, false, 720, 1560).compress(Bitmap.CompressFormat.JPEG, 90, it) }
             val before = pictures.day
             tap("Wallpaper")
             pick(photo)
-            wait { pictures.day !== before && pictures.day?.search == Search.Found }
+            wait { pictures.day !== before && pictures.day?.near != null }
             tap("Clock")
             tap("Fill")
             changes()
@@ -76,7 +92,7 @@ class BehindTest : Rig() {
         start()
         fun all() = look().run { IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) } }
         val none = mutableListOf<String>()
-        for (wall in Wall.entries.filter { it.shaped && it.photo != 0 }) {
+        for (wall in shown) {
             hang(wall)
             for (face in Face.entries - Face.Corner) {
                 choices.behind = false
@@ -94,24 +110,19 @@ class BehindTest : Rig() {
     @Test
     fun `nothing of the clock is to be seen through the subject`() {
         start()
-        hang(Wall.Horse)
-        val shape = pictures.day!!.subject!!
-        val mask = createBitmap(360, 780, Bitmap.Config.ALPHA_8)
-        val area = shape.on(360f, 780f, pictures.day!!.sharp!!.run { Size(width.toFloat(), height.toFloat()) })
-        Canvas(mask).drawBitmap(shape.shape, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
-        // Its edge is soft, so not all the way to there.
-        val subject = (361 until 360 * 585).filter { at -> listOf(-1, 0, 1, -360, 360).all { mask.getColor((at + it) % 360, (at + it) / 360).alpha() == 1f } }
-        /** How much of the subject changes with the colour of the clock. */
-        fun seen(): Int {
+        // All four figures go behind this one.
+        hang(Wall.Saguaro)
+        /** How much of this changes with the colour of the clock. */
+        fun seen(subject: Iterable<Int>): Int {
             val (one, other) = listOf(Tint.Plain, Tint.Four).map { choices.tint = it; settle(); clock() }
             return subject.count { one[it] != other[it] }
         }
         for (fill in Fill.entries) {
             choices.fill = fill
             choices.behind = false
-            if (fill != Fill.Window) wait { seen() > 1000 }
+            if (fill != Fill.Window) wait { seen(0 until 360 * 585) > 1000 }
             choices.behind = true
-            wait { seen() == 0 }
+            wait { pictures.day!!.front != null && front().let { it.size > 1000 && seen(it) == 0 } }
         }
     }
 
@@ -138,23 +149,86 @@ class BehindTest : Rig() {
         start()
         choices.behind = true
         val photo = File(app.cacheDir, "photo.jpg")
-        photo.outputStream().use { Wall.Dune.paint(app, false, 1080, 2340).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        photo.outputStream().use { Wall.Dune.paint(app, false, 1080, 2340).compress(Bitmap.CompressFormat.JPEG, 90, it) }
         runBlocking { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
-        wait { pictures.day!!.search == Search.Found }
-        val near = pictures.day!!.near!!.shape
+        wait { pictures.day!!.near != null }
+        val near = pictures.day!!.near!!
         val look = File(app.cacheDir, "look").apply { mkdirs() }
         runBlocking { pictures.save(look) }
         for (old in listOf(null, "", "0.1 0.2 0.8 0.9\nPNG")) {
-            if (old != null) File(look, "day.subject").writeText(old)
+            if (old != null) File(look, "day.near").writeText(old)
             hang(Wall.Horse)
-            wait { pictures.day!!.search == Search.Found }
-            assertNotNull(pictures.day!!.subject)
+            wait { pictures.day!!.near != null }
+            assertFalse(near.sameAs(pictures.day!!.near!!))
             runBlocking { pictures.wear(look) }
-            wait { pictures.day!!.search == Search.Found }
+            wait { pictures.day!!.near != null }
             // Not the horse.
-            assertNull(pictures.day!!.subject)
-            assertTrue(near.sameAs(pictures.day!!.near!!.shape))
+            assertTrue(near.sameAs(pictures.day!!.near!!))
         }
+    }
+
+    /** How many places there are to choose from, and which it is at. */
+    private fun dial(says: String) = find(says).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].let { it.steps + 2 to (it.current * (it.steps + 1)).roundToInt() }
+    private fun slide(says: String, to: Float) {
+        find(says).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+        settle()
+    }
+
+    @Test
+    fun `its place in the photo can be chosen, and each looks different`() {
+        start()
+        hang(Wall.Saguaro)
+        edit()
+        tap("Fill")
+        assertTrue(rule.onAllNodes(hasContentDescription("Depth")).fetchSemanticsNodes().isEmpty())
+        changes()
+        val (all, usual) = dial("Depth")
+        assertTrue("$all", all in 3..9 && usual in 1..<all)
+        var last: Pair<Int, IntArray>? = null
+        for (i in 0 until all) {
+            val before = pictures.day!!.front!!.than
+            slide("Depth", i / (all - 1f))
+            wait { dial("Depth").second == i && pictures.day!!.front!!.than != before }
+            rule.mainClock.advanceTimeBy(1000)
+            val (than, seen) = pictures.day!!.front!!.than to clock()
+            last?.let { (before, old) ->
+                assertTrue("The clock goes back from $before to $than", than < before)
+                assertTrue("$i looks like ${i - 1}", differ(old, seen) > 100)
+            }
+            last = than to seen
+        }
+        slide("Blur", 1f)
+        assertEquals(BLURS, choices.blur)
+        // A finger does the same.
+        find("Depth").performTouchInput { swipe(centerRight, centerLeft) }
+        wait { dial("Depth").second == 0 }
+        // What was chosen for one photo says nothing about the next.
+        tap("Wallpaper")
+        choose(Wall.Horse.says)
+        wait { pictures.wall(false) == Wall.Horse && choices.hides == .5f }
+        tap("Clock")
+        tap("Fill")
+        wait { choices.behind && rule.onAllNodes(hasContentDescription("Blur")).fetchSemanticsNodes().isNotEmpty() }
+        choose("Behind the subject")
+        wait { rule.onAllNodes(hasContentDescription("Blur")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun `what is behind the clock is blurred, and what is in front is not`() {
+        start()
+        hang(Wall.Saguaro)
+        choices.behind = true
+        wait { pictures.day!!.front != null }
+        rule.mainClock.advanceTimeBy(1000)
+        val sharp = clock()
+        val front = front()
+        choices.blur = BLURS
+        wait { pictures.day!!.front!!.far != null }
+        rule.mainClock.advanceTimeBy(1000)
+        val soft = clock()
+        assertTrue(front.size > 1000)
+        assertEquals(0, front.count { sharp[it] != soft[it] })
+        assertTrue(differ(sharp, soft) > 500)
     }
 
     /** It is grey, and a tap says why. */
@@ -181,21 +255,10 @@ class BehindTest : Rig() {
         tap("Clock")
         choices.face = Face.Corner
         tap("Fill")
-        grey("The subject is not near the clock")
+        grey("Try another layout for this photo")
         hang(Wall.Dusk)
         choices.face = Face.Line
         grey("No clear subject in this photo")
-        // A ball as wide as the screen.
-        val ball = File(app.cacheDir, "ball.png")
-        createBitmap(720, 1560).apply { eraseColor(Color.LTGRAY); Canvas(this).drawCircle(360f, 1120f, 440f, Paint().apply { color = Color.BLACK }) }.compress(Bitmap.CompressFormat.PNG, 100, ball.outputStream())
-        val before = pictures.day
-        tap("Wallpaper")
-        pick(ball)
-        wait { pictures.day !== before }
-        tap("Clock")
-        choices.face = Face.Dial
-        tap("Fill")
-        grey("The subject would hide the clock")
         hang(Wall.Horse)
         choices.face = Face.Stacked
         wait { find("Behind the subject").fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.StateDescription) == null && this[SemanticsProperties.Selected] } }

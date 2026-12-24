@@ -39,6 +39,12 @@ class Choices(context: Context) {
     var hue by Kept(prefs.getFloat("hue", 330f)) { prefs.edit { putFloat("hue", it) } }
         .by("hue") { it.toFloatOrNull()?.takeIf(Float::isFinite)?.mod(360f) }
     var behind by flag("behind", false)
+    /** How much of the clock what is in front of it may hide: from 0 to 1, with .5 as much as usual. */
+    var hides by Kept(prefs.getFloat("hides", .5f)) { prefs.edit { putFloat("hides", it) } }
+        .by("hides") { it.toFloatOrNull()?.takeIf { it in 0f..1f } }
+    /** How much what is behind it is blurred. */
+    var blur by Kept(prefs.getInt("blur", 0)) { prefs.edit { putInt("blur", it) } }
+        .by("blur") { it.toIntOrNull()?.takeIf { it in 0..BLURS } }
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }

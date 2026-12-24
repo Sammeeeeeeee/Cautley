@@ -282,6 +282,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val change = change(picture)
     val depth = depth(choices, picture, stage)
+    val out = shown(depth.out)
+    val unfolded = animateFloatAsState(if (stage.more) 1f else 0f, spring(.8f, 380f))
+    SideEffect { stage.unfolded = unfolded::value }
     LaunchedEffect(picture, choices.behind || motion.lookOpen, visit.arrivals) {
         if (choices.behind || motion.lookOpen) pictures.seek(night)
     }
@@ -289,7 +292,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     var painting by remember { mutableStateOf<Job?>(null) }
     var forNight by rememberSaveable { mutableStateOf(false) }
     val own = rememberLauncherForActivityResult(PickVisualMedia()) {
-        if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
+        if (it != null) scope.launch {
+            if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened")
+            else choices.hides = .5f
+        }
     }
     val files = rememberLookFiles(::tell)
     LaunchedEffect(motion.lookOpen) {
@@ -629,7 +635,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Box(
                 Modifier.fillMaxSize().seen(behind),
             ) {
-                Backdrop(picture, change, clockPalette, bare::value, stage, page)
+                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
                 Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                     AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
@@ -686,7 +692,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     painting?.cancel()
                     painting = scope.launch {
                         if (!pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt())) tell("This wallpaper can’t be opened")
-                        else if (it.kind == Style.Subjects) choices.behind = true
+                        else {
+                            choices.hides = .5f
+                            if (it.kind == Style.Subjects) choices.behind = true
+                        }
                     }
                 },
                 own = {
