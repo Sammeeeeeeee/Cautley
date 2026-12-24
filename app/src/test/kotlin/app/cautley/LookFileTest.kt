@@ -21,7 +21,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -315,7 +314,7 @@ class LookFileTest : Rig() {
     @Test
     fun `an update that was cut short loses nothing`() {
         start()
-        runBlocking { app.cautley.looks.save(null) }
+        done { app.cautley.looks.save(null) }
         val folder = all.single().folder
         val (old, new) = listOf(".old", ".new").map { File(folder.path + it) }
         folder.copyRecursively(new)
@@ -388,7 +387,7 @@ class LookFileTest : Rig() {
         choices.icons = mapOf(MAPS to Chosen("pack", "map"), CAMERA to Chosen("pack", "lens"))
         choices.elsewhere = listOf("app.maps", CLAUDE)
         // By the time it is hidden there are others in the dock.
-        runBlocking { own<Apps>("apps").run { for (other in all.filter { it.packageName != "app.maps" }) favourite(other) } }
+        done { own<Apps>("apps").run { for (other in all.filter { it.packageName != "app.maps" }) favourite(other) } }
         // The one app may be out of sight and still have drawn the icons.
         choices.listIcons = "app.maps"
         val events = hasText("Lunch with Alex", substring = true)
@@ -420,7 +419,7 @@ class LookFileTest : Rig() {
         val look = app.cautley.looks.all.last()
         fun said(what: ByteArray) = ZipInputStream(ByteArrayInputStream(what)).use { zip -> generateSequence { zip.nextEntry }.associate { it.name.substringAfterLast('/') to String(zip.readBytes()) } }
         val shared = said(out.toByteArray())
-        val whole = said(ByteArrayOutputStream().also { runBlocking { app.cautley.looks.pack(look, it, true) } }.toByteArray())
+        val whole = said(ByteArrayOutputStream().also { done { app.cautley.looks.pack(look, it, true) } }.toByteArray())
         assertEquals(whole.keys, shared.keys)
         assertEquals(listOf("choices", "widgets"), whole.filterValues { "app.maps" in it }.keys.sorted())
         val told = shared.getValue("choices").split('\u0000')
@@ -434,21 +433,21 @@ class LookFileTest : Rig() {
         start()
         val apps = own<Apps>("apps")
         val phone = apps.dock.first()
-        runBlocking { apps.favourite(phone) }
+        done { apps.favourite(phone) }
         settle()
         looks()
         look()
         press("Save this look")
         until { all.size == 1 }
         val looks = app.cautley.looks
-        fun out(whole: Boolean) = ByteArrayOutputStream().also { runBlocking { looks.pack(all.single(), it, whole) } }.toByteArray().let { file ->
+        fun out(whole: Boolean) = ByteArrayOutputStream().also { done { looks.pack(all.single(), it, whole) } }.toByteArray().let { file ->
             ZipInputStream(ByteArrayInputStream(file)).use { zip -> generateSequence { zip.nextEntry }.associate { it.name.substringAfterLast('/') to String(zip.readBytes()) } }
         }
-        runBlocking { apps.hide(apps.named.first { it !in apps.dock }, true) }
-        assertFalse("there is nothing about that one in it", runBlocking { looks.hides(all.single()) })
+        done { apps.hide(apps.named.first { it !in apps.dock }, true) }
+        assertFalse("there is nothing about that one in it", done { looks.hides(all.single()) })
         assertTrue("image" in out(false))
-        runBlocking { apps.hide(phone, true) }
-        assertTrue(runBlocking { looks.hides(all.single()) })
+        done { apps.hide(phone, true) }
+        assertTrue(done { looks.hides(all.single()) })
         assertTrue(out(true).run { "image" in this && phone.id in getValue("choices") })
         assertTrue(out(false).run { "image" !in this && values.none { phone.packageName in it } })
     }
@@ -562,12 +561,12 @@ class LookFileTest : Rig() {
 
         // A file that was cut short, and one that wants to be somewhere else.
         val looks = app.cautley.looks
-        val whole = ByteArrayOutputStream().also { runBlocking { looks.pack(looks.all.single(), it, true) } }.toByteArray()
+        val whole = ByteArrayOutputStream().also { done { looks.pack(looks.all.single(), it, true) } }.toByteArray()
         val before = looks.all.single().folder.listFiles()!!.associate { it.name to it.length() }
-        assertTrue(runCatching { runBlocking { looks.unpack(ByteArrayInputStream(whole.copyOf(whole.size / 2))) } }.isFailure)
+        assertTrue(runCatching { done { looks.unpack(ByteArrayInputStream(whole.copyOf(whole.size / 2))) } }.isFailure)
         val sly = zip("../sly" to "1", "looks/../../sly" to "1", "looks/1/../../../sly" to "1", "/sly" to "1")
         assertEquals("../sly", ZipInputStream(ByteArrayInputStream(sly)).nextEntry?.name)
-        assertTrue(runCatching { runBlocking { looks.unpack(ByteArrayInputStream(sly)) } }.isFailure)
+        assertTrue(runCatching { done { looks.unpack(ByteArrayInputStream(sly)) } }.isFailure)
         assertTrue(app.dataDir.parentFile!!.walk().none { it.name == "sly" })
         assertEquals(before, looks.all.single().folder.listFiles()!!.associate { it.name to it.length() })
         assertEquals(Face.Dial to Wall.Fuji, choices.face to pictures.wall(false))

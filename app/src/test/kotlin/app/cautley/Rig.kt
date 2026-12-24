@@ -50,7 +50,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
 import org.junit.Rule
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
@@ -187,6 +189,14 @@ abstract class Rig {
         }
     }
 
+    /** What [what] comes to. It may wait for something that ends on this very thread, so the thread is not held up. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    protected fun <T> done(what: suspend () -> T): T {
+        val job = MainScope().async { what() }
+        rule.waitUntil(60_000) { settle(); job.isCompleted }
+        return job.getCompleted()
+    }
+
     protected fun find(says: String): SemanticsNodeInteraction = rule.onNode(hasContentDescription(says))
     protected fun tap(says: String) {
         find(says).performClick()
@@ -226,7 +236,7 @@ abstract class Rig {
     }
 
     protected fun hang(wall: Wall, dark: Boolean = false) {
-        runBlocking { pictures.choose(wall, dark, 1080, 2340) }
+        done { pictures.choose(wall, dark, 1080, 2340) }
         settle()
     }
 

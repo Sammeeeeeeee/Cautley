@@ -2,7 +2,6 @@ package app.cautley
 
 import android.app.WallpaperManager
 import android.graphics.Rect
-import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -44,7 +43,7 @@ class RouteTest : Rig() {
         choices.seconds = seconds[i]
         choices.day = days[i]
         choices.behind = i % 3 > 0
-        runBlocking { pictures.choose(walls[i], false, 360, 780) }
+        done { pictures.choose(walls[i], false, 360, 780) }
     }
 
     /** Once everything has come to rest. */

@@ -22,7 +22,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,7 +175,7 @@ class AppLockTest : Rig() {
         start()
         val apps = own<Apps>("apps")
         fun list() = apps.all.map(App::packageName)
-        runBlocking { for (name in listOf("app.maps", "app.phone")) apps.hide(apps.all.first { it.packageName == name }, true) }
+        done { for (name in listOf("app.maps", "app.phone")) apps.hide(apps.all.first { it.packageName == name }, true) }
         // A new icon is another way in, and the old one goes. This one is there for good, beside the first.
         for (name in listOf("Maps", "Browser", "Phone")) install(name, 0, entry = "Dark")
         gone = setOf(ComponentName("app.maps", "app.maps.Main"), ComponentName("app.browser", "app.browser.Main"))
@@ -186,7 +185,7 @@ class AppLockTest : Rig() {
         assertEquals(setOf("app.maps/.Dark0", "app.phone/.Main0"), choices.hidden)
         // The same name for somebody else at work is not theirs.
         choices.hidden = setOf("app.camera/.Main10")
-        runBlocking { apps.refresh() }
+        done { apps.refresh() }
         assertTrue("app.camera" in list())
     }
 

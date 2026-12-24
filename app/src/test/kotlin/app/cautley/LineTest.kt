@@ -21,7 +21,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.robolectric.Robolectric
@@ -164,7 +163,7 @@ class LineTest : Rig() {
 
         // An app that is hidden is not given away.
         val apps = own<Apps>("apps")
-        rule.runOnUiThread { runBlocking { apps.hide(apps.named.first { it.name == "Maps" }, true) } }
+        done { apps.hide(apps.named.first { it.name == "Maps" }, true) }
         settle()
         rule.onNode(hasText("Your driver", true)).assertDoesNotExist()
         rule.onNode(hasText("Washing", true)).assertExists()

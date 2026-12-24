@@ -10,7 +10,6 @@ import android.view.ViewTreeObserver
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -123,7 +122,7 @@ class ThriftTest : Rig() {
         val photo = File(app.cacheDir, "photo.jpg")
         fun pick(wall: Wall) {
             photo.outputStream().use { wall.paint(app, false, 360, 780).compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            runBlocking { pictures.choose(Uri.fromFile(photo), false, 360, 780) }
+            done { pictures.choose(Uri.fromFile(photo), false, 360, 780) }
             repeat(5) { settle(); Thread.sleep(100) }
             assertNull(pictures.day!!.near)
         }
