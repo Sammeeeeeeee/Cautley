@@ -1,6 +1,8 @@
 package app.cautley
 
 import android.content.Intent
+import android.graphics.Rect as Frame
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +60,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class Held(val app: App, val shortcuts: List<Shortcut>, val archivable: Boolean)
+class Held(val app: App, val shortcuts: List<Shortcut>, val archivable: Boolean, val locked: Boolean?)
+
+private class Deed(val name: String, val sign: DrawScope.(Color) -> Unit, val act: () -> Unit)
 
 /** What can be done with the app being held: what it offers itself, then what Cautley does. The glass opens out of its icon. */
 @Composable
@@ -74,6 +78,22 @@ fun Menu(
     var swapping by remember(held) { mutableStateOf(false) }
     val app = held.app
     val pinned = app.id in choices.favourites
+    val deeds = buildList {
+        fun add(name: String, sign: DrawScope.(Color) -> Unit, act: () -> Unit) = add(Deed(name, sign) {
+            motion.moveMenu(false)
+            act()
+        })
+        add(Deed("Favourite", { star(it, pinned) }) { if (!pinned && apps.full) swapping = true else favourite(app, null) })
+        add("Icon", { icon(it) }) { change(app) }
+        if (held.locked != null && Build.VERSION.SDK_INT >= 37) add(if (held.locked) "Unlock" else "Lock", { lock(it, open = held.locked) }) { apps.lock(app, !held.locked) }
+        add("Hide", { eye(it, shut = true) }) { scope.launch { apps.hide(app, true) } }
+        add("Info", { info(it) }) { apps.details(app, Frame()) }
+        if (held.archivable && Build.VERSION.SDK_INT >= 35) add("Archive", { box(it) }) { apps.archive(app) }
+        if (apps.mayRemove(app)) add("Uninstall", { bin(it) }) {
+            context.go(Intent(Intent.ACTION_DELETE, "package:${app.packageName}".toUri()).putExtra(Intent.EXTRA_USER, app.info.user))
+        }
+    }
+    val across = if (deeds.size > 6) 4 else deeds.size
     if (motion.menuOpen) Box(Modifier.fillMaxSize().clickable(null, null) { motion.moveMenu(false) })
     Column(
         Modifier
@@ -89,7 +109,7 @@ fun Menu(
                 translationY = now.top - whole.top
                 alpha = smooth(.3f, .9f, motion.menu)
             }
-            .width(min(if (swapping) 224f else if (held.archivable) 340f else 316f, stage.size.width / stage.dp - 2 * SIDE).dp),
+            .width(min(if (swapping) 224f else if (across > 5) 340f else 316f, stage.size.width / stage.dp - 2 * SIDE).dp),
     ) {
         if (swapping) return@Column Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             apps.dock.forEach { old ->
@@ -109,29 +129,10 @@ fun Menu(
                 BasicText(shortcut.name, Modifier.padding(start = 14.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
             }
         }
-        Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 6.dp)) {
-            Act("Favourite", palette, { star(it, pinned) }) {
-                if (!pinned && apps.full) swapping = true else favourite(app, null)
-            }
-            Act("Icon", palette, { icon(it) }) {
-                motion.moveMenu(false)
-                change(app)
-            }
-            Act("Hide", palette, { eye(it, shut = true) }) {
-                motion.moveMenu(false)
-                scope.launch { apps.hide(app, true) }
-            }
-            Act("Info", palette, { info(it) }) {
-                motion.moveMenu(false)
-                apps.details(app, android.graphics.Rect())
-            }
-            if (held.archivable && android.os.Build.VERSION.SDK_INT >= 35) Act("Archive", palette, { box(it) }) {
-                motion.moveMenu(false)
-                apps.archive(app)
-            }
-            if (apps.mayRemove(app)) Act("Uninstall", palette, { bin(it) }) {
-                motion.moveMenu(false)
-                context.go(Intent(Intent.ACTION_DELETE, "package:${app.packageName}".toUri()).putExtra(Intent.EXTRA_USER, app.info.user))
+        deeds.chunked(across).forEach { some ->
+            Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 6.dp)) {
+                some.forEach { Act(it.name, palette, it.sign, it.act) }
+                repeat(across - some.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -185,6 +186,19 @@ fun DrawScope.eye(colour: Color, shut: Boolean) {
     }, colour, style = Stroke(line, join = StrokeJoin.Round))
     drawCircle(colour, wide * .13f)
     if (shut) drawLine(colour, Offset(wide * .16f, wide * .14f), Offset(wide * .84f, wide * .86f), line, StrokeCap.Round)
+}
+
+/** What a tap will make of it. */
+private fun DrawScope.lock(colour: Color, open: Boolean) {
+    val wide = size.width
+    val line = wide * LINE
+    drawRoundRect(colour, Offset(wide * .16f, wide * .44f), Size(wide * .68f, wide * .47f), CornerRadius(wide * .13f), style = Stroke(line))
+    drawPath(Path().apply {
+        moveTo(wide * .3f, wide * .44f)
+        lineTo(wide * .3f, wide * .29f)
+        arcTo(Rect(wide * .3f, wide * .09f, wide * .7f, wide * .49f), 180f, if (open) 150f else 180f, false)
+        if (!open) lineTo(wide * .7f, wide * .44f)
+    }, colour, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 private fun DrawScope.box(colour: Color) {

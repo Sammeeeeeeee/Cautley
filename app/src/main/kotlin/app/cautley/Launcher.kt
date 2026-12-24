@@ -230,9 +230,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 scope.launch {
                     val offers = apps.shortcuts(app)
                     val archivable = apps.mayArchive(app)
+                    val locked = apps.locked(app)
                     // By now it may be on its way along the dock instead.
                     if (carry.app != null) return@launch
-                    held = Held(app, offers, archivable)
+                    held = Held(app, offers, archivable, locked)
                     stage.held = from
                     motion.moveMenu(true)
                 }
