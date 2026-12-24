@@ -142,6 +142,7 @@ class LookFileTest : Rig() {
         assertTrue(choices.widgets.isEmpty())
         looks()
         tap("Night")
+        press("Switch without saving")
         until { !says("Add from a file") }
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
@@ -166,6 +167,7 @@ class LookFileTest : Rig() {
         assertArrayEquals(image, added.image.readBytes())
         assertEquals("only added", Face.Words to Wall.Silk, choices.face to pictures.wall(false))
         tap("Night")
+        press("Switch without saving")
         until { !says("Add from a file") }
         allow()
         assertEquals(first, settingsAre())
@@ -189,6 +191,40 @@ class LookFileTest : Rig() {
     }
 
     @Test
+    fun `what is not in a look yet can be saved first`() {
+        start()
+        hang(Wall.Fuji)
+        choices.face = Face.Dial
+        looks()
+        look()
+        press("Save this look")
+        until { app.cautley.looks.all.size == 1 }
+        // Nothing would be lost, so nothing is asked.
+        tap("Look 1")
+        until { !says("Add from a file") }
+
+        choices.face = Face.Words
+        looks()
+        tap("Look 1")
+        shot("not saved")
+        assertEquals("only asks", Face.Words, choices.face)
+        look()
+        press("Save it, then switch")
+        until { !says("Add from a file") }
+        assertEquals(Face.Dial to 2, choices.face to app.cautley.looks.all.size)
+        choices.hidden = setOf(CAMERA)
+        looks()
+        tap("Look 2")
+        until { !says("Add from a file") }
+        assertEquals(Face.Words, choices.face)
+
+        hang(Wall.Silk)
+        looks()
+        tap("Look 2")
+        assertTrue("another wallpaper is not in there", says("Switch without saving"))
+    }
+
+    @Test
     fun `looks and backups from before still work`() {
         start()
         hang(Wall.Fuji)
@@ -204,11 +240,13 @@ class LookFileTest : Rig() {
         assertEquals(listOf("Dawn", "Look 1"), app.cautley.looks.all.map(Look::name))
         shot("from before")
         tap("Dawn")
+        press("Switch without saving")
         until { choices.face == Face.Words }
         assertEquals("it says nothing about widgets", here, choices.widgets)
         until { !says("Add from a file") }
         looks()
         tap("Look 1")
+        press("Switch without saving")
         until { choices.face == Face.Dial }
         assertEquals(listOf(CLAUDE) to false, choices.elsewhere to choices.others)
     }

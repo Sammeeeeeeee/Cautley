@@ -71,8 +71,7 @@ class Looks(private val app: Cautley) {
             app.pictures.save(folder)
             File(folder, "image").outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
-            val manager = AppWidgetManager.getInstance(app)
-            File(folder, "widgets").writeText(app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }.joinToString("\n"))
+            File(folder, "widgets").writeText(widgets().joinToString("\n"))
             // Without a name it was never finished.
             File(folder, NAME).writeText(name)
         }.isSuccess
@@ -82,10 +81,26 @@ class Looks(private val app: Cautley) {
         true
     } }
 
+    private fun widgets() = AppWidgetManager.getInstance(app).let { manager ->
+        app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }
+    }
+    private fun said(look: Look) = File(look.folder, CHOICES).readText().split('\u0000').associate { it.substringBefore('=') to it.substringAfter('=') }
+
+    /** Whether a look has all that another one would replace. Apps that came to the dock by themselves are no loss. */
+    suspend fun saved() = turn.withLock { withContext(Dispatchers.IO) {
+        fun own(dock: String?) = dock.orEmpty().lines().filter { it in app.choices.favourites }
+        fun kinds(widgets: List<String>) = widgets.filter(String::isNotEmpty).map { it.substringBeforeLast(' ') }
+        all.any { look -> runCatching {
+            val said = said(look)
+            (app.choices.keys - OWN - STAYS).all { said[it] == app.choices[it] } && own(said[DOCK]) == own(prefs.getString(DOCK, null)) &&
+                look.widgets?.lines()?.let(::kinds) == kinds(widgets()) && app.pictures.hangs(look.folder)
+        }.getOrDefault(false) }
+    } }
+
     /** Widgets that are not on this phone yet are left out: only the home screen can ask for them. */
     suspend fun wear(look: Look) = turn.withLock {
         app.pictures.wear(look.folder)
-        val said = withContext(Dispatchers.IO) { File(look.folder, CHOICES).readText().split('\u0000').map { it.substringBefore('=') to it.substringAfter('=') } }
+        val said = withContext(Dispatchers.IO) { said(look) }
         withContext(Dispatchers.Main) {
             for ((key, value) in said) when (key) {
                 DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
@@ -229,6 +244,8 @@ class Looks(private val app: Cautley) {
         private val OWN = setOf("guided", "widgets", "others")
         /** Which app is where in the dock. */
         private const val DOCK = "top"
+        /** What a look only adds to. */
+        private val STAYS = setOf("hidden", "blinds")
         /** What other apps may change one by one. */
         private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "seconds", "day", "events", "alarm", "counts", "shade")
     }

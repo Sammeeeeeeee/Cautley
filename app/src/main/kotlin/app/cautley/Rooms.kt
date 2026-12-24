@@ -222,7 +222,22 @@ fun LookRoom(
             busy = false
         }
     }
+    /** The one to change to, once it is clear what becomes of what is here now. */
+    var asked by remember { mutableStateOf<Look?>(null) }
+    suspend fun wear(look: Look) {
+        looks.wear(look)
+        leave()
+        look.widgets?.let(widgets::bring)
+        widgets.sweep()
+    }
     LaunchedEffect(Unit) { files.said = "" }
+    asked?.let { look ->
+        Column(Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp)) {
+            BasicText("${look.name.ifBlank { "This look" }} replaces your current setup, which isn’t saved", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Body.copy(color = palette.quiet))
+            Line("Save it, then switch", palette) { once { if (looks.save(photo())) wear(look) else files.said = "Your setup can’t be saved" } }
+            Line("Switch without saving", palette) { once { wear(look) } }
+        }
+    }
     if (files.said.isNotEmpty()) BasicText(files.said, Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, Body.copy(color = palette.quiet))
     LazyVerticalGrid(
         GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
@@ -232,12 +247,7 @@ fun LookRoom(
             val image by produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
             Column(Modifier.animateItem()) {
                 Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
-                    once {
-                        looks.wear(look)
-                        leave()
-                        look.widgets?.let(widgets::bring)
-                        widgets.sweep()
-                    }
+                    once { if (looks.saved()) wear(look) else asked = look }
                 }) { image?.let { cover(it, size) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Canvas(Modifier.offset(x = (-14).dp).size(48.dp).semantics { contentDescription = "Save ${look.name} to a file" }.clickable(null, null, !files.busy) { files.save(look) }.padding(14.dp)) { tray(palette.quiet) }
@@ -245,7 +255,11 @@ fun LookRoom(
                         look.name, { look.name = it }, Modifier.weight(1f).semantics { contentDescription = "Name" },
                         textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
                     )
-                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { looks.remove(look); widgets.sweep() }) { cross(palette.quiet) }
+                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) {
+                        looks.remove(look)
+                        widgets.sweep()
+                        if (asked == look) asked = null
+                    }) { cross(palette.quiet) }
                 }
                 DisposableEffect(look) {
                     val was = look.name

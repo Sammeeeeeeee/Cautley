@@ -229,12 +229,21 @@ class Pictures(private val context: Context) {
         File(folder, WALLS).writeText("${daily?.name}\n${nightly?.name}")
     } }
 
+    /** Which wallpapers are not the same here as in [folder]. */
+    private fun others(folder: File) = NAMES.filter { name ->
+        val (here, there) = file(name) to File(folder, file(name).name)
+        (name == "night" || File(folder, file("day").name).exists()) && !(there.length() == here.length() && (!there.exists() || there.readBytes().contentEquals(here.readBytes())))
+    }
+
+    /** Whether [folder] has what hangs now. The phone's own wallpaper cannot be compared, so it counts as the same. */
+    fun hangs(folder: File) = others(folder).none { it != "day" || file(it).exists() }
+
     /** Hangs what was saved in [folder]. Where there was nothing of ours for the day, that stays as it is. */
     suspend fun wear(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
         fun of(name: String) = File(folder, file(name).name)
         val days = of("day").exists()
         // A routine may ask for the same again and again. What hangs already is not hung again.
-        val names = NAMES.filter { (it == "night" || days) && !(of(it).length() == file(it).length() && (!of(it).exists() || of(it).readBytes().contentEquals(file(it).readBytes()))) }
+        val names = others(folder)
         val new = names.filter { of(it).exists() }.associateWith { name ->
             val fresh = File(context.filesDir, "$name.new")
             of(name).copyTo(fresh, true)
