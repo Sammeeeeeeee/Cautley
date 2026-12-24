@@ -16,6 +16,12 @@ class Choices(context: Context) {
     /** To what can be said in a word, by name. */
     private val ways = HashMap<String, Way>()
 
+    init {
+        if ("guided" !in prefs) prefs.edit { putBoolean("guided", prefs.all.isNotEmpty()) }
+    }
+
+    /** Whether they know their way about. Whoever has used the launcher before does. */
+    var guided by flag("guided")
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")

@@ -80,7 +80,7 @@ enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Gestures, Acce
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -168,7 +168,7 @@ fun Settings(
                     Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
-                    Room.Gestures -> GestureRoom(palette, ::back)
+                    Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
