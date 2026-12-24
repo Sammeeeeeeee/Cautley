@@ -1,6 +1,7 @@
 **New**
 - **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back. If your current setup isn't saved, you can save it first
 - **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file". If you share it, you can leave out your hidden apps
+- **Update a look:** change something, then tap a look. You can now update the one you were using, and routines that use it still work. It has a coloured outline
 - **Undo:** removed a look or a widget by mistake? Tap "Undo"
 - **Routines lose nothing:** when a routine switches looks and your setup isn't saved, it's kept as a look called "Before"
 - **Paused apps fade:** when Focus mode or an app timer pauses an app, its icon fades

@@ -65,6 +65,11 @@ class Looks(private val app: Cautley) {
         val old = File(app.noBackupFilesDir, "looks")
         for (look in old.listFiles().orEmpty()) look.renameTo(File(place.apply { mkdirs() }, look.name))
         old.delete()
+        // What is left of an update that was cut short.
+        for (left in place.listFiles().orEmpty()) {
+            if (left.name.endsWith(OLD)) left.renameTo(File(place, left.name.removeSuffix(OLD)))
+            if (left.name.endsWith(OLD) || left.name.endsWith(NEW)) left.deleteRecursively()
+        }
     }
     private val prefs = app.getSharedPreferences("home", Context.MODE_PRIVATE)
     private val turn = Mutex()
@@ -73,28 +78,54 @@ class Looks(private val app: Cautley) {
     private val gone: MutableSet<String> = ConcurrentHashMap.newKeySet()
     var all by mutableStateOf(kept())
         private set
-    private fun kept() = place.listFiles().orEmpty().filter { it.name !in gone && File(it, NAME).exists() }.sortedBy { it.name.toLongOrNull() ?: 0 }.map { Look(it, File(it, NAME).readText()) }
+    private fun kept() = place.listFiles().orEmpty().filter { it.name.toLongOrNull() != null && it.name !in gone && File(it, NAME).exists() }.sortedBy { it.name.toLong() }.map { Look(it, File(it, NAME).readText()) }
 
     private fun fresh() = generateSequence(all.size + 1) { it + 1 }.map { "Look $it" }.first { new -> all.none { it.name == new } }
 
+    /** The one that was put on last, by its number. It may have been changed since. */
+    private var last by mutableStateOf(prefs.getString(LAST, null))
+    val worn get() = all.find { it.id == last }
+    private fun wears(id: String?) {
+        last = id
+        prefs.edit { putString(LAST, id) }
+    }
+
     /** Keeps everything as it is now, which looks like [image]. If nobody is there to ask or to see it, it is only kept [forNow]. */
     suspend fun save(image: Bitmap?, forNow: Boolean = false) = turn.withLock { withContext(Dispatchers.IO) {
-        val folder = generateSequence(System.currentTimeMillis()) { it + 1 }.map { File(place, "$it") }.first { !it.exists() }.apply { mkdirs() }
+        val folder = generateSequence(System.currentTimeMillis()) { it + 1 }.map { File(place, "$it") }.first { !it.exists() }
         val name = if (forNow) BEFORE else fresh()
-        val done = runCatching {
-            app.pictures.save(folder)
-            if (image != null) File(folder, Look.IMAGE).outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            if (forNow) File(folder, FOR_NOW).createNewFile()
-            File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
-            File(folder, Look.WIDGETS).writeText(widgets().joinToString("\n"))
-            // Without a name it was never finished.
-            File(folder, NAME).writeText(name)
-        }.isSuccess
-        if (!done) return@withContext false.also { folder.deleteRecursively() }
+        if (!write(folder, image, name, forNow)) return@withContext false
         all += Look(folder, name)
+        if (!forNow) wears(folder.name)
         publish()
         true
     } }
+
+    /** Makes a [look] what is here now. Its number stays, so whatever asks for it gets that from now on. */
+    suspend fun update(look: Look, image: Bitmap?) = turn.withLock { withContext(Dispatchers.IO) {
+        val (new, old) = listOf(NEW, OLD).map { File(place, look.id + it).apply { deleteRecursively() } }
+        if (!write(new, image, look.name.trim())) return@withContext false
+        if (!look.folder.renameTo(old) || !new.renameTo(look.folder)) {
+            old.renameTo(look.folder)
+            new.deleteRecursively()
+            return@withContext false
+        }
+        old.deleteRecursively()
+        all = all.map { if (it.id == look.id) Look(it.folder, it.name) else it }
+        wears(look.id)
+        true
+    } }
+
+    private suspend fun write(folder: File, image: Bitmap?, name: String, forNow: Boolean = false) = runCatching {
+        folder.mkdirs()
+        app.pictures.save(folder)
+        if (image != null) File(folder, Look.IMAGE).outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        if (forNow) File(folder, FOR_NOW).createNewFile()
+        File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
+        File(folder, Look.WIDGETS).writeText(widgets().joinToString("\n"))
+        // Without a name it was never finished.
+        File(folder, NAME).writeText(name)
+    }.onFailure { folder.deleteRecursively() }.isSuccess
 
     private fun widgets() = AppWidgetManager.getInstance(app).let { manager ->
         app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }
@@ -126,6 +157,7 @@ class Looks(private val app: Cautley) {
                 !in OWN -> app.choices[key] = value
             }
             look.widgets?.let(::dress)
+            wears(look.id)
             settled()
         }
     }
@@ -190,6 +222,7 @@ class Looks(private val app: Cautley) {
             check(new.isNotEmpty())
             place.mkdirs()
             gone -= new.keys
+            if (last in new) wears(null)
             for ((id, look) in new) {
                 if (!File(look, NAME).exists()) File(look, NAME).writeText(fresh())
                 File(place, id).let {
@@ -220,6 +253,7 @@ class Looks(private val app: Cautley) {
                 publish()
             }
         }) {
+            if (last == look.id) wears(null)
             app.work.launch { turn.withLock { if (gone.remove(look.id)) look.folder.deleteRecursively() } }
             then()
         }
@@ -287,6 +321,9 @@ class Looks(private val app: Cautley) {
         private const val CHOICES = "choices"
         private const val BEFORE = "Before"
         private const val FOR_NOW = "fornow"
+        private const val LAST = "look"
+        private const val OLD = ".old"
+        private const val NEW = ".new"
         private const val HOME = "home"
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
