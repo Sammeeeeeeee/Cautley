@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, and behind a photo nobody has seen before.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, and behind a photo nobody has seen before.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -43,7 +43,7 @@ sleep 15
 echo "== boxes: $(adb shell settings get global hide_error_dialogs) $(adb shell dumpsys window windows | grep -o 'Application Not Responding: [a-z.]*' | sort -u | tr '\n' ' ')"
 adb install -g "$1" || exit 1
 open; sleep 6
-keep others=true guided=true
+keep others=true guided=true asked=true
 open; sleep 5
 adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 6
 echo "== the last one"; adb shell cat $prefs; adb shell ls "$files"
@@ -57,6 +57,9 @@ adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
+# What Android does not allow yet is asked once.
+keep asked=; stays setup
+keep asked=true
 
 # Saving its battery it draws in another way. Android only does so off the charger.
 adb shell dumpsys battery unplug; adb shell cmd power set-mode 1; sleep 2

@@ -339,7 +339,7 @@ class Looks(private val app: Cautley) {
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
         /** What a look does not decide. Widgets have a list of their own. */
-        private val OWN = setOf("guided", "widgets", "lost", "others")
+        private val OWN = setOf("guided", "asked", "widgets", "lost", "others")
         /** Which app is where in the dock. */
         private const val DOCK = "top"
         /** Which of it are lists of apps. */

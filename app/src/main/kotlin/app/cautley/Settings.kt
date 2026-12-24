@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -219,14 +220,21 @@ fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() 
 }
 
 /** Something Android only lets the person allow. */
-class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
+class Grant(
+    val name: String, val given: Boolean,
+    /** What the name does not say. */
+    val about: String? = null,
+    /** Whether Android may keep it from an app that came from a file. */
+    val guarded: Boolean = false,
+    val ask: () -> Unit,
+)
 
 class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val lock: Grant, val files: Grant?) {
     val all get() = listOfNotNull(home, usage, notices, calendar, tasks, lock, files)
 }
 
 @Composable
-private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visits: Int): Grants {
+fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visits: Int): Grants {
     val context = LocalContext.current
     // Android asks in front of the launcher, which then never counts as having been away.
     var asked by remember { mutableIntStateOf(0) }
@@ -244,6 +252,7 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     val isHome = remember(visits, asked) { roles.isRoleHeld(RoleManager.ROLE_HOME) }
     val mayRead = remember(visits, asked) { context.may(Manifest.permission.READ_CALENDAR) }
+    val mayLock = remember(visits, asked, Lock.allowed) { Lock.allowed(context) }
     val lists = remember(visits, asked) { Tasks.here(context).associateWith { context.may(it.leave) } }
     // Only a wallpaper set in Android needs this. One chosen here is ours to read, and Muzei shows its own to anyone.
     val foreign = !pictures.muzei && pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
@@ -251,17 +260,20 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
         Grant("Home app", isHome) {
             if (isHome) context.go(Intent(Settings.ACTION_HOME_SETTINGS)) else role.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
         },
-        Grant("Most used apps", apps.usageAllowed) {
+        Grant("Most used apps", apps.usageAllowed, guarded = Build.VERSION.SDK_INT >= 35) {
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
-        Grant("Notifications", music.allowed, context::askForNotices),
+        Grant(
+            "Notifications", music.allowed,
+            if (Live.there) "For badges, the player and Live Updates. Cautley reads their text." else "For badges and the player.", true, context::askForNotices,
+        ),
         Grant("Calendar events", mayRead) {
             if (mayRead) context.details() else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
         if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
             if (true in lists.values) context.details() else tasks.launch(lists.keys.map(Tasks::leave).toTypedArray())
         },
-        Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        Grant("Double tap to lock", mayLock, guarded = true) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         },
@@ -270,7 +282,7 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
 
 private fun Context.own(page: String) = Intent(page, "package:$packageName".toUri())
 /** Where a permission can be given or taken back by hand. */
-private fun Context.details() = go(own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS))
+fun Context.details() = go(own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS))
 
 /** Large words need the whole width. */
 @Composable

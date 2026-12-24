@@ -230,7 +230,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         lesson = what
         if (what == null) choices.guided = true
     }
-    LaunchedEffect(visit.isHome) { if (visit.isHome && lesson == null && !choices.guided && context.canSwipe()) teach(Lesson.Search) }
+    LaunchedEffect(visit.isHome, choices.asked) { if (visit.isHome && choices.asked && lesson == null && !choices.guided && context.canSwipe()) teach(Lesson.Search) }
 
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
@@ -378,7 +378,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         motion.arrive()
     }
     LaunchedEffect(visit.calls) {
-        if (visit.calls == 0) return@LaunchedEffect
+        if (visit.calls == 0 || visit.isHome && !choices.asked) return@LaunchedEffect
         // Coming home from an app must not show the list it was opened from on the way.
         if (visit.kept && abs(visit.called - visit.since) < 400) {
             clear()
@@ -754,6 +754,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveSettings(false)
             motion.moveLook(true)
         }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
+        Setup(apps, choices, pictures, music, visit, colours.page)
         Told(told, stage, colours.page)
         Grow(opening, grown::value, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }

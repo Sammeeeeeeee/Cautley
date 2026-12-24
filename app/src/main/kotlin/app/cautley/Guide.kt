@@ -151,4 +151,4 @@ fun Guide(lesson: Lesson, stage: Stage, rows: Int, typed: Boolean, touched: Bool
     }
 }
 
-private val DARK = Color(0xFF17171B)
+val DARK = Color(0xFF17171B)
