@@ -1,4 +1,4 @@
 <resources>
-    <string name="lock">Locks the phone when you double tap the home screen. If you turn on Privacy display in Cautley, sees which app is open and turns it on for hidden and locked apps.</string>
+    <string name="lock">Locks the phone when you double tap the home screen.</string>
     <string name="next">Next wallpaper</string>
 </resources>

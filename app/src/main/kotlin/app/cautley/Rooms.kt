@@ -268,26 +268,26 @@ private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawS
     inset((size.width - wide) / 2, 0f) {
         val shape = Path().apply { addRoundRect(RoundRect(size.toRect().deflate(1.5f * density), CornerRadius(wide * .23f))) }
         drawPath(shape, palette.text.copy(alpha = .05f))
-        clipPath(shape) { screen() }
+        clipPath(shape) { inset(3 * density) { screen() } }
         drawPath(shape, lerp(palette.ground, palette.text, .16f), style = Stroke(3 * density))
     }
 }
 
 /** What is hidden or locked. */
-private val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
+val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
 
 /** Not every phone can lock apps yet. */
 val Apps.kept get() = if (locks.isEmpty()) "Hidden apps" else "Hidden and locked apps"
 
 /** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
-fun HiddenRoom(apps: Apps, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
-    Blinds(choices.blinds)
+fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
     val first = remember { apps.away }
     val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
+    Blinds(choices.blinds && shown.any { it.id in apps.away })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
-        if (grants.blinds != null) item("blinds") {
-            Switch("Privacy display", choices.blinds, grants.blinds, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
+        if (Blinds.there) item("blinds") {
+            Switch("Privacy display", choices.blinds, null, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
         }
         items(shown, key = { it.id }) { Keep(it, apps, palette, Modifier.animateItem().clickable(null, null) { open(it) }) }
         item("add") {
@@ -305,11 +305,11 @@ fun HiddenRoom(apps: Apps, choices: Choices, grants: Grants, palette: Palette, b
 /** Every other app, to hide or lock. */
 @Composable
 fun ChoiceRoom(apps: Apps, choices: Choices, palette: Palette) = Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-    Blinds(choices.blinds)
     val query = rememberTextFieldState()
     val typed = query.text.toString()
     val first = remember { apps.away }
     val shown = remember(apps.hidden, apps.all, typed) { search(apps.named.filter { it.id !in first }, typed) }
+    Blinds(choices.blinds && shown.any { it.id in apps.away })
     Seek("Search apps", query, palette) { magnifier(center.x, center.y, 26 * density, palette.text) }
     if (shown.isEmpty()) return@Column Empty(palette)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {

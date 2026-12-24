@@ -37,7 +37,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /** All of it goes into one file, and comes back out of it. */
-@Config(shadows = [BackupTest.Host::class])
+@Config(shadows = [BackupTest.Host::class, RouteTest.Phone::class])
 class BackupTest : Rig() {
     @Implements(AppWidgetHost::class)
     class Host : ShadowAppWidgetHost() {

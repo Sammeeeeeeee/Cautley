@@ -5,16 +5,11 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
-import android.graphics.PixelFormat
-import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,72 +86,23 @@ class Notices : NotificationListenerService() {
     }
 }
 
-/** The one way to turn the screen off that still lets a fingerprint turn it back on. It only watches which app is open if Privacy display is on. */
+/** The one way to turn the screen off that still lets a fingerprint turn it back on. It watches nothing. */
 class Lock : AccessibilityService() {
-    private var front = ""
-    private var blind: View? = null
-
     override fun onServiceConnected() {
         running = this
-        look()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         running = null
-        cover(false)
         return super.onUnbind(intent)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val name = event?.packageName?.toString() ?: return
-        // The keyboard and the notifications only come up over an app.
-        if (Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty().startsWith("$name/")) return
-        if (name != packageName && launcher.getActivityList(name, Process.myUserHandle()).isEmpty()) return
-        front = name
-        look()
-    }
-
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
-
-    private val launcher by lazy { getSystemService(LauncherApps::class.java) }
-
-    private fun look() {
-        val choices = Choices(this)
-        val watch = Blinds.there && choices.blinds
-        if (!watch) front = ""
-        val events = if (watch) AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED else 0
-        serviceInfo?.takeIf { it.eventTypes != events }?.let { serviceInfo = it.apply { eventTypes = events } }
-        cover(watch && (pages > 0 || choices.hidden.any { it.startsWith("$front/") } || launcher.locked(front) == true))
-    }
-
-    private fun cover(on: Boolean) {
-        if (on == (blind != null)) return
-        val windows = getSystemService(WindowManager::class.java)
-        blind?.let {
-            Blinds.up(it)
-            windows.removeView(it)
-        }
-        blind = if (!on) null else object : View(this) {
-            override fun onSizeChanged(wide: Int, tall: Int, was: Int, high: Int) = Blinds.down(this)
-        }.also {
-            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            windows.addView(it, WindowManager.LayoutParams(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
-                fitInsetsTypes = 0
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            })
-        }
-    }
 
     companion object {
         private var running by mutableStateOf<Lock?>(null)
         val allowed get() = running != null
         fun now() = running?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
-
-        /** How much there is in Cautley itself that Privacy display is for. */
-        var pages = 0
-            set(value) {
-                field = value
-                running?.look()
-            }
     }
 }

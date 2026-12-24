@@ -5,29 +5,36 @@ import android.content.pm.LauncherApps
 import android.os.Build
 import android.os.Process
 import android.view.View
-import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
-import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
-/** Samsung's Privacy display is on for as long as something private is on the screen, and no longer. */
-@Config(sdk = [37], shadows = [BlindsTest.Galaxy::class])
+/** Samsung's Privacy display is on for as long as the launcher shows something hidden or locked, and no longer. */
+// There is only one [Blinds]. Among other tests it may be there before its shadow is, so this one gets a phone to itself.
+@Config(sdk = [37], shadows = [BlindsTest.Galaxy::class], instrumentedPackages = ["app.cautley", "app.cautley.blinds"])
 class BlindsTest : Rig() {
     @Implements(Blinds::class)
     class Galaxy {
@@ -35,12 +42,12 @@ class BlindsTest : Rig() {
         fun getThere() = there
 
         @Implementation
-        fun down(view: View) {
-            shut = view.width > 0
+        fun shut(view: View, size: IntSize) {
+            shut = size.width > 0
         }
 
         @Implementation
-        fun up(view: View) {
+        fun open(view: View) {
             shut = false
         }
     }
@@ -49,8 +56,18 @@ class BlindsTest : Rig() {
         there = true
         shut = false
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT_FULL", Build.VERSION_CODES_FULL.CINNAMON_BUN_2)
-        val info = ApplicationInfo().apply { packageName = "app.browser"; isAppLockSupported = true; isAppLockEnabled = true }
-        shadowOf(app.getSystemService(LauncherApps::class.java)).addApplicationInfo(Process.myUserHandle(), "app.browser", info)
+    }
+
+    private fun lock(name: String) {
+        val info = ApplicationInfo().apply { packageName = name; isAppLockSupported = true; isAppLockEnabled = true }
+        shadowOf(app.getSystemService(LauncherApps::class.java)).addApplicationInfo(Process.myUserHandle(), name, info)
+    }
+
+    private fun leave() = rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+
+    private fun comeBack() {
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settle()
     }
 
     private fun settings() {
@@ -68,59 +85,62 @@ class BlindsTest : Rig() {
         settle()
     }
 
-    private val service by lazy { Robolectric.setupService(Lock::class.java) }
-
-    private fun allow() {
-        ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
-        settle()
-    }
-
-    private fun shows(name: String) {
-        service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply { packageName = name })
-        settle()
-    }
-
-    @After
-    fun end() {
-        if (there) service.onUnbind(null)
-    }
-
     @Test
-    fun `it is on for as long as a hidden or locked app is open`() {
+    fun `it is on while a locked app is in the dock`() {
+        lock("app.browser")
         start()
-        choices.hidden = setOf("app.maps/.Main0")
-        allow()
-        shows("app.browser")
+        assertTrue(own<Apps>("apps").dock.any { it.name == "Browser" })
         assertFalse("not before it is asked for", shut)
         choices.blinds = true
-        shows("app.browser")
-        assertTrue("locked", shut)
-        shows("com.android.systemui")
-        assertTrue("the notifications are not another app", shut)
-        shows("app.camera")
-        assertFalse(shut)
-        shows("app.maps")
-        assertTrue("hidden", shut)
-        shows(app.packageName)
-        assertFalse(shut)
-    }
-
-    @Test
-    fun `and for as long as they are listed`() {
-        start()
+        settle()
+        assertTrue(shut)
+        leave()
+        assertFalse("never in an app", shut)
+        comeBack()
+        assertTrue(shut)
         settings()
-        press("Hidden and locked apps")
-        press("Privacy display")
-        assertFalse("not until Android allows it", shut)
-        allow()
-        assertTrue(shut)
-        shot("privacy")
-        press("Add apps")
-        assertTrue(shut)
-        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertFalse("no app to open here", shut)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `or in the list, if that is what the search finds`() {
+        start()
+        val rare = own<Apps>("apps").run { all.first { it !in dock } }
+        lock(rare.packageName)
+        leave()
+        comeBack()
+        choices.blinds = true
         settle()
-        assertFalse("in another app", shut)
-        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertFalse("not in the dock", shut)
+        rule.onNode(SemanticsMatcher("home") { node -> node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label == "App list" } })
+            .performCustomAccessibilityActionWithLabel("App list")
+        settle()
+        assertTrue(shut)
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextInput(own<Apps>("apps").dock[0].name)
+        settle()
+        assertFalse(shut)
+        field.performTextClearance()
+        settle()
+        assertTrue(shut)
+    }
+
+    @Test
+    fun `or on the page of hidden and locked apps`() {
+        start()
+        choices.hidden = setOf(own<Apps>("apps").all[0].id)
+        leave()
+        comeBack()
+        settings()
+        press("Hidden apps")
+        assertFalse(shut)
+        press("Privacy display")
+        shot("privacy")
+        assertTrue(shut)
+        press("Add apps")
+        assertFalse("nothing hidden or locked here yet", shut)
+        find("Hide ${own<Apps>("apps").all[0].name}").performClick()
         settle()
         assertTrue(shut)
         back()
@@ -128,24 +148,8 @@ class BlindsTest : Rig() {
         press("Privacy display")
         assertFalse(shut)
         press("Privacy display")
-        assertTrue(shut)
         back()
-        assertFalse("on any other page", shut)
-    }
-
-    @Test
-    fun `and for the menu of a locked app`() {
-        start()
-        choices.blinds = true
-        allow()
-        find("Maps").performTouchInput { longClick() }
-        settle()
-        assertFalse("not of any other", shut)
-        rule.onRoot().performTouchInput { down(Offset(centerX, 60f)); up() }
-        settle()
-        find("Browser").performTouchInput { longClick() }
-        settle()
-        assertTrue(shut)
+        assertFalse(shut)
     }
 
     @Test
@@ -153,7 +157,7 @@ class BlindsTest : Rig() {
         there = false
         start()
         settings()
-        press("Hidden and locked apps")
+        press("Hidden apps")
         rule.onNode(hasText("Privacy display")).assertDoesNotExist()
     }
 

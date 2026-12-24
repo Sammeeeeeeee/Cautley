@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.LifecycleStartEffect
 
 /** Samsung's Privacy display, which can only be read from the front. Samsung says nothing about these calls, so any of them may go. */
@@ -30,26 +33,41 @@ object Blinds {
     private val place by lazy { View::class.java.getMethod("semSetPrivacyDisplayViewPosition", side, side, side, side) }
     private val lift by lazy { View::class.java.getMethod("semDisablePrivacyDisplayView") }
 
-    fun down(view: View) {
-        runCatching {
-            draw.invoke(view, 0f)
-            place.invoke(view, 0, 0, view.width, view.height)
-            view.invalidate()
-        }.onFailure { up(view) }
+    /** One page may come before the other has gone. */
+    private var wanted = 0
+
+    fun down(view: View, size: IntSize) {
+        wanted++
+        shut(view, size)
     }
 
     fun up(view: View) {
+        if (--wanted == 0) open(view)
+    }
+
+    private fun shut(view: View, size: IntSize) {
+        runCatching {
+            draw.invoke(view, 0f)
+            place.invoke(view, 0, 0, size.width, size.height)
+            view.invalidate()
+        }.onFailure { open(view) }
+    }
+
+    private fun open(view: View) {
         runCatching { lift.invoke(view) }
         view.invalidate()
     }
 }
 
-/** Nobody beside the phone can read the screen for as long as this is on it. [Lock] does the same for the apps themselves. */
+/** Nobody beside the phone can read the launcher for as long as this is on it. */
 @Composable
 fun Blinds(wanted: Boolean) {
-    if (wanted && Blinds.there) LifecycleStartEffect(Unit) {
-        Lock.pages++
-        onStopOrDispose { Lock.pages-- }
+    if (!wanted || !Blinds.there) return
+    val view = LocalView.current
+    val size = LocalWindowInfo.current.containerSize
+    LifecycleStartEffect(view, size) {
+        Blinds.down(view, size)
+        onStopOrDispose { Blinds.up(view) }
     }
 }
 
