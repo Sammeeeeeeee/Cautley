@@ -58,6 +58,23 @@ class BehindTest : Rig() {
         changes()
     }
 
+    @Test
+    fun `it does not matter which photo was there before`() {
+        start()
+        choices.fill = Fill.Glass
+        hang(Wall.Redwoods)
+        choices.behind = true
+        settle()
+        val first = clock()
+        choices.behind = false
+        hang(Wall.Horse)
+        val before = clock()
+        choices.behind = true
+        wait { differ(before, clock()) > 100 }
+        hang(Wall.Redwoods)
+        wait { clock().contentEquals(first) }
+    }
+
     /** It is grey, and a tap says why. */
     private fun grey(why: String) {
         wait { find("Behind the subject").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription) == why }

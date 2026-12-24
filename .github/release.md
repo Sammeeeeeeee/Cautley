@@ -6,7 +6,7 @@
 
 **Better**
 - **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it is grey, and a tap says why
-- **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts
+- **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts. Large text, foldables and tablets too
 - **Two colours** are always two colours, and **Window** always stands out from its ground
 - **Glass** can be read on light photos too
 - The corner clock and the status bar go by the top of the photo, whatever the rest is like
@@ -14,8 +14,11 @@
 
 **Fixed**
 - Layouts that did nothing when you tapped them
-- Wallpapers that did not come up
+- Wallpapers that did not come up, or vanished when you came back soon after changing them
+- The colours of a wallpaper could be others after a restart
 - An icon you hold wobbles until you let go
+- The clock had a jagged edge where it goes behind a subject
+- Dates like 21.6. were shown as 216
 - A photo that cannot be opened says so
 
 ### Good to know

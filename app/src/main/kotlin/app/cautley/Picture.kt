@@ -96,7 +96,7 @@ class Pictures(private val context: Context) {
 
     suspend fun load(darkFirst: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
         for (name in if (darkFirst) listOf("night", "late", "day") else listOf("day", "night", "late")) {
-            set(name, file(name).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, name != "day") })
+            set(name, saved(name))
             if (of(darkFirst) != null) ready = true
         }
     } }
@@ -160,11 +160,16 @@ class Pictures(private val context: Context) {
         }.isSuccess
     } }
 
-    /** Shows a photo at once, and then keeps it. */
+    /** Keeps a photo, and shows what was kept: a few pixels can decide on its colours, and those have to be the same after a restart. */
     private fun hang(name: String, photo: Bitmap, known: Picture.() -> Unit = {}) {
-        set(name, picture(photo, name != "day").apply(known))
-        file(name).outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        // The one before may just be on its way to the phone.
+        val fresh = File(context.filesDir, "$name.new")
+        fresh.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        fresh.renameTo(file(name))
+        set(name, saved(name)?.apply(known))
     }
+
+    private fun saved(name: String) = file(name).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, name != "day") }
 
     private fun set(name: String, picture: Picture?) = when (name) {
         "day" -> day = picture
@@ -218,16 +223,18 @@ class Pictures(private val context: Context) {
      * Gives the phone the same wallpaper, so that Recents and the rest match. Slow, so only while nobody is looking.
      * With a picture for dark mode alone, the phone keeps its own for the day.
      */
-    suspend fun share(dark: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun share(dark: Boolean) = sharing.withLock { withContext(Dispatchers.IO) {
         val day = file("day").takeIf(File::exists) ?: return@withContext
         val from = (if (dark) listOf("night", "late") else emptyList()).map(::file).find(File::exists) ?: day
         val key = from.name + from.lastModified()
         if (prefs.getString("shared", null) == key) return@withContext
         runCatching {
+            // It has a new number long before we are told which. Until then it must not pass for one chosen in Android.
+            prefs.edit { remove("sharedId") }
             val id = from.inputStream().use { manager.setStream(it, null, true, FLAG_SYSTEM) }
             prefs.edit { putString("shared", key).putInt("sharedId", id) }
         }
-    }
+    } }
 
     private fun accent(of: WallpaperColors): Color {
         val main = listOfNotNull(of.primaryColor, of.secondaryColor, of.tertiaryColor).map { it.toArgb() }
@@ -276,6 +283,9 @@ class Pictures(private val context: Context) {
         return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small)), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
+
+/** One at a time, even if Android has rebuilt the home screen in between. */
+private val sharing = Mutex()
 
 /** The colours of [image] that there is enough of, the strongest first. */
 private fun strongest(image: Bitmap): List<Color> {

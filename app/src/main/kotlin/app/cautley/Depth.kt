@@ -54,8 +54,8 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
     val wanted = choices.behind || stage.motion.lookOpen
     val hidden by produceState<Map<Int, Hidden>?>(null, wanted, picture, subject) {
         val photo = picture?.sharp?.run { Size(width.toFloat(), height.toFloat()) }
-        if (!wanted) value = null
-        else if (photo != null && subject != null) snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
+        if (!wanted || photo == null || subject == null) value = null
+        else snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
             val (form, screen, foot) = at
             if (form.places.isNotEmpty()) value = withContext(Dispatchers.Default) { hidden(subject.shape, subject.on(screen.width, screen.height, photo), form, cut, screen, foot.first, foot.second) }
         }

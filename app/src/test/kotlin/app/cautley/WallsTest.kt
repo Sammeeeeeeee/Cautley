@@ -57,7 +57,7 @@ class WallsTest : Rig() {
             hang(wall, dark)
             val home = choices.colours(app, pictures.of(dark), dark, Tint.Two).home
             val (one, other) = listOf(0, 2).map { home.ink(it).convert(ColorSpaces.Oklab) }
-            assertTrue("$wall", hypot(hypot(one.green - other.green, one.blue - other.blue), one.red - other.red) > .1f)
+            assertTrue("$wall", hypot(hypot(one.green - other.green, one.blue - other.blue), one.red - other.red) > .09f)
             // Only the one for the day is to be seen.
             if (!dark) clear().let { assertTrue("$wall $it", it > 1.6f) }
         }

@@ -154,8 +154,8 @@ abstract class Rig {
         val field = MainActivity::class.java.declaredFields.first { it.name == name || it.name == "$name\$delegate" }.apply { isAccessible = true }.get(rule.activity)
         return (if (field is Lazy<*>) field.value else field) as T
     }
-    protected val choices: Choices by lazy { own("choices") }
-    protected val pictures: Pictures by lazy { own("pictures") }
+    protected val choices: Choices get() = own("choices")
+    protected val pictures: Pictures get() = own("pictures")
 
     protected fun hang(wall: Wall, dark: Boolean = false) {
         runBlocking { pictures.choose(wall, dark, 1080, 2340) }
