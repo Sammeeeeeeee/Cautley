@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with a work profile, while it saves its battery, and behind a photo nobody has seen before.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, behind a photo nobody has seen before, and with a work profile.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -77,16 +77,6 @@ for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a 
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
 
-# Its work apps have a list of their own, which only the home app may pause.
-work=$(adb shell pm create-user --profileOf 0 --managed Work | tr -dc 0-9)
-adb shell am start-user -w "$work"; stays profile
-adb shell input swipe 540 1500 540 500 200; sleep 3
-adb exec-out screencap -p > list.png
-press "Show work apps"; adb exec-out screencap -p > work.png
-press "Pause work"; sleep 5; adb exec-out screencap -p > paused.png
-press "Resume work"; sleep 5; press "Pause work"
-adb shell pm remove-user "$work"; stays alone
-
 # Saving its battery it draws in another way. Android only does so off the charger.
 adb shell dumpsys battery unplug; adb shell cmd power set-mode 1; sleep 2
 [ "$(adb shell settings get global low_power | tr -d '\r')" = 1 ] || { echo "== it saves nothing"; bad=1; }
@@ -100,4 +90,20 @@ adb shell rm -f "$files/day.near" "$files/day.subject"
 open; for i in $(seq 1 60); do adb shell ls "$files/day.near" > /dev/null 2>&1 && break; sleep 2; done; echo "found after $((2 * i)) seconds"
 adb shell ls "$files/day.near" || bad=1
 adb shell am force-stop app.cautley; stays photo
+
+# Its work apps have a list of their own, which only the home app may pause.
+adb shell cmd package set-home-activity $home
+work=$(adb shell pm create-user --profileOf 0 --managed Work | grep -o 'id [0-9]*' | tr -dc 0-9)
+if [ -n "$work" ] && adb shell am start-user -w "$work" | grep -q Success; then
+  stays profile
+  adb shell input swipe 540 1500 540 500 200; sleep 3
+  adb exec-out screencap -p > list.png
+  press "Show work apps"; adb exec-out screencap -p > work.png
+  press "Pause work"; sleep 5; adb exec-out screencap -p > paused.png
+  press "Resume work"; sleep 5
+  [ "$(alive)" = "$two" ] || { echo "== work: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
+  adb shell pm remove-user "$work"; stays alone
+else
+  echo "== profile: this phone cannot make one, so work is not tried"
+fi
 exit $bad
