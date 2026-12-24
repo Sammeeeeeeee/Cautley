@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.geometry.Size
@@ -123,6 +124,53 @@ class BehindTest : Rig() {
             if (fill != Fill.Window) wait { seen(0 until 360 * 585) > 1000 }
             choices.behind = true
             wait { pictures.day!!.front != null && front().let { it.size > 1000 && seen(it) == 0 } }
+        }
+    }
+
+    @Test
+    fun `no figure is all but lost while the one beside it is all there`() {
+        start()
+        /** Something that hides the first figure, most of the next, and the upper half of those below. */
+        fun box(colour: Int, around: Int) = createBitmap(360, 780).also {
+            Canvas(it).run {
+                drawColor(around)
+                val paint = Paint().apply { color = colour }
+                drawRect(0f, 268f, 176f, 540f, paint)
+                drawRect(176f, 296f, 360f, 540f, paint)
+            }
+        }
+        val photo = File(app.cacheDir, "box.png")
+        photo.outputStream().use { box(Color.BLUE, Color.LTGRAY).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        runBlocking { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
+        choices.face = Face.Stacked
+        /** How many pixels of each figure change with the colour of the clock. */
+        fun seen(): List<Int> {
+            val (one, other) = listOf(Tint.Plain, Tint.Four).map { choices.tint = it; settle(); clock() }
+            val ink = one.indices.filter { one[it] != other[it] && it / 360 > 260 }
+            return List(4) { n -> ink.count { it % 360 / 180 == n % 2 && (it / 360 > 485) == n > 1 } }
+        }
+        choices.behind = false
+        val whole = seen()
+        pictures.day!!.near = box(Color.WHITE, Color.BLACK)
+        choices.behind = true
+        wait { pictures.day!!.front != null }
+        rule.mainClock.advanceTimeBy(1000)
+        val left = seen().zip(whole) { now, all -> now / all.toFloat() }
+        assertTrue("$left", left.take(2).all { it > .98f } && left.drop(2).all { it in .1f..<.8f })
+    }
+
+    @Test
+    fun `the clock is there or it is not, but never half`() {
+        start()
+        for (wall in shown + Wall.Sun + Wall.Dunes) {
+            hang(wall)
+            choices.behind = true
+            wait { pictures.day!!.front != null }
+            val shape = pictures.day!!.front!!.shape
+            val much = IntArray(shape.width * shape.height).also { shape.getPixels(it, 0, shape.width, 0, 0, shape.width, shape.height) }.map { it ushr 24 }
+            assertTrue("$wall", much.count { it in 13..242 } < much.size / 50 && much.count { it == 255 } > much.size / 50)
+            // All of the sun is in front, even where it fades into the sky.
+            if (wall == Wall.Sun) assertEquals(listOf(0, 255, 255, 0), listOf(.29f, .32f, .6f, .63f).map { much[(it * shape.height).roundToInt() * shape.width + shape.width / 2] })
         }
     }
 
