@@ -2,6 +2,8 @@ package app.cautley
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +41,21 @@ class FinderTest {
             file.writeBytes(old)
             assertTrue(first.sameAs(near(photo(Wall.Horse), "old")))
         }
+    }
+
+    /** How much of each row is in front, when the photo and how near it is only change from top to bottom. */
+    private fun rows(near: (Int) -> Int, colour: (Int) -> Int): List<Int> {
+        fun striped(of: (Int) -> Int) = createBitmap(540, 1170).also { it.setPixels(IntArray(540 * 1170) { i -> of(i / 540) }, 0, 540, 0, 0, 540, 1170) }
+        val shape = Finder(context).front(striped(colour), striped { near(it) * 0x10101 or (255 shl 24) }, 100)
+        return List(shape.height) { shape.getPixel(shape.width / 2, it) ushr 24 }
+    }
+
+    @Test
+    fun `what is in front is solid, with a clear edge, even where nothing ends`() {
+        // Even a small step, with ground that comes nearer above and below it.
+        val edge = rows({ 84 + it / 60 + if (it < 585) 0 else 14 }) { if (it < 585) Color.BLUE else Color.GREEN }
+        val ground = rows({ it * 200 / 1170 }) { Color.GRAY }
+        for (rows in listOf(edge, ground)) assertTrue("$rows", rows.count { it in 1..254 } < 4 && rows.first() == 0 && rows.last() == 255 && rows == rows.sorted())
     }
 
     @Test
