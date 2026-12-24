@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, and behind a photo nobody has seen before.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with a work profile, while it saves its battery, and behind a photo nobody has seen before.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -35,6 +35,25 @@ stays() {
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
+# Taps whatever says this, once it is on the screen.
+press() {
+  for i in 1 2 3 4 5; do
+    adb shell uiautomator dump /sdcard/screen.xml > /dev/null 2>&1; adb shell cat /sdcard/screen.xml > screen.xml
+    at=$(python3 - "$1" <<'P'
+import re, sys
+for it in re.findall(r'<node [^>]*>', open('screen.xml', encoding='utf-8').read()):
+    if f'text="{sys.argv[1]}"' in it or f'content-desc="{sys.argv[1]}"' in it:
+        a, b, c, d = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', it).groups())
+        print((a + c) // 2, (b + d) // 2)
+        break
+P
+)
+    [ -n "$at" ] && { echo "== $1: at $at"; adb shell input tap $at; sleep 3; return; }
+    sleep 2
+  done
+  echo "== $1: NOWHERE"; bad=1
+}
+
 adb root; sleep 3; adb wait-for-device
 # A slow phone says that it is not responding, over every picture. From here on what hangs is closed instead, and that shows below. Starting again takes away what it has already said.
 adb shell settings put global hide_error_dialogs 1; sleep 5
@@ -57,6 +76,16 @@ adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
+
+# Its work apps have a list of their own, which only the home app may pause.
+work=$(adb shell pm create-user --profileOf 0 --managed Work | tr -dc 0-9)
+adb shell am start-user -w "$work"; stays profile
+adb shell input swipe 540 1500 540 500 200; sleep 3
+adb exec-out screencap -p > list.png
+press "Show work apps"; adb exec-out screencap -p > work.png
+press "Pause work"; sleep 5; adb exec-out screencap -p > paused.png
+press "Resume work"; sleep 5; press "Pause work"
+adb shell pm remove-user "$work"; stays alone
 
 # Saving its battery it draws in another way. Android only does so off the charger.
 adb shell dumpsys battery unplug; adb shell cmd power set-mode 1; sleep 2

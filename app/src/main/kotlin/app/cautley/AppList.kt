@@ -92,10 +92,11 @@ class Taps(val open: (App, Rect) -> Unit, val hold: (App, Rect) -> Unit, val let
  */
 @Composable
 fun AppList(
-    apps: List<App>,
+    apps: List<Found>,
     top: List<Top>,
     pressed: List<MutableInteractionSource>,
     typed: Boolean,
+    here: Boolean,
     searching: () -> Float,
     list: LazyListState,
     stretch: Stretch,
@@ -103,19 +104,11 @@ fun AppList(
     palette: Palette,
     taps: Taps,
 ) {
-    val open = stage.motion.listOpen
-    val padding = remember(stage) {
-        object : PaddingValues {
-            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
-            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
-            override fun calculateTopPadding() = Dp((stage.first - stage.row / 2) / stage.dp)
-            override fun calculateBottomPadding() = Dp((stage.size.height - stage.keyboardTop) / stage.dp + 110)
-        }
-    }
+    val open = stage.motion.listOpen && here
     LazyColumn(
         Modifier.fillMaxSize().then(if (open) Modifier else Modifier.clearAndSetSemantics {}),
         state = list,
-        contentPadding = padding,
+        contentPadding = remember(stage) { stage.room() },
         userScrollEnabled = open,
         overscrollEffect = null,
     ) {
@@ -133,7 +126,7 @@ fun AppList(
                 }
             }
         }
-        itemsIndexed(apps, key = { _, app -> app.id }) { i, app ->
+        itemsIndexed(apps, key = { _, it -> it.app.id }) { i, (app, copy) ->
             AppRow(
                 app,
                 palette,
@@ -144,9 +137,19 @@ fun AppList(
                 stage,
                 taps,
                 enabled = open,
+                come = { 1 - stage.turned(list.top(app.id) + stage.row / 2) * (1 - searching()) },
+                copy = copy,
             )
         }
     }
+}
+
+/** What stays free above a list, and below it for the search bar. */
+fun Stage.room() = object : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+    override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+    override fun calculateTopPadding() = Dp((first - row / 2) / dp)
+    override fun calculateBottomPadding() = Dp((size.height - keyboardTop) / dp + 110)
 }
 
 /** Rows go out before the status bar, and under the search bar. */
@@ -179,22 +182,26 @@ private val FADE = Brush.verticalGradient(
 )
 private val UNIT = Size(1f, 1f)
 
-private fun LazyListState.top(key: Any) =
+fun LazyListState.top(key: Any) =
     layoutInfo.visibleItemsInfo.find { it.key == key }?.let { (it.offset - layoutInfo.viewportStartOffset).toFloat() } ?: 0f
 
 /** How far a row resting at [y] is from there: below the screen while closed, and stretched by a scroll. */
-private fun Stage.rowShift(y: Float, stretch: Stretch): Float {
+fun Stage.rowShift(y: Float, stretch: Stretch): Float {
     val place = (y + row / 2 - first) / row
     val below = size.height + 48 * dp - first - min(place, TOP.toFloat()) * row + (place - TOP).coerceAtLeast(0f) * 15 * dp
     return (1 - motion.rowOpen(place.coerceAtLeast(0f))) * below + stretched(place, stretch)
 }
 
-private fun Stage.stretched(place: Float, stretch: Stretch) =
+fun Stage.stretched(place: Float, stretch: Stretch) =
     -stretch.value * min(abs(place - 6), 9f) * .16f * row
 
+/** How much of it is here has [come]: it makes way for work, or work for it. Its name is only there as far as it is [told]. A [copy] of it on the other side stands at the end. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage: Stage, taps: Taps, enabled: Boolean = true) {
+fun AppRow(
+    app: App, palette: Palette, colour: Color, modifier: Modifier, stage: Stage, taps: Taps,
+    enabled: Boolean = true, come: () -> Float = { 1f }, told: () -> Float = { 1f }, copy: App? = null,
+) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val lift = taps.lift
@@ -234,18 +241,42 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
                 rotationZ = lift.turn(app)
             },
         ) {
-            stand(standing, center.x, center.y, size.width, palette) { art?.draw(this, center.x, center.y, it * drawn.value, palette) }
-            count.text()?.let { bubble(it, center.x + size.width * .36f, center.y - size.width * .34f, count.grown(), palette) }
+            val here = come()
+            // Work opens out of the icon that was in its place, which goes only once it is covered.
+            stand(standing, center.x, center.y, size.width, palette, if (app.work) 1f else smooth(.1f, .5f, here)) {
+                if (app.work && here < 1) icon(null, art, here, center.x, center.y, it * drawn.value, palette)
+                else art?.draw(this, center.x, center.y, it * drawn.value * lerp(.7f, 1f, here), palette)
+            }
+            count.text()?.let { bubble(it, center.x + size.width * .36f, center.y - size.width * .34f, count.grown() * smooth(.6f, 1f, here) * told(), app.tint(palette)) }
         }
         BasicText(
             app.name,
-            Modifier.padding(start = GAP.dp),
+            Modifier.weight(1f).padding(start = GAP.dp).graphicsLayer {
+                alpha = smooth(.45f, 1f, come()) * told()
+                translationX = (alpha - 1) * 14 * stage.dp
+            },
             Body.copy(color = colour),
             overflow = TextOverflow.Ellipsis,
             maxLines = 1,
         )
+        if (copy == null) return@Row
+        val there = remember { Place() }
+        Canvas(
+            Modifier
+                .size(ICON.dp)
+                .semantics { contentDescription = "${copy.name}, ${if (copy.work) "work" else "personal"}" }
+                .combinedClickable(
+                    null, null, enabled, hapticFeedbackEnabled = false,
+                    onLongClick = { taps.hold(copy, there.bounds) },
+                    onClick = { taps.open(copy, there.bounds) },
+                )
+                .onGloballyPositioned { there.at = it },
+        ) { copy.list?.draw(this, center.x, center.y, size.width * .75f * lift.size(copy), palette) }
     }
 }
+
+/** What the number in its bubble is on. */
+private fun App.tint(palette: Palette) = if (work) palette.work.ink else palette.ink
 
 class Place {
     var at: LayoutCoordinates? = null
@@ -306,12 +337,13 @@ private fun rememberStanding(app: App?): Standing {
 }
 
 /** Draws an [icon], of which it says the size, the way its app is [standing]. */
-private inline fun DrawScope.stand(standing: Standing, x: Float, y: Float, size: Float, palette: Palette, icon: (Float) -> Unit) {
+private inline fun DrawScope.stand(standing: Standing, x: Float, y: Float, size: Float, palette: Palette, seen: Float = 1f, icon: (Float) -> Unit) {
+    if (seen <= 0f) return
     val ring = standing.ring.value
-    val paused = standing.paused.value
+    val clear = seen * lerp(1f, .35f, standing.paused.value)
     val within = size * lerp(1f, .74f, ring)
-    if (paused == 0f) icon(within)
-    else drawContext.canvas.withSaveLayer(Rect(Offset(x, y), size * .6f), Paint().apply { alpha = lerp(1f, .35f, paused) }) { icon(within) }
+    if (clear == 1f) icon(within)
+    else drawContext.canvas.withSaveLayer(Rect(Offset(x, y), size * .6f), Paint().apply { alpha = clear }) { icon(within) }
     if (ring == 0f) return
     val line = Stroke(size * .055f, cap = StrokeCap.Round)
     val half = size * .52f
@@ -340,6 +372,11 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: 
     }
 }
 
+/** The way of the first four rows between the dock and the list: how far each is, and where that is. */
+fun Stage.topOpen(i: Int) = motion.rowOpen(i * .6f)
+fun Stage.across(seat: Float, open: Float) = lerp(seat, column, smooth(.08f, .94f, open))
+fun told(open: Float) = smooth(.62f, .98f, open)
+
 /**
  * Draws [top] wherever it has got to. Inside the dock it belongs on the glass and must stay sharp;
  * outside it belongs on the sheet behind. [onGlass] says which of the two this is.
@@ -354,21 +391,22 @@ fun TopApps(
         visibleItemsInfo.firstOrNull()?.takeIf { it.index == 0 }?.let { it.offset - viewportStartOffset - beforeContentPadding } ?: -100_000
     }
     for ((i, it) in top.withIndex().sortedBy { it.value.app === carry.app }) {
-        val open = stage.motion.rowOpen(i * .6f)
+        val open = stage.topOpen(i)
         val rest = stage.first + i * stage.row + scrolled.coerceAtLeast(-(stage.first + 5 * stage.row).toInt()) + stage.stretched(i.toFloat(), stretch)
         val seat = stage.seat(i) + carry.at(i, it.app)
         val still = lerp(seat.y, rest, open)
-        val x = lerp(seat.x, stage.column, smooth(.08f, .94f, open)) - searching() * size.width
+        val x = stage.across(seat.x, open) - searching() * size.width
         val near = open.coerceIn(0f, 1f)
         // The app just closed lands in its place with a bounce. The others are nudged by it.
         val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i)) * stage.aside(i)
         val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back, 1f, near) * lift.size(it.app)
         val y = still - lift.hop(it.app) * icon
+        val here = 1 - stage.turned(rest)
         if (y < -stage.row) continue
         val turn = lift.turn(it.app)
-        fun draw() = stand(it.standing, x, y, icon, palette) { size -> icon(it.app.home, it.app.list, open, x, y, size, palette) }
+        fun draw() = stand(it.standing, x, y, icon, palette, smooth(.1f, .5f, here)) { size -> icon(it.app.home, it.app.list, open, x, y, size * lerp(.7f, 1f, here), palette) }
         fun icon() = if (turn == 0f) draw() else rotate(turn, Offset(x, y)) { draw() }
-        fun count(shown: Float) = it.count.text()?.let { text -> bubble(text, x + icon * .36f, y - icon * .34f, it.count.grown() * shown * stage.landed(i), palette) }
+        fun count(shown: Float) = it.count.text()?.let { text -> bubble(text, x + icon * .36f, y - icon * .34f, it.count.grown() * shown * stage.landed(i), it.app.tint(palette)) }
         val inDock = open < .45f
         if (onGlass) {
             if (inDock) clipRect(top = stage.bar.top) { icon() }
@@ -376,7 +414,7 @@ fun TopApps(
             continue
         }
         if (inDock) clipRect(bottom = stage.bar.top) { icon() } else icon()
-        val told = smooth(.62f, .98f, open)
+        val told = told(open) * smooth(.45f, 1f, here)
         if (told <= 0) continue
         count(told)
         val at = Offset(x + (ICON / 2 + GAP - (1 - told) * 16) * stage.dp, still - it.name.size.height / 2f)
@@ -392,7 +430,7 @@ fun TopApps(
 }
 
 /** How many notifications an app has, on the corner of its icon. */
-private fun DrawScope.bubble(count: TextLayoutResult, x: Float, y: Float, grown: Float, palette: Palette) {
+private fun DrawScope.bubble(count: TextLayoutResult, x: Float, y: Float, grown: Float, colour: Color) {
     if (grown < .02f) return
     val tall = 19 * density
     val wide = max(tall, count.size.width + 11 * density)
@@ -400,8 +438,8 @@ private fun DrawScope.bubble(count: TextLayoutResult, x: Float, y: Float, grown:
         translate(x, y)
         scale(grown, grown, Offset.Zero)
     }) {
-        drawRoundRect(palette.ink, Offset(-wide / 2, -tall / 2), Size(wide, tall), CornerRadius(tall / 2))
-        drawText(count, if (palette.ink.luminance() > .3f) Color(0xFF111114) else Color.White, Offset(-count.size.width / 2f, -count.size.height / 2f))
+        drawRoundRect(colour, Offset(-wide / 2, -tall / 2), Size(wide, tall), CornerRadius(tall / 2))
+        drawText(count, if (colour.luminance() > .3f) Color(0xFF111114) else Color.White, Offset(-count.size.width / 2f, -count.size.height / 2f))
     }
 }
 
