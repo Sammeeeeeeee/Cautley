@@ -101,6 +101,13 @@
                 <action android:name="app.cautley.CHANGE" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".Moved"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_HOST_RESTORED" />
+            </intent-filter>
+        </receiver>
         <activity
             android:name=".Pin"
             android:excludeFromRecents="true"

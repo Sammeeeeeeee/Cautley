@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.appwidget.AppWidgetHost
@@ -43,6 +44,24 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
     private val manager = AppWidgetManager.getInstance(activity)
     private var adding = 0
+    /** Those that are still to come from a look, and how tall. The first is the one being added. */
+    private val coming = ArrayDeque<Pair<ComponentName, Int>>()
+
+    init {
+        // Android may rebuild the home screen while a widget is being set up in front of it.
+        activity.savedStateRegistry.run {
+            consumeRestoredStateForKey("widgets")?.let {
+                adding = it.getInt("adding")
+                coming += kinds(it.getString("coming").orEmpty())
+            }
+            registerSavedStateProvider("widgets") {
+                Bundle().apply {
+                    putInt("adding", adding)
+                    putString("coming", coming.joinToString("\n") { (of, tall) -> "${of.flattenToString()} $tall" })
+                }
+            }
+        }
+    }
 
     /** Counted each time one joins the stack. */
     var added by mutableIntStateOf(0)
@@ -58,7 +77,9 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     /** The widgets of an app that has gone, or has been locked, go with it. Android only says so while it is being listened to. */
     fun start() = runCatching {
         host.startListening()
-        (choices.widgets.keys - host.appWidgetIds.toSet()).forEach { remove(it).finish() }
+        val gone = choices.widgets - host.appWidgetIds.toSet()
+        if (gone.isNotEmpty()) choices.lost = gone
+        gone.keys.forEach { remove(it).finish() }
     }
     fun stop() = runCatching { host.stopListening() }
 
@@ -174,18 +195,17 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         }
     }
 
-    /** Those that are still to come from a [list], and how tall. The first is the one being added. */
-    private val coming = ArrayDeque<Pair<ComponentName, Int>>()
+    /** What is on the [list] of a look, and how tall. */
+    private fun kinds(list: String) = list.lines().map { it.split(' ') }.mapNotNull { line ->
+        val tall = line.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+        ComponentName.unflattenFromString(line[0])?.let { it to tall }
+    }
 
     /** Adds what is on the [list] of a look and not here, one after another: Android or the widget may have a question first. */
     fun bring(list: String) {
         val here = choices.widgets.keys.mapNotNull { info(it)?.provider }.toMutableList()
         coming.clear()
-        for (line in list.lines().map { it.split(' ') }) {
-            val of = ComponentName.unflattenFromString(line[0]) ?: continue
-            val tall = line.getOrNull(1)?.toIntOrNull() ?: continue
-            if (!here.remove(of)) coming += of to tall
-        }
+        coming += kinds(list).filter { (of) -> !here.remove(of) }
         next()
     }
 
@@ -225,7 +245,7 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
 
     private fun keep() {
-        val wants = (info(adding)?.minHeight ?: 0) / activity.resources.displayMetrics.density
+        val wants = (info(adding) ?: return drop()).minHeight / activity.resources.displayMetrics.density
         asked?.runCatching { accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, adding) }) }
         choices.widgets += adding to (coming.removeFirstOrNull()?.second ?: SIZES.firstOrNull { it >= wants - 8 } ?: SIZES.last())
         added++
@@ -273,6 +293,18 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
 
         /** A widget another app wants to add here, until it is added or the page is closed. */
         var asked by mutableStateOf<LauncherApps.PinItemRequest?>(null)
+    }
+}
+
+/** On another phone Android has other numbers for the widgets that came along, and says which. The home screen may have been seen before that. */
+class Moved : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != AppWidgetManager.ACTION_APPWIDGET_HOST_RESTORED || intent.getIntExtra(AppWidgetManager.EXTRA_HOST_ID, 0) != Widgets.HOST) return
+        val old = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS) ?: return
+        val new = old.zip(intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS) ?: return).toMap()
+        val choices = context.cautley.choices
+        choices.widgets = (choices.lost.filterKeys(new::contains) + choices.widgets.filterKeys { it in new || it !in new.values }).mapKeys { (id) -> new[id] ?: id }
+        choices.lost = emptyMap()
     }
 }
 

@@ -2,6 +2,7 @@ package app.cautley
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -167,6 +169,25 @@ class AppLockTest : Rig() {
         press("Hide and lock")
         find("Hide Phone").assertDoesNotExist()
         find("Unlock Browser").assertExists()
+    }
+
+    @Test
+    fun `what is hidden stays hidden when it changes its icon`() {
+        start()
+        val apps = own<Apps>("apps")
+        fun list() = apps.all.map(App::packageName)
+        runBlocking { for (name in listOf("app.maps", "app.phone")) apps.hide(apps.all.first { it.packageName == name }, true) }
+        // A new icon is another way in, and the old one goes. This one is there for good, beside the first.
+        for (name in listOf("Maps", "Browser", "Phone")) install(name, 0, entry = "Dark")
+        gone = setOf(ComponentName("app.maps", "app.maps.Main"), ComponentName("app.browser", "app.browser.Main"))
+        shadowOf(app.getSystemService(LauncherApps::class.java)).notifyPackageAdded("app.maps")
+        rule.waitUntil(20_000) { settle(); apps.named.size == 6 && "app.maps" !in list() }
+        assertEquals(listOf("app.browser", "app.camera", "app.messages", "app.phone"), list().sorted())
+        assertEquals(setOf("app.maps/.Dark0", "app.phone/.Main0"), choices.hidden)
+        // The same name for somebody else at work is not theirs.
+        choices.hidden = setOf("app.camera/.Main10")
+        runBlocking { apps.refresh() }
+        assertTrue("app.camera" in list())
     }
 
     @Test
