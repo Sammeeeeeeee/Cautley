@@ -41,6 +41,7 @@
     <application
         android:name=".Cautley"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/copies"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Cautley"

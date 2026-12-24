@@ -58,9 +58,14 @@ class Look(val folder: File, name: String) {
     }
 }
 
-/** Every [Look] that has been saved, and the way back to it. They are too big for Android's backup. */
+/** Every [Look] that has been saved, and the way back to it. */
 class Looks(private val app: Cautley) {
-    private val place = File(app.noBackupFilesDir, "looks")
+    private val place = File(app.filesDir, "looks").also { place ->
+        // Until 0.7 they were where Android copies nothing from.
+        val old = File(app.noBackupFilesDir, "looks")
+        for (look in old.listFiles().orEmpty()) look.renameTo(File(place.apply { mkdirs() }, look.name))
+        old.delete()
+    }
     private val prefs = app.getSharedPreferences("home", Context.MODE_PRIVATE)
     private val turn = Mutex()
 
@@ -168,7 +173,7 @@ class Looks(private val app: Cautley) {
 
     /** Adds the look in a file, or fails before anything has changed. A backup from 0.6 has several, and the home screen of then. */
     suspend fun unpack(from: InputStream) = turn.withLock { withContext(Dispatchers.IO) {
-        // Where the looks are, so that they only have to be moved.
+        // On the same disk as the looks, so that they only have to be moved.
         val folder = File(app.noBackupFilesDir, "unpacked").apply { deleteRecursively() }
         var time = 0L
         try {

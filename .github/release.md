@@ -7,6 +7,7 @@
 **Better**
 - Backup is now part of Looks
 - You can save as many looks as you like
+- When Android copies Cautley's data straight to a new phone, your looks go with it
 - A look's picture no longer shows your calendar, alarm or widgets
 - "Hidden apps" is now "Hide and lock"
 - Where an app can't be locked, Lock is grey instead of missing

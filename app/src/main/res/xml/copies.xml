@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Looks are too big for the cloud, where 25 MB is all an app gets: with more than that nothing would be kept. A copy from phone to phone has them. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="looks" />
+    </cloud-backup>
+</data-extraction-rules>

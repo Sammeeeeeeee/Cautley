@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -29,6 +30,7 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -349,6 +351,32 @@ class LookFileTest : Rig() {
         pass()
         assertFalse(says("Undo"))
         assertEquals(listOf(8, 9), choices.widgets.keys.toList())
+    }
+
+    @Test
+    fun `looks move to where Android copies them from`() {
+        val old = File(app.noBackupFilesDir, "looks")
+        File(old, "1700000000000").run {
+            mkdirs()
+            File(this, "name").writeText("Dawn")
+            File(this, "choices").writeText("face=Words\u0000top=")
+            File(this, "walls").writeText("null\nnull")
+        }
+        start()
+        // As the next time it is opened, with the new version.
+        val looks = Looks(app.cautley)
+        val look = looks.all.single()
+        assertEquals("Dawn" to File(app.filesDir, "looks/1700000000000"), look.name to look.folder)
+        assertFalse(old.exists())
+        rule.runOnUiThread { app.cautley.work.launch { looks.wear(look) } }
+        until { choices.face == Face.Words }
+        assertEquals("they stay there", listOf(look.folder), Looks(app.cautley).all.map(Look::folder))
+
+        // The cloud has no room for them. From phone to phone there are no rules, which leaves nothing out.
+        val rules = app.resources.getXml(R.xml.copies)
+        val said = generateSequence { rules.next().takeIf { it != XmlPullParser.END_DOCUMENT } }.filter { it == XmlPullParser.START_TAG }
+            .map { listOfNotNull(rules.name, rules.getAttributeValue(null, "domain"), rules.getAttributeValue(null, "path")) }.toList()
+        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks")), said)
     }
 
     @Test
