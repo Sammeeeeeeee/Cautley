@@ -1,11 +1,14 @@
 **New**
-- **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back
+- **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back. If your current setup isn't saved, you can save it first
 - **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file"
 
 **Better**
 - Backup is now part of Looks
 - "Hidden apps" is now "Hide and lock"
 - Where an app can't be locked, Lock is grey instead of missing
+
+**Fixed**
+- A dark wallpaper now shows behind the app list and search in light mode too
 
 Apps you have hidden stay hidden when you switch looks. App locks and permissions stay with the phone.
 

@@ -67,9 +67,12 @@ fun turning(palette: Palette): () -> Palette {
     return { ends[0].towards(ends[1], turn.value) }
 }
 
-/** What stands on the wallpaper has to be clear of it, which [high] up may take other colours than below. Everything on a page is as light or dark as the phone. */
-class Colours(val home: Palette, val high: Palette, val page: Palette) {
-    fun at(paged: Float) = home.towards(page, paged)
+/**
+ * What stands on the wallpaper has to be clear of it, which [high] up may take other colours than below. A [page] is as light or dark as the phone.
+ * The [list] is dark on a dark wallpaper as well: under enough light for dark words there would be nothing left of it.
+ */
+class Colours(val home: Palette, val high: Palette, val list: Palette, val page: Palette) {
+    fun at(paged: Float) = home.towards(list, paged)
 }
 
 /** The wallpaper picks the hue, unless the person does; lightness and strength are ours, so it never goes muddy. */
@@ -113,7 +116,7 @@ fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: T
         }
         return of(base).copy(inks = inks.map { of(it).ink })
     }
-    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night))
+    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night || picture?.dark == true && !bare(picture)), palette(base, night))
 }
 
 private val FOUR = listOf(263f, 330f, 20f, 200f).map { oklch(.6f, .15f, it) }

@@ -152,7 +152,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val picture = pictures.of(night)
     val colours = colours(picture, choices)
     val palette = colours.home
-    val page = colours.page
+    val page = colours.list
     val now = visit.now
     val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
     val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
@@ -422,8 +422,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
     }
     val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen
-    val above = if (paged) page.dark else colours.high.dark
-    val below = if (paged) page.dark else palette.dark
+    val behindBars = (if (motion.settingsOpen) colours.page else page).dark
+    val above = if (paged) behindBars else colours.high.dark
+    val below = if (paged) behindBars else palette.dark
     LaunchedEffect(above, below) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
@@ -718,7 +719,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, files, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, colours.page, home, night, files, {
             touched = false
             motion.moveSettings(false)
             teach(Lesson.Search)
