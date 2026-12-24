@@ -30,7 +30,7 @@ class ShareTest {
     @Implements(WallpaperManager::class)
     class Phone : ShadowWallpaperManager() {
         @Implementation
-        override fun getWallpaperId(which: Int) = number
+        override fun getWallpaperId(which: Int) = number.also { meanwhile() }
 
         @Implementation
         override fun setStream(photo: InputStream, seen: Rect?, backup: Boolean, which: Int): Int {
@@ -65,6 +65,20 @@ class ShareTest {
     }
 
     @Test
+    fun `whoever comes back at the very moment the phone is done finds their wallpaper`() = runBlocking {
+        ShadowEnvironment.addExternalDir("sdcard")
+        hang(Wall.Moon)
+        meanwhile = {
+            meanwhile = {}
+            written.release()
+            runBlocking { pictures.share(false) }
+        }
+        hangs(Wall.Moon)
+        assertNotNull(pictures.day)
+        hangs(Wall.Moon)
+    }
+
+    @Test
     fun `wallpapers that came along to another phone stay`() = runBlocking {
         ShadowEnvironment.addExternalDir("sdcard")
         hang(Wall.Moon)
@@ -94,6 +108,8 @@ class ShareTest {
 
     private companion object {
         @Volatile var number = 7
+ /** What happens just after the phone has said which it has. */
+ var meanwhile = {}
         val begun = Semaphore(0)
         val written = Semaphore(0)
     }
