@@ -1,0 +1,183 @@
+package app.cautley
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.AppOpsManager
+import android.app.Application
+import android.app.PendingIntent
+import android.app.role.RoleManager
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageInfo
+import android.database.MatrixCursor
+import android.graphics.Bitmap
+import android.graphics.Insets
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.provider.Settings
+import android.view.WindowInsets
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+import java.util.TimeZone
+import kotlin.math.abs
+
+/** A phone with the launcher on it, for a test to tap and to look at. It is instrumented so that its time is the phone's. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "en-rGB-w360dp-h780dp-xxhdpi", instrumentedPackages = ["app.cautley"])
+abstract class Rig {
+    protected val app: Application get() = ApplicationProvider.getApplicationContext()
+
+    @get:Rule(order = 0) val phone = object : ExternalResource() {
+        override fun before() {
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+            SystemClock.setCurrentTimeMillis(NOON)
+            Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
+            ShadowEnvironment.addExternalDir("sdcard")
+            shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_HOME)
+            shadowOf(app.getSystemService(AppOpsManager::class.java)).setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
+            for ((name, colour) in listOf("Phone" to 0xFF2E7D32, "Messages" to 0xFF1565C0, "Browser" to 0xFFEF6C00, "Camera" to 0xFF6A1B9A, "Maps" to 0xFFC62828)) install(name, colour.toInt())
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
+            ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Diary())
+            app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(NOON + 20 * 3_600_000 + 2_182_000, null), PendingIntent.getActivity(app, 0, Intent(), PendingIntent.FLAG_IMMUTABLE))
+            prepare()
+        }
+    }
+
+    /** A calendar with two things in it. */
+    private class Diary : ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) = MatrixCursor(columns).apply {
+            addRow(arrayOf<Any>(1L, "Lunch with Alex", NOON + 5_782_000, NOON + 9_382_000))
+            addRow(arrayOf<Any>(2L, "Dentist", NOON + 16_582_000, NOON + 18_382_000))
+        }
+        override fun getType(uri: Uri) = null
+        override fun insert(uri: Uri, values: ContentValues?) = null
+        override fun delete(uri: Uri, where: String?, values: Array<String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, where: String?, of: Array<String>?) = 0
+    }
+
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
+
+    /** Whatever has to be there before the launcher starts. */
+    protected open fun prepare() {}
+
+    private fun install(name: String, colour: Int) {
+        val id = "app.${name.lowercase()}"
+        val about = ApplicationInfo().apply { packageName = id; sourceDir = "/$id"; nonLocalizedLabel = name; uid = 10_100 }
+        val activity = ActivityInfo().apply { packageName = id; this.name = "$id.Main"; applicationInfo = about; nonLocalizedLabel = name }
+        shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = id; applicationInfo = about; activities = arrayOf(activity) })
+        shadowOf(app.packageManager).addDrawableResolution(id, 0, AdaptiveIconDrawable(ColorDrawable(colour), ColorDrawable(0)))
+        val states = make("android.content.pm.IncrementalStatesInfo", false, 1f, 0L)
+        val info = make("android.content.pm.LauncherActivityInfo", app, make("android.content.pm.LauncherActivityInfoInternal", activity, states, Process.myUserHandle(), false))
+        shadowOf(app.getSystemService(LauncherApps::class.java)).run {
+            addActivity(Process.myUserHandle(), info as LauncherActivityInfo)
+            addEnabledPackage(Process.myUserHandle(), id)
+        }
+    }
+
+    /** Android keeps these to itself. */
+    private fun make(name: String, vararg of: Any?): Any =
+        Class.forName(name).declaredConstructors.first { it.parameterCount == of.size }.apply { isAccessible = true }.newInstance(*of)
+
+    protected fun start() {
+        val inset = { dp: Int -> (dp * app.resources.displayMetrics.density).toInt() }
+        rule.runOnUiThread {
+            rule.activity.window.decorView.dispatchApplyWindowInsets(
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, inset(32), 0, 0))
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, inset(16))).build(),
+            )
+        }
+        settle()
+    }
+
+    protected fun settle() {
+        repeat(3) {
+            rule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+        }
+    }
+
+    protected fun find(says: String): SemanticsNodeInteraction = rule.onNode(hasContentDescription(says))
+    protected fun tap(says: String) {
+        find(says).performClick()
+        settle()
+    }
+
+    /** Taps one of the things to choose from, which may first have to be scrolled to. */
+    protected fun choose(says: String) {
+        find(says).performScrollTo().performClick()
+        settle()
+    }
+
+    /** Holds the clock until the dock turns into the editor. */
+    protected fun edit() {
+        rule.onNode(CLOCK).performTouchInput { longClick() }
+        settle()
+    }
+
+    /** What the launcher keeps to itself. */
+    @Suppress("UNCHECKED_CAST")
+    protected fun <T> own(name: String): T {
+        val field = MainActivity::class.java.declaredFields.first { it.name == name || it.name == "$name\$delegate" }.apply { isAccessible = true }.get(rule.activity)
+        return (if (field is Lazy<*>) field.value else field) as T
+    }
+    protected val choices: Choices by lazy { own("choices") }
+    protected val pictures: Pictures by lazy { own("pictures") }
+
+    protected fun hang(wall: Wall, dark: Boolean = false) {
+        runBlocking { pictures.choose(wall, dark, 1080, 2340) }
+        settle()
+    }
+
+    protected fun look(): Bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+
+    /** Every pixel above the dock, as it stands while the clock is changed. */
+    protected fun clock() = look().run { IntArray(width * (height * 3 / 4)).also { getPixels(it, 0, width, 0, 0, width, height * 3 / 4) } }
+
+    /** How many of them are clearly not the same. */
+    protected fun differ(one: IntArray, other: IntArray) = one.indices.count { i -> (0..16 step 8).any { abs((one[i] shr it and 255) - (other[i] shr it and 255)) > 24 } }
+
+    protected fun shot(name: String) {
+        val file = File(System.getenv("SHOTS") ?: return, "$name.png")
+        file.outputStream().use { look().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    companion object {
+        /** 21 June 2026, 10:23:38 in London. */
+        const val NOON = 1_782_033_818_000L
+        val CLOCK = SemanticsMatcher("the clock") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Change the clock" }
+    }
+}

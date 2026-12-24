@@ -1,0 +1,87 @@
+package app.cautley
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.ui.test.hasText
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+@Config(qualifiers = "en-rGB-w360dp-h780dp-mdpi")
+class BehindTest : Rig() {
+    private fun wait(until: () -> Boolean) = rule.waitUntil(30_000) { settle(); until() }
+    private fun says(what: String) = wait { rule.onAllNodes(hasText(what)).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Taps it, and waits for the clock to look different. */
+    private fun changes() {
+        val before = clock()
+        choose("Behind the subject")
+        wait { differ(before, clock()) > 100 }
+    }
+
+    /** Picks a photo the way a person does. */
+    private fun pick(file: File) {
+        choose("Your own photo")
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult.intent
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))) }
+    }
+
+    @Test
+    fun `the clock goes behind what our own wallpapers show, and comes back`() {
+        start()
+        edit()
+        tap("Fill")
+        for (wall in Wall.entries.filter { it.shaped }) {
+            hang(wall)
+            changes()
+            changes()
+        }
+    }
+
+    @Test
+    fun `it goes behind what a photo of your own shows`() {
+        start()
+        edit()
+        val photo = File(app.cacheDir, "horse.jpg")
+        photo.outputStream().use { Wall.Horse.paint(app, false, 720, 1560).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        tap("Wallpaper")
+        pick(photo)
+        wait { pictures.day?.search == Search.Found }
+        tap("Clock")
+        tap("Fill")
+        changes()
+    }
+
+    @Test
+    fun `it says why there is nothing to see`() {
+        start()
+        edit()
+        tap("Fill")
+        choose("Behind the subject")
+        says("Choose a wallpaper first")
+        val broken = File(app.cacheDir, "broken.jpg").apply { writeText("This is no photo") }
+        pick(broken)
+        says("This photo can’t be opened")
+        // Those that come with a subject turn it on by themselves.
+        assertTrue(choices.behind)
+        choices.behind = false
+        choose(Wall.Moon.says)
+        wait { choices.behind }
+        tap("Clock")
+        choices.face = Face.Corner
+        tap("Fill")
+        choose("Behind the subject")
+        assertFalse(choices.behind)
+        choose("Behind the subject")
+        says("The subject is not near the clock")
+        hang(Wall.Redwoods)
+        choose("Behind the subject")
+        choose("Behind the subject")
+        says("No clear subject in this photo")
+    }
+}
