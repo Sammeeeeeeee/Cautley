@@ -462,8 +462,11 @@ class LookFileTest : Rig() {
         val look = looks.all.single()
         assertEquals("Dawn" to File(app.filesDir, "looks/1700000000000"), look.name to look.folder)
         assertFalse(old.exists())
+        choices.hides = .9f
+        choices.blur = BLURS
         rule.runOnUiThread { app.cautley.work.launch { looks.wear(look) } }
         until { choices.face == Face.Words }
+        assertEquals("nothing was blurred then", .5f to 0, choices.hides to choices.blur)
         assertEquals("they stay there", listOf(look.folder), Looks(app.cautley).all.map(Look::folder))
 
         // The cloud has no room for them. From phone to phone there are no rules, which leaves nothing out.

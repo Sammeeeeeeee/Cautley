@@ -88,7 +88,7 @@ class Picture(
     }
 
     /** The same for what is blurred. */
-    fun fars() = listOf(last to 1 - come.value, front to if (last == null) 1f else come.value)
+    fun fars() = listOf(last to 1 - come.value, front to if (last == null) 1f else come.value).mapNotNull { (front, much) -> front?.far?.let { it to much } }
 }
 
 /** What of a photo is in front of the clock, as how much of each pixel is: all that is nearer [than] this. The rest is there as [far], if it is to [blur]. */
@@ -459,7 +459,7 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
         return drawRect(page.ground, alpha = (if (page.dark && picture != null) picture.shade else .92f) * quiet)
     }
     if (quiet < 1) scene(sharp, stage, come)
-    if (quiet < 1 && out > 0) for ((it, much) in picture.fars()) it?.far?.let { far -> scene(far, stage, come * out * much) }
+    if (quiet < 1 && out > 0) for ((far, much) in picture.fars()) scene(far, stage, come * out * much)
     if (quiet > 0) translate(0f, -stage.lift) {
         cover(soft, size, stage.zoom, quiet)
         drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)

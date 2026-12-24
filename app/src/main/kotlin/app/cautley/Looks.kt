@@ -131,7 +131,8 @@ class Looks(private val app: Cautley) {
     private fun widgets() = AppWidgetManager.getInstance(app).let { manager ->
         app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }
     }
-    private fun said(look: Look) = File(look.folder, CHOICES).readText().split('\u0000').associate { it.substringBefore('=') to it.substringAfter('=') }
+    /** One from 0.6 knows nothing of the first two. */
+    private fun said(look: Look) = mapOf("hides" to "0.5", "blur" to "0") + File(look.folder, CHOICES).readText().split('\u0000').associate { it.substringBefore('=') to it.substringAfter('=') }
 
     /** Whether a look has all that [next] would replace. Apps that came to the dock by themselves are no loss. */
     suspend fun saved(next: Look) = turn.withLock { withContext(Dispatchers.IO) {

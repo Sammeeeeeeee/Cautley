@@ -38,6 +38,9 @@ class Brushes(val picture: Picture?) {
     private val soft = picture?.soft?.asAndroidBitmap()?.let(::shader)
     private val matrix = Matrix()
     private val cuts = mutableMapOf<Bitmap, Pair<BitmapShader, ComposeShader>>()
+    private val fars = mutableMapOf<ImageBitmap, BitmapShader>()
+    /** How much of what is in front of the clock is there. As much is blurred behind it. */
+    var out = 0f
 
     /** Smooth at any size. One shader inside another takes no notice of what the paint says about that. */
     private fun shader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
@@ -52,10 +55,17 @@ class Brushes(val picture: Picture?) {
     fun fill(scope: DrawScope, path: Path, blurred: Boolean, stage: Stage, alpha: Float): Boolean {
         val image = (if (blurred) picture?.soft else picture?.sharp) ?: return false
         val shader = (if (blurred) soft else sharp) ?: return false
-        shader.setLocalMatrix(lay(image, scope.size, stage))
-        paint.shader = shader
-        paint.alpha = (alpha * 255).roundToInt()
-        scope.drawContext.canvas.nativeCanvas.drawPath(path, paint)
+        fun draw(image: ImageBitmap, shader: BitmapShader, alpha: Float) {
+            shader.setLocalMatrix(lay(image, scope.size, stage))
+            paint.shader = shader
+            paint.alpha = (alpha * 255).roundToInt()
+            scope.drawContext.canvas.nativeCanvas.drawPath(path, paint)
+        }
+        draw(image, shader, alpha)
+        if (blurred || out == 0f) return true
+        val now = picture?.fars().orEmpty()
+        fars.keys.retainAll(now.map { it.first }.toSet())
+        for ((far, much) in now) draw(far, fars.getOrPut(far) { shader(far.asAndroidBitmap()) }, alpha * much * out)
         return true
     }
 

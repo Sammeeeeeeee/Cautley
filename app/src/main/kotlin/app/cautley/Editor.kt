@@ -169,8 +169,10 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         }
     }
 
-    // Only as long as there is something behind something.
-    val more = tab == Tab.Filling && depth.out
+    // Only what makes a difference: there may be a single place for the clock, and no photo around it to blur.
+    val deep = depth.hides.size > 1
+    val soft = choices.tint != Tint.Block || choices.window(picture)
+    val more = tab == Tab.Filling && depth.out && (deep || soft)
     DisposableEffect(more) {
         stage.more = more
         onDispose { stage.more = false }
@@ -183,13 +185,13 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         Arrangement.spacedBy(20.dp),
     ) {
         val far = depth.hides
-        if (far.size > 1) Dial("Depth", depth.at, far.lastIndex, palette, { choices.hides = far[it] }) { i, at ->
+        if (deep) Dial("Depth", depth.at, far.lastIndex, palette, { choices.hides = far[it] }) { i, at ->
             // The further, the smaller. The usual one has a ring.
             val by = lerp(3.4f, 1.6f, i.toFloat() / far.lastIndex) * density
             drawCircle(palette.text, by, at, .6f)
             if (far[i] == .5f) drawCircle(palette.text, by + 2.6f * density, at, .6f, Stroke(1.2f * density))
         }
-        Dial("Blur", choices.blur, BLURS, palette, { choices.blur = it }) { i, at ->
+        if (soft) Dial("Blur", choices.blur, BLURS, palette, { choices.blur = it }) { i, at ->
             val by = (2.2f + i) * density
             drawCircle(Brush.radialGradient(0f to palette.text, 1 - i / BLURS.toFloat() * .99f to palette.text, 1f to Color.Transparent, center = at, radius = by), by, at, .6f)
         }

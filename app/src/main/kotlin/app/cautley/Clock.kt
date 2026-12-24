@@ -171,6 +171,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     Canvas(Modifier.fillMaxSize()) {
         if (stage.size.height == 0f) return@Canvas
         val dp = stage.dp
+        brush.out = out.value
         val colours = palette()
         val second = if (seconds == Seconds.None) 0 else beat.now
         val part = if (seconds == Seconds.None) 0f else beat.part

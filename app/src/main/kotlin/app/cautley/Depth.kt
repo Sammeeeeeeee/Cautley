@@ -43,8 +43,8 @@ const val BLURS = 4
 /** How much of a figure may be hidden. If it were more, it comes to the front. */
 private const val MOST = .9
 
-/** Where the clock stands in a photo: behind all that is nearer [than] this. */
-private class Plan(val of: Picture, val depth: Depth, val than: Int = 0)
+/** Where the clock stands in a photo: behind all that is nearer [than] this. What is further than [far] may be blurred. */
+private class Plan(val of: Picture, val depth: Depth, val than: Int = 0, val far: Int = 0)
 
 @Composable
 fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
@@ -70,7 +70,7 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
                 if (!plan.depth.out || last?.than == plan.than && last.blur == blur) return@collectLatest
                 val front = withContext(Dispatchers.Default) {
                     val shape = last?.shape?.takeIf { last.than == plan.than } ?: finder.front(photo, near, plan.than)
-                    Front(plan.than, shape, blur, if (blur > 0) finder.far(photo, near, plan.than, blur).asImageBitmap() else null)
+                    Front(plan.than, shape, blur, if (blur > 0) finder.far(photo, near, plan.far, blur).asImageBitmap() else null)
                 }
                 value = plan
                 picture.show(front)
@@ -108,6 +108,8 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
     /** The ink of each figure that can go behind something. */
     private val figures: Map<Int, IntArray>
     private val levels = lay(near).also { for (i in it.indices) it[i] = it[i] and 255 }
+    /** A sixth of the photo is no nearer than this. */
+    private val sixth = levels.sortedArray()[levels.size / 6]
     private val colours = lay(photo)
     /** How much of each figure is as near as that, or nearer. */
     private val inks: List<DoubleArray>
@@ -146,8 +148,7 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
         whole = inks.sumOf { it[0] }
     }
 
-    /** Whether there is anything at all in the photo. */
-    private val seen = edges { true }.any(Edge::clear)
+    private val all = edges { true }
     private val edges = IntArray(WIDE * tall) { i -> figures.values.sumOf { it[i] } }.let { ink -> edges { ink[it] > 0 } }
 
     /** How much of the clock is hidden by what is nearer than this, or null if it is too much. What would be hidden all but whole comes to the front, and shows nothing. A window shows the same photo, so none of it can. */
@@ -181,11 +182,13 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
     }.toList().sortedByDescending { it.first.than }
 
     fun plan(hides: Float): Plan {
-        val wish = best(hides) ?: return Plan(picture, Depth(why = if (seen) Depth.NO_PLACE else Depth.NO_SUBJECT))
+        val wish = best(hides) ?: return Plan(picture, Depth(why = if (all.any(Edge::clear)) Depth.NO_PLACE else Depth.NO_SUBJECT))
         val at = choice.indices.minBy { abs(choice[it].first.deep - wish.deep) }
         val than = choice[at].first.than
         val behind = figures.keys.filterIndexed { i, _ -> inks[i].let { it[than + 1] <= MOST * it[0] } }.toSet()
-        return Plan(picture, Depth(behind, true, null, choice.map { it.second }, at), than)
+        // Somebody who leans back stays sharp from head to toe: it starts at the widest gap that has enough behind it to be seen.
+        val far = (sixth..than).maxByOrNull { all[it].good + it / 512f } ?: than
+        return Plan(picture, Depth(behind, true, null, choice.map { it.second }, at), than, far)
     }
 
     /** Where what is nearer than something ends: how big the [step] behind it is and how [sudden], how different that [look]s, and whether it is [ground] that comes nearer from top to bottom. */
