@@ -41,8 +41,9 @@ class Depth(val behind: Set<Int> = emptySet(), val out: Boolean = false, val why
 /** As much blur as there is. Each step is twice as much. */
 const val BLURS = 4
 
-/** How much of a figure may be hidden. If it were more, it comes to the front. */
+/** How much of a figure may be hidden. If it were more, it comes to the front, and [WITH] it those of which nearly as much is. */
 private const val MOST = .9
+private const val WITH = .7
 
 /** Where the clock stands in a photo: behind all that is nearer [than] this. What is further than [far] may be blurred. */
 private class Plan(val of: Picture, val depth: Depth, val than: Int = 0, val far: Int = 0)
@@ -159,13 +160,14 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
     private val all = edges { true }
     private val edges = IntArray(WIDE * tall) { i -> figures.values.sumOf { it[i] } }.let { ink -> edges { ink[it] > 0 } }
 
-    /** How much of the clock is hidden by what is nearer than this, or null if it is too much. What would be hidden all but whole comes to the front, and shows nothing. A window shows the same photo, so none of it can. */
-    private fun hidden(level: Int): Double? {
-        val (few, lot) = inks.partition { it[level + 1] <= MOST * it[0] }
-        return if (window && lot.isNotEmpty() || inks.sumOf { it[level + 1] } > .8 * whole) null else few.sumOf { it[level + 1] } / whole
+    /** How much is hidden of each figure that stands behind what is nearer than this, and null for those in front. */
+    private fun hidden(level: Int): List<Double?> {
+        val much = inks.map { it[level + 1] / max(it[0], 1.0) }
+        val most = if (much.any { it > MOST }) WITH else MOST
+        return much.map { it.takeIf { it <= most } }
     }
 
-    /** Somewhere the clock can stand: behind all that is nearer [than] this, which [hides] so much of it. It is as [good] as its edge. */
+    /** Somewhere the clock can stand: behind all that is nearer [than] this, which [hides] so much of it. It is as [good] as its edge, less what gets lost of the clock. */
     private class Spot(val than: Int, val hides: Double, val good: Float) {
         /** From 0 to 1: each step hides so many times more. */
         val deep = (ln((hides + .05) / .1) / ln(9.0)).toFloat()
@@ -173,9 +175,12 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
 
     private val spots = (0..255).mapNotNull { level ->
         val edge = edges[level]
-        val hides = hidden(level)?.takeIf { it >= .05 }
-        if (hides == null || !edge.clear && !edge.ground) null
-        else Spot(level, hides, edge.good)
+        val much = hidden(level)
+        val hides = much.zip(inks) { it, ink -> (it ?: 0.0) * ink[0] }.sum() / whole
+        // A window shows the same photo, so nothing of it can come to the front.
+        if (hides >= .05 && inks.sumOf { it[level + 1] } <= .8 * whole && !(window && null in much) && (edge.clear || edge.ground))
+            Spot(level, hides, edge.good - .3f * much.map { (((it ?: 0.0) - WITH) * 10).coerceIn(0.0, 1.0) }.average().toFloat())
+        else null
     }
 
     /** The best one that is about so [deep]. The less usual somebody wants it, the more it counts. */
@@ -193,7 +198,7 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
         val wish = best(hides) ?: return Plan(picture, Depth(why = if (all.any(Edge::clear)) Depth.NO_PLACE else Depth.NO_SUBJECT))
         val at = choice.indices.minBy { abs(choice[it].first.deep - wish.deep) }
         val than = choice[at].first.than
-        val behind = figures.keys.filterIndexed { i, _ -> inks[i].let { it[than + 1] <= MOST * it[0] } }.toSet()
+        val behind = figures.keys.zip(hidden(than)).filter { it.second != null }.map { it.first }.toSet()
         // Somebody who leans back stays sharp from head to toe: it starts at the widest gap that has enough behind it to be seen.
         val far = (sixth..than).maxByOrNull { all[it].good + it / 512f } ?: than
         return Plan(picture, Depth(behind, true, null, choice.map { it.second }, at), than, far)

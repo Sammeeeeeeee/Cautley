@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Process
 import androidx.compose.ui.geometry.Offset
@@ -386,6 +387,8 @@ class LookFileTest : Rig() {
         allow()
         choices.icons = mapOf(MAPS to Chosen("pack", "map"), CAMERA to Chosen("pack", "lens"))
         choices.elsewhere = listOf("app.maps", CLAUDE)
+        // By the time it is hidden there are others in the dock.
+        runBlocking { own<Apps>("apps").run { for (other in all.filter { it.packageName != "app.maps" }) favourite(other) } }
         // The one app may be out of sight and still have drawn the icons.
         choices.listIcons = "app.maps"
         val events = hasText("Lunch with Alex", substring = true)
@@ -424,6 +427,74 @@ class LookFileTest : Rig() {
         assertEquals("", shared["widgets"])
         assertEquals(listOf("listIcons=app.maps"), told.filter { "app.maps" in it })
         assertTrue("$CAMERA\tpack\tlens" in shared.getValue("choices") && "elsewhere=$CLAUDE" in told && told.none { it.startsWith("hidden=") })
+    }
+
+    @Test
+    fun `nor does one saved before an app was hidden`() {
+        start()
+        val apps = own<Apps>("apps")
+        val phone = apps.dock.first()
+        runBlocking { apps.favourite(phone) }
+        settle()
+        looks()
+        look()
+        press("Save this look")
+        until { all.size == 1 }
+        val looks = app.cautley.looks
+        fun out(whole: Boolean) = ByteArrayOutputStream().also { runBlocking { looks.pack(all.single(), it, whole) } }.toByteArray().let { file ->
+            ZipInputStream(ByteArrayInputStream(file)).use { zip -> generateSequence { zip.nextEntry }.associate { it.name.substringAfterLast('/') to String(zip.readBytes()) } }
+        }
+        runBlocking { apps.hide(apps.named.first { it !in apps.dock }, true) }
+        assertFalse("there is nothing about that one in it", runBlocking { looks.hides(all.single()) })
+        assertTrue("image" in out(false))
+        runBlocking { apps.hide(phone, true) }
+        assertTrue(runBlocking { looks.hides(all.single()) })
+        assertTrue(out(true).run { "image" in this && phone.id in getValue("choices") })
+        assertTrue(out(false).run { "image" !in this && values.none { phone.packageName in it } })
+    }
+
+    @Test
+    fun `a look that cannot be opened changes nothing`() {
+        start()
+        hang(Wall.Fuji)
+        choices.face = Face.Dial
+        val was = File(app.filesDir, "day.jpg").readBytes()
+        fun jpg(wide: Int, tall: Int) = ByteArrayOutputStream().also { Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        // It says it is 60000 by 60000.
+        val vast = jpg(16, 16).also { file ->
+            val at = file.indices.first { file[it] == 0xFF.toByte() && file[it + 1] == 0xC0.toByte() }
+            for (i in listOf(5, 7)) for ((j, byte) in listOf(0xEA, 0x60).withIndex()) file[at + i + j] = byte.toByte()
+        }
+        looks()
+        for ((i, bad) in listOf("no picture".toByteArray(), vast).withIndex()) {
+            val look = files("looks/$i/name" to "Bad $i".toByteArray(), "looks/$i/choices" to "face=Words\u0000top=".toByteArray(), "looks/$i/day.jpg" to jpg(90, 195), "looks/$i/night.jpg" to bad)
+            add(look)
+            until { all.size == i + 1 }
+            settle()
+            tap("Bad $i")
+            until { says("Don’t save") }
+            press("Don’t save")
+            until { says("This look can’t be opened") }
+            assertEquals(Face.Dial to Wall.Fuji, choices.face to pictures.wall(false))
+            assertArrayEquals(was, File(app.filesDir, "day.jpg").readBytes())
+            assertNull(pictures.night)
+            pass()
+        }
+        shot("cannot be opened")
+        // A narrow strip is a picture like any other.
+        add(files("looks/3/name" to "Strip".toByteArray(), "looks/3/choices" to "face=Words\u0000top=".toByteArray(), "looks/3/day.jpg" to jpg(1080, 40), "looks/3/night.jpg" to jpg(40, 1080)))
+        until { all.size == 3 }
+        settle()
+        tap("Strip")
+        until { says("Don’t save") }
+        press("Don’t save")
+        until { choices.face == Face.Words }
+        // Whatever is there instead of a wallpaper, there is a home screen.
+        File(app.filesDir, "night.jpg").writeBytes(vast)
+        restart()
+        until { pictures.ready && pictures.day != null }
+        assertNull(pictures.night)
+        shot("strip")
     }
 
     @Test
@@ -503,11 +574,12 @@ class LookFileTest : Rig() {
         assertFalse(File(app.noBackupFilesDir, "unpacked").exists())
     }
 
-    private fun zip(vararg files: Pair<String, String>) = ByteArrayOutputStream().also { out ->
+    private fun zip(vararg said: Pair<String, String>) = files(*said.map { (name, it) -> name to it.toByteArray() }.toTypedArray())
+    private fun files(vararg files: Pair<String, ByteArray>) = ByteArrayOutputStream().also { out ->
         ZipOutputStream(out).use { zip ->
             for ((name, said) in files) {
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(said.toByteArray())
+                zip.write(said)
                 zip.closeEntry()
             }
         }

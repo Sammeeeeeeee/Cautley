@@ -146,11 +146,12 @@ class Looks(private val app: Cautley) {
         }.getOrDefault(false) }
     } }
 
-    /** Widgets that are not on this phone yet are left out: only the home screen can ask for them. */
+    /** Puts on a [look], or fails before anything has changed. Widgets that are not on this phone yet are left out: only the home screen can ask for them. */
     suspend fun wear(look: Look) = turn.withLock {
-        app.pictures.wear(look.folder)
         val here = File(look.folder, HERE)
-        val (said, known) = withContext(Dispatchers.IO) { said(look) to here.exists() }
+        // All of it is read before any of it is put on.
+        val (said, known, widgets) = withContext(Dispatchers.IO) { Triple(said(look), here.exists(), look.widgets) }
+        app.pictures.wear(look.folder)
         withContext(Dispatchers.Main) {
             for ((key, value) in said) when (key) {
                 DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
@@ -159,11 +160,11 @@ class Looks(private val app: Cautley) {
                 "blinds" -> if (!known && value == "true") app.choices.blinds = true
                 !in OWN -> app.choices[key] = value
             }
-            look.widgets?.let(::dress)
+            widgets?.let(::dress)
             wears(look.id)
             settled()
         }
-        withContext(Dispatchers.IO) { here.createNewFile() }
+        withContext(Dispatchers.IO) { runCatching { here.createNewFile() } }
     }
 
     /** Puts up the widgets on this [list] that Android still has for us, by their number or else by what they are. */
@@ -181,19 +182,23 @@ class Looks(private val app: Cautley) {
     /** Whether a look has a widget of this kind, so that it had better stay. */
     fun needs(widget: ComponentName) = widget.flattenToString().let { of -> all.any { look -> look.widgets.orEmpty().lines().any { it.substringBefore(' ') == of } } }
 
-    /** The packages of the apps hidden in it. */
-    private fun hidden(look: Look) = said(look)["hidden"].orEmpty().lines().filter(String::isNotEmpty).map { it.substringBefore('/') }
-    /** Whether there are hidden apps in it. */
-    suspend fun hides(look: Look) = withContext(Dispatchers.IO) { runCatching { hidden(look).isNotEmpty() }.getOrDefault(true) }
+    /** The packages of the apps hidden in it, and of those hidden here since. */
+    private fun hidden(look: Look) = (said(look)["hidden"].orEmpty().lines() + app.choices.hidden).filter(String::isNotEmpty).map { it.substringBefore('/') }.toSet()
+    /** Whether there is anything about hidden apps in it. */
+    suspend fun hides(look: Look) = withContext(Dispatchers.IO) { runCatching {
+        val hidden = hidden(look)
+        (said(look).filterKeys { it == "hidden" || it in APPS }.values + look.widgets.orEmpty()).any { list -> list.lines().any { it.substringBefore('/') in hidden } }
+    }.getOrDefault(true) }
 
     /** Writes one [look] to a file of its own. Unless it is the [whole] of it, hidden apps are left out. */
     suspend fun pack(look: Look, out: OutputStream, whole: Boolean) = turn.withLock { withContext(Dispatchers.IO) {
-        val hidden = if (whole) emptyList() else hidden(look)
+        val hidden = if (whole) emptySet() else hidden(look)
         fun seen(all: String) = all.lines().filter { it.substringBefore('/') !in hidden }.joinToString("\n")
+        val dock = said(look)[DOCK].orEmpty()
         ZipOutputStream(out.buffered()).use { zip ->
             for (file in look.folder.listFiles()!!) {
-                // Before 0.7 the picture had the next things in the calendar in it.
-                if (file.name == FOR_NOW || file.name == HERE || file.name == Look.IMAGE && look.widgets == null) continue
+                // Before 0.7 the picture had the next things in the calendar in it. It also shows the dock.
+                if (file.name == FOR_NOW || file.name == HERE || file.name == Look.IMAGE && (look.widgets == null || seen(dock) != dock)) continue
                 zip.putNextEntry(ZipEntry("$LOOKS/${look.id}/${file.name}"))
                 when {
                     file.name == NAME -> zip.write(look.name.trim().toByteArray())
@@ -334,7 +339,7 @@ class Looks(private val app: Cautley) {
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
         /** What a look does not decide. Widgets have a list of their own. */
-        private val OWN = setOf("guided", "widgets", "others")
+        private val OWN = setOf("guided", "widgets", "lost", "others")
         /** Which app is where in the dock. */
         private const val DOCK = "top"
         /** Which of it are lists of apps. */
