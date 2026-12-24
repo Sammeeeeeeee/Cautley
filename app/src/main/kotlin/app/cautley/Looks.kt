@@ -10,7 +10,6 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
-import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -314,8 +313,8 @@ class Looks(private val app: Cautley) {
             "random" -> (Wall.entries - setOfNotNull(now)).random()
             else -> Wall.entries.find { it.name.equals(said, true) || it.says.equals(said, true) } ?: return
         }
-        val screen = app.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val done = pictures.choose(wall, dark, minOf(screen.width(), screen.height()), maxOf(screen.width(), screen.height()))
+        val (wide, tall) = app.screen()
+        val done = pictures.choose(wall, dark, wide, tall)
         if (done && wall.kind == Style.Subjects) withContext(Dispatchers.Main) { app.choices.behind = true }
     }
 
