@@ -64,6 +64,9 @@ class BlindsTest : Rig() {
         shadowOf(app.getSystemService(LauncherApps::class.java)).addApplicationInfo(Process.myUserHandle(), name, info)
     }
 
+    /** Waits until the launcher has heard from Android what is locked. It asks in the background. */
+    private fun known() = rule.waitUntil(20_000) { settle(); own<Apps>("apps").locks.isNotEmpty() }
+
     private fun leave() = rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
 
     private fun comeBack() {
@@ -90,6 +93,7 @@ class BlindsTest : Rig() {
     fun `it is on while a locked app is in the dock`() {
         lock("app.browser")
         start()
+        known()
         assertTrue(own<Apps>("apps").dock.any { it.name == "Browser" })
         assertFalse("not before it is asked for", shut)
         choices.blinds = true
@@ -111,6 +115,7 @@ class BlindsTest : Rig() {
         lock(rare.packageName)
         leave()
         comeBack()
+        known()
         choices.blinds = true
         settle()
         assertFalse("not in the dock", shut)
