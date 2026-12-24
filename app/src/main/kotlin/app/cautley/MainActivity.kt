@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.UserHandle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -52,7 +53,7 @@ class Visit {
     var since = 0L
     var called = 0L
     /** Where an app's icon is on the home screen, if it has one there. */
-    var where: (ComponentName) -> Rect? = { null }
+    var where: (ComponentName, UserHandle) -> Rect? = { _, _ -> null }
 }
 
 class MainActivity : ComponentActivity() {

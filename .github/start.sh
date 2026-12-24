@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, and behind a photo nobody has seen before.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, while it saves its battery, behind a photo nobody has seen before, and with a work profile.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -33,6 +33,32 @@ stays() {
   adb logcat -b crash -d | grep -v "beginning of" > crash.txt
   adb logcat -b system -d | grep "ANR in app.cautley" >> crash.txt
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
+}
+
+# Taps whatever says this until it no longer does, and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
+press() {
+  was=; tapped=
+  for i in $(seq 1 14); do
+    adb shell "rm -f /sdcard/screen.xml; uiautomator dump /sdcard/screen.xml > /dev/null 2>&1; cat /sdcard/screen.xml 2> /dev/null" > screen.xml
+    [ -s screen.xml ] || { sleep 1; continue; }
+    at=$(python3 - "$1" <<'P'
+import re, sys
+for it in re.findall(r'<node [^>]*>', open('screen.xml', encoding='utf-8').read()):
+    if f'text="{sys.argv[1]}"' in it or f'content-desc="{sys.argv[1]}"' in it:
+        a, b, c, d = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', it).groups())
+        print((a + c) // 2, (b + d) // 2)
+        break
+P
+)
+    if [ -z "$at" ]; then
+      [ -n "$tapped" ] && { echo "== $1: pressed at $tapped"; return; }
+      adb shell input swipe 540 1200 540 400 500
+    elif [ "$at" = "$was" ]; then
+      adb shell input tap $at; tapped=$at; sleep 2
+    fi
+    was=$at; sleep 1
+  done
+  [ -n "$tapped" ] && echo "== $1: DOES NOTHING at $tapped" || echo "== $1: NOWHERE"; bad=1
 }
 
 adb root; sleep 3; adb wait-for-device
@@ -71,4 +97,18 @@ adb shell rm -f "$files/day.near" "$files/day.subject"
 open; for i in $(seq 1 60); do adb shell ls "$files/day.near" > /dev/null 2>&1 && break; sleep 2; done; echo "found after $((2 * i)) seconds"
 adb shell ls "$files/day.near" || bad=1
 adb shell am force-stop app.cautley; stays photo
+
+# Its work apps have a list of their own, which only the home app may pause.
+adb shell cmd package set-home-activity $home
+work=$(adb shell pm create-user --profileOf 0 --managed Work | grep -o 'id [0-9]*' | tr -dc 0-9)
+if [ -n "$work" ] && adb shell am start-user -w "$work" | grep -q Success; then
+  stays profile
+  press "Show work apps"; adb exec-out screencap -p > work.png
+  press "Pause work"; sleep 5; adb exec-out screencap -p > paused.png
+  press "Resume work"; sleep 5
+  [ "$(alive)" = "$two" ] || { echo "== work: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
+  adb shell pm remove-user "$work"; stays alone
+else
+  echo "== profile: this phone cannot make one, so work is not tried"
+fi
 exit $bad

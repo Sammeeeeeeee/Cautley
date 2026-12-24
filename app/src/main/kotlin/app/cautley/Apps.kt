@@ -47,12 +47,14 @@ import kotlin.math.pow
 
 const val TOP = 4
 private const val ARCHIVE = "app.cautley.ARCHIVE"
+/** Work comes, goes, is paused and is resumed. */
+private val SHIFTS = listOf(Intent.ACTION_MANAGED_PROFILE_ADDED, Intent.ACTION_MANAGED_PROFILE_REMOVED, Intent.ACTION_MANAGED_PROFILE_AVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
 
 class Shortcut(val info: ShortcutInfo, val icon: ImageBitmap?) {
     val name = info.shortLabel?.toString().orEmpty()
 }
 
-class App(val info: LauncherActivityInfo) {
+class App(val info: LauncherActivityInfo, val work: Boolean = false) {
     /** Drawn in the background, so a name can show before its icon does. */
     var home by mutableStateOf<Art?>(null)
     var list by mutableStateOf<Art?>(null)
@@ -74,7 +76,7 @@ class App(val info: LauncherActivityInfo) {
     /** How much of it is here, while a store updates it or brings it back. */
     val coming get() = Apps.coming[owner]
     /** The same in a word, for TalkBack. */
-    val state get() = if (coming != null) "Downloading" else if (paused) "Paused" else null
+    val state get() = listOfNotNull("Work".takeIf { work }, if (coming != null) "Downloading" else if (paused) "Paused" else null).joinToString().ifEmpty { null }
 }
 
 class Apps(private val context: Context, private val choices: Choices) {
@@ -83,6 +85,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     private val known = ConcurrentHashMap<String, App>()
     private val icons = Icons(context)
     private val opens = Opens(prefs)
+    private val employer = Employer(context)
     /** Counted for every app that comes, goes or changes. The list is only made again after one of those. */
     private var changes = 0
     private var listed = -1
@@ -100,11 +103,15 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** By name. */
     var all by mutableStateOf(emptyList<App>())
         private set
-    /** By time spent in them on this phone. */
+    /** By time spent in them on this phone. Work has a list of its own. */
     var used by mutableStateOf(emptyList<App>())
         private set
     /** By how often they are opened from here. */
     var opened by mutableStateOf(emptyList<App>())
+        private set
+    var work by mutableStateOf(emptyList<App>())
+        private set
+    var workPaused by mutableStateOf(false)
         private set
     /** The last few to be installed. */
     var fresh by mutableStateOf(emptyList<App>())
@@ -143,11 +150,16 @@ class Apps(private val context: Context, private val choices: Choices) {
                 intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { context.go(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
+        val shift = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = changed()
+        }
         launcher.registerCallback(callback)
         context.registerReceiver(question, IntentFilter(ARCHIVE), Context.RECEIVER_NOT_EXPORTED)
+        context.registerReceiver(shift, IntentFilter().apply { SHIFTS.forEach(::addAction) }, Context.RECEIVER_NOT_EXPORTED)
         return {
             launcher.unregisterCallback(callback)
             context.unregisterReceiver(question)
+            context.unregisterReceiver(shift)
         }
     }
 
@@ -196,8 +208,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         }
         ranked = found.sortedByDescending { if (it.info.user == Process.myUserHandle()) time[it.packageName] ?: 0 else 0 }
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
-        opens.start(ranked.filter { (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
+        opens.start(ranked.filter { !it.work && (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
         usageAllowed = allowed
+        workPaused = found.find(App::work)?.let { app -> withContext(Dispatchers.IO) { employer.isPaused(app.info.user) } } == true
         sort()
         draw()
     }
@@ -208,10 +221,12 @@ class Apps(private val context: Context, private val choices: Choices) {
             .flatMap { launcher.getActivityList(null, it) }
             .filter { it.componentName.packageName != context.packageName }
             .associateBy { it.version }
+        val working = people.filter(employer::has)
+        val resting = people.filter(employer::isPaused)
         // The icons of apps that have gone, or have been updated since, go with them.
         known.keys.retainAll(here.keys)
         return here.map { (version, info) ->
-            known.getOrPut(version) { App(info) }.apply { paused = info.applicationInfo.flags and ApplicationInfo.FLAG_SUSPENDED != 0 }
+            known.getOrPut(version) { App(info, info.user in working) }.apply { paused = info.user in resting || info.applicationInfo.flags and ApplicationInfo.FLAG_SUSPENDED != 0 }
         }.sortedWith { a, b -> order.compare(a.name, b.name) }
     }
 
@@ -231,18 +246,20 @@ class Apps(private val context: Context, private val choices: Choices) {
         val (unseen, seen) = named.partition { it.id in choices.hidden }
         hidden = unseen
         all = seen
-        used = ranked.filter { it.id !in choices.hidden }
-        fresh = used.filter { it.installed != null }.sortedByDescending { it.installed }.take(8)
-        opened = used.sortedByDescending { opens.of(it.id) }
+        val shown = ranked.filter { it.id !in choices.hidden }
+        used = shown.filter { !it.work }
+        fresh = shown.filter { it.installed != null }.sortedByDescending { it.installed }.take(8)
+        opened = shown.sortedByDescending { opens.of(it.id) }
+        work = opened.filter(App::work)
         arrange()
     }
 
-    /** Favourites first, then whatever is opened most from here. Android is only asked for the usual ones if those are too few. */
+    /** Favourites first, then whatever is opened most from here. Work only comes home as a favourite. Android is only asked for the usual ones if those are too few. */
     private fun arrange() {
         val favourites = choices.favourites.mapNotNull { id -> all.find { it.id == id } }
         val ranked = sequence {
             yieldAll(favourites)
-            yieldAll(opened.filter { opens.of(it.id) > 0 })
+            yieldAll(opened.filter { !it.work && opens.of(it.id) > 0 })
             yieldAll(usual())
             yieldAll(used)
         }.distinctBy(App::id).take(TOP).toList()
@@ -262,27 +279,27 @@ class Apps(private val context: Context, private val choices: Choices) {
             // Whoever has chosen another style since is waiting to draw it.
             if (choices.homeIcons != home || choices.listIcons != list) return
             if (docked && (app.home == null || app.styles.first != home)) {
-                app.home = icons.art(app.info, home, chosen[app.id])
+                app.home = icons.art(app.info, home, chosen[app.id], app.work)
                 app.styles = home to app.styles.second
             }
             if (app.list == null || app.styles.second != list) {
-                app.list = icons.art(app.info, list, chosen[app.id])
+                app.list = icons.art(app.info, list, chosen[app.id], app.work)
                 app.styles = app.styles.first to list
             }
         }
         dock.forEach { draw(it, true) }
         // Half the phone, so that the wallpaper and the home screen need not wait.
         val some = Dispatchers.Default.limitedParallelism((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2))
-        (used + hidden).forEach { if (it.list == null || it.styles.second != list) launch(some) { draw(it, false) } }
+        (used + work + hidden).forEach { if (it.list == null || it.styles.second != list) launch(some) { draw(it, false) } }
     } }
 
     /** One app in any style, to choose between them. A pack shows its own icon. */
     suspend fun sample(app: App, style: String) = withContext(Dispatchers.Default) {
-        if (style in STYLES) icons.art(app.info, style) else runCatching { icons.sample(style) }.getOrNull()
+        if (style in STYLES) icons.art(app.info, style, work = app.work) else runCatching { icons.sample(style) }.getOrNull()
     }
 
     /** One app the way it would be drawn in any style, a pack's included. */
-    suspend fun worn(app: App, style: String) = withContext(Dispatchers.Default) { icons.art(app.info, style, choices.icons[app.id]) }
+    suspend fun worn(app: App, style: String) = withContext(Dispatchers.Default) { icons.art(app.info, style, choices.icons[app.id], app.work) }
 
     /** Gives [app] another icon, or its own back. */
     suspend fun dress(app: App, icon: Chosen?) {
@@ -353,6 +370,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         context.packageManager.getEnableAppLockIntentForPackage(app.packageName, on)?.send(options.toBundle())
     }
 
+    /** Android says so once it is done. */
+    fun pauseWork(on: Boolean) = named.find(App::work)?.let { employer.pause(it.info.user, on) }
+
     suspend fun hide(app: App, away: Boolean) {
         choices.hidden = if (away) choices.hidden + app.id else choices.hidden - app.id
         if (away) choices.favourites -= app.id
@@ -409,7 +429,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
     ).mapNotNull { intent ->
         val name = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
-        all.find { it.packageName == name }
+        all.find { it.packageName == name && !it.work }
     }
 
     companion object {
