@@ -24,6 +24,9 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The keyboard's height last time, so the bar can be there before it. */
     var usualKeyboard by mutableFloatStateOf(0f)
 
+    /** While its picture is taken, the home screen says nothing about whose it is. */
+    var posing by mutableStateOf(false)
+
     var letters by mutableStateOf(emptyList<Char>())
 
     val dp = with(density) { 1.dp.toPx() }

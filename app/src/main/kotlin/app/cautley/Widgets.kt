@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 class Widgets(private val activity: ComponentActivity, private val choices: Choices) {
     private val host = object : AppWidgetHost(activity.applicationContext, HOST) {
         override fun onCreateView(context: Context, id: Int, info: AppWidgetProviderInfo?) = Bare(context)
-        override fun onAppWidgetRemoved(id: Int) = remove(id)
+        override fun onAppWidgetRemoved(id: Int) = remove(id).finish()
     }
     private val manager = AppWidgetManager.getInstance(activity)
     private var adding = 0
@@ -58,7 +58,7 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     /** The widgets of an app that has gone, or has been locked, go with it. Android only says so while it is being listened to. */
     fun start() = runCatching {
         host.startListening()
-        (choices.widgets.keys - host.appWidgetIds.toSet()).forEach(::remove)
+        (choices.widgets.keys - host.appWidgetIds.toSet()).forEach { remove(it).finish() }
     }
     fun stop() = runCatching { host.stopListening() }
 
@@ -238,10 +238,22 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         next()
     }
 
-    fun remove(id: Int) {
+    /** Those that may still come back. */
+    private val leaving = mutableSetOf<Int>()
+
+    fun remove(id: Int): Note {
         if (editing == id) edit(null)
+        val was = choices.widgets.toList()
+        val at = was.indexOfFirst { it.first == id }
         choices.widgets -= id
-        letGo(id)
+        leaving += id
+        return Note("Removed", {
+            leaving -= id
+            if (at >= 0 && id !in choices.widgets) choices.widgets = choices.widgets.toList().toMutableList().apply { add(at.coerceAtMost(size), was[at]) }.toMap()
+        }) {
+            leaving -= id
+            if (id !in choices.widgets) letGo(id)
+        }
     }
 
     /** A look that has one like it would have to ask for it again. */
@@ -250,7 +262,7 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
     }
 
     /** Lets go of what is neither in the dock nor in a look. */
-    fun sweep() = host.appWidgetIds.filter { it != adding && it !in choices.widgets }.forEach(::letGo)
+    fun sweep() = host.appWidgetIds.filter { it != adding && it !in choices.widgets && it !in leaving }.forEach(::letGo)
 
     companion object {
         const val HOST = 1

@@ -2,6 +2,8 @@
 
 Save a home screen in Settings › Looks. It keeps all your settings, the wallpaper and the widgets. Apps you have hidden since stay hidden.
 
+If your setup isn't saved when another app switches looks, it is kept as a look called **Before**. The next time replaces it, unless you give it another name.
+
 ## Modes and Routines
 Looks and **Next wallpaper** are shortcuts of the app Cautley. Choose one as the action of a routine.
 

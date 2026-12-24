@@ -1,9 +1,13 @@
 **New**
 - **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back. If your current setup isn't saved, you can save it first
-- **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file"
+- **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file". If you share it, you can leave out your hidden apps
+- **Undo:** removed a look or a widget by mistake? Tap "Undo"
+- **Routines lose nothing:** when a routine switches looks and your setup isn't saved, it's kept as a look called "Before"
 
 **Better**
 - Backup is now part of Looks
+- You can save as many looks as you like
+- A look's picture no longer shows your calendar, alarm or widgets
 - "Hidden apps" is now "Hide and lock"
 - Where an app can't be locked, Lock is grey instead of missing
 

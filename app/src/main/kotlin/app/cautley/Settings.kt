@@ -83,7 +83,7 @@ enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestur
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, tell: (Note) -> Unit, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -163,9 +163,9 @@ fun Settings(
             Box(Modifier.fillMaxSize().background(palette.ground).clickable(null, null) {}) {
                 when (room) {
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
-                    Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
+                    Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back, tell) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Looks -> LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
+                    Room.Looks -> LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night), stage) }, palette, ::back, tell) { motion.moveSettings(false) }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
                     Room.Choice -> ChoiceRoom(apps, choices, palette)

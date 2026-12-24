@@ -92,7 +92,7 @@ private const val EDGE = 12
 @Composable
 fun Floor(
     pager: PagerState, music: Music, widgets: Widgets, ids: List<Int>, stage: Stage, palette: Palette,
-    open: (String, Rect) -> Unit, add: () -> Unit, closed: () -> Unit,
+    open: (String, Rect) -> Unit, add: () -> Unit, tell: (Note) -> Unit, closed: () -> Unit,
 ) {
     val feel = LocalFeel.current
     val motion = stage.motion
@@ -110,7 +110,7 @@ fun Floor(
                     shape = Upper(stage.rise, stage.round)
                     clip = true
                     translationX = (1 - motion.card).coerceAtLeast(0f) * 60 * stage.dp
-                    alpha = smooth(.3f, .9f, motion.card)
+                    alpha = if (stage.posing) 0f else smooth(.3f, .9f, motion.card)
                 }
                 .nestedScroll(back)
                 .pointerInput(Unit) {
@@ -178,7 +178,7 @@ fun Floor(
                                 if (page > 1) Act("Left", palette, { arrow(it, -1) }) { widgets.move(id, -1) }
                                 if (page < ids.size) Act("Right", palette, { arrow(it, 1) }) { widgets.move(id, 1) }
                                 if (remember { widgets.mayChange(id) }) Act("Set up", palette, { sliders(it) }) { widgets.change(id) }
-                                Act("Remove", palette, { bin(it) }) { widgets.remove(id) }
+                                Act("Remove", palette, { bin(it) }) { tell(widgets.remove(id)) }
                                 Act("Done", palette, { tick(it) }) { widgets.edit(null) }
                             }
                         }
