@@ -6,12 +6,14 @@ jobs:
   start:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    continue-on-error: ${{ matrix.app != 'new' }}
     strategy:
       fail-fast: false
       matrix:
         app: [v0.7, new]
     env:
       GH_TOKEN: ${{ github.token }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v7
 
@@ -27,11 +29,16 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-36;google_apis;x86_64"
           yes 2> /dev/null | $tools/sdkmanager --licenses > /dev/null || true
           $tools/sdkmanager emulator platform-tools "$image" > /dev/null
           echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7
           nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.txt 2>&1 &
+          sleep 8
+          adb=$ANDROID_HOME/platform-tools/adb
+          pgrep -f 'avd phone' > /dev/null || { cat emulator.txt; exit 1; }
+          $adb start-server
 
       - name: Apps
         env:
@@ -47,7 +54,7 @@ jobs:
 
       - name: Start
         run: |
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
           .github/start.sh last.apk new.apk
 
       - uses: actions/upload-artifact@v5

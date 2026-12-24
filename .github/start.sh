@@ -1,29 +1,49 @@
 #!/bin/bash
-# Puts the last release on a phone, chooses a wallpaper with something in front of the clock, updates to the new one, and sees whether that stays open.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the photo, and as the home app.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
 prefs=/data/data/app.cautley/shared_prefs/home.xml
 alive() { adb shell pidof app.cautley | tr -d '\r'; }
-change() { adb shell am broadcast -p app.cautley -a app.cautley.CHANGE "$@" > /dev/null; }
+open() { adb shell am start -W -n $home | grep -i "status\|error"; }
+bad=0
 
-adb root > /dev/null; adb wait-for-device; sleep 3
+# Changes what is saved while it is closed: name=true or name=false.
+keep() {
+  adb shell am force-stop app.cautley; sleep 1
+  adb shell cat $prefs > prefs.xml
+  python3 - "$@" <<'P'
+import sys, xml.etree.ElementTree as x
+try: root = x.parse('prefs.xml').getroot()
+except x.ParseError: root = x.Element('map')
+for name, value in (it.split('=') for it in sys.argv[1:]):
+    for old in root.findall(f"*[@name='{name}']"): root.remove(old)
+    x.SubElement(root, 'boolean', name=name, value=value)
+x.ElementTree(root).write('prefs.xml', encoding='utf-8', xml_declaration=True)
+P
+  adb shell "mkdir -p ${prefs%/*}; cat > $prefs; chown -R \$(stat -c %u:%g /data/data/app.cautley) ${prefs%/*}; restorecon -RF ${prefs%/*}" < prefs.xml
+}
+
+# Opens it, and sees whether it is the same one a while later.
+stays() {
+  adb logcat -b all -c
+  open; sleep 9; one=$(alive); sleep 5; two=$(alive)
+  adb exec-out screencap -p > "$1.png"
+  adb logcat -b crash -d | grep -v "beginning of" > crash.txt
+  if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
+}
+
+adb root; sleep 3; adb wait-for-device
 adb install -g "$1" || exit 1
-adb shell cmd package set-home-activity $home
-adb shell am start -W -n $home; sleep 8
-adb shell am force-stop app.cautley
-adb shell "grep -q others $prefs 2>/dev/null || { [ -f $prefs ] && sed -i 's#</map>#<boolean name=\"others\" value=\"true\" /></map>#' $prefs; }"
-adb shell am start -W -n $home; sleep 5
-change --es wallpaper Sierra --es behind on; sleep 6
-adb shell am start -W -n $home; sleep 6
-echo "== before"; adb shell cat $prefs; echo "alive: $(alive)"
-adb exec-out screencap -p > before.png
+open; sleep 6
+keep others=true guided=true
+open; sleep 5
+adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 6
+echo "== the last one"; adb shell cat $prefs; adb shell ls /data/data/app.cautley/files
+adb exec-out screencap -p > last.png
 
-adb logcat -b all -c
 adb install -r -g "$2" || exit 1
-adb shell am start -W -n $home; sleep 15
-one=$(alive); sleep 8; two=$(alive)
-adb exec-out screencap -p > after.png
-echo "== after: $one, then $two"
-adb logcat -b crash -d | head -150 | tee crash.txt
-[ -n "$one" ] && [ "$one" = "$two" ] && [ ! -s crash.txt ]
+keep behind=false; stays front
+keep behind=true; stays behind
+adb shell cmd package set-home-activity $home; stays home
+exit $bad
