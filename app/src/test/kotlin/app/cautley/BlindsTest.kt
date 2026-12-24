@@ -66,16 +66,13 @@ class BlindsTest : Rig() {
     }
 
     @Test
-    fun `hidden apps can only be read from the front`() {
+    fun `the page can only be read from the front, if that is wanted`() {
         start()
         settings()
-        press("Hidden apps")
+        press("Hidden and locked apps")
         assertFalse("not before it is asked for", shut)
-        back()
         press(SWITCH)
         shot("privacy")
-        assertFalse(shut)
-        press("Hidden apps")
         assertTrue(shut)
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         assertFalse("in another app", shut)
@@ -83,23 +80,10 @@ class BlindsTest : Rig() {
         settle()
         assertTrue(shut)
         back()
-        assertFalse(shut)
-    }
-
-    @Test
-    fun `and so can the menu of a locked app`() {
-        start()
-        choices.blinds = true
-        find("Maps").performTouchInput { longClick() }
-        settle()
-        assertFalse("not of any other", shut)
-        rule.onRoot().performTouchInput { down(Offset(centerX, 60f)); up() }
-        settle()
-        find("Browser").performTouchInput { longClick() }
-        settle()
+        assertFalse("on any other page", shut)
+        press("Hidden and locked apps")
         assertTrue(shut)
-        rule.onRoot().performTouchInput { down(Offset(centerX, 60f)); up() }
-        settle()
+        press(SWITCH)
         assertFalse(shut)
     }
 
@@ -108,11 +92,12 @@ class BlindsTest : Rig() {
         there = false
         start()
         settings()
+        press("Hidden and locked apps")
         rule.onNode(hasText(SWITCH)).assertDoesNotExist()
     }
 
     private companion object {
-        const val SWITCH = "Privacy display for hidden and locked apps"
+        const val SWITCH = "Privacy display on this page"
         var there = false
         var shut = false
     }

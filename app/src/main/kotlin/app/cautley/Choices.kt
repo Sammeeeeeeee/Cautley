@@ -13,6 +13,12 @@ import kotlin.reflect.KProperty
 class Choices(context: Context) {
     private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
 
+    init {
+        if ("guided" !in prefs) prefs.edit { putBoolean("guided", prefs.all.isNotEmpty()) }
+    }
+
+    /** Whether they know their way about. Whoever has used the launcher before does. */
+    var guided by flag("guided")
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")

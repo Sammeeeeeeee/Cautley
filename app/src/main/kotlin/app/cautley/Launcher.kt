@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
@@ -200,12 +201,20 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     /** Closed by hand while the music played: it stays closed until something new starts. */
     var dismissed by remember { mutableStateOf(false) }
 
+    var lesson by rememberSaveable { mutableStateOf<Lesson?>(null) }
+    var touched by remember { mutableStateOf(false) }
+    fun teach(what: Lesson?) {
+        lesson = what
+        if (what == null) choices.guided = true
+    }
+    LaunchedEffect(visit.isHome) { if (visit.isHome && lesson == null && !choices.guided && context.canSwipe()) teach(Lesson.Search) }
+
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
-        stage.asking = if (visit.isHome && apps.usageAllowed) 0f else 42 * stage.dp
+        stage.asking = if (visit.isHome && apps.usageAllowed && lesson == null) 0f else 42 * stage.dp
         stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
@@ -508,6 +517,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 stage.size = it.toSize()
                 if (stage.usualKeyboard == 0f) stage.usualKeyboard = it.height * .36f
             }
+            .then(if (lesson == null) Modifier else Modifier.pointerInput(Unit) {
+                awaitPointerEventScope { while (true) touched = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed } }
+            })
             .pointerInput(stage) {
                 awaitEachGesture {
                     // The edge asks first. Otherwise a finger resting there becomes a long press, and the letters stop following it.
@@ -622,7 +634,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                         feel.lift()
                         motion.moveLook(true)
                     }
-                    Ask(apps, visit.isHome, stage, colours.high)
+                    if (lesson == null) Ask(apps, visit.isHome, stage, colours.high) else Upper("Skip guide", stage, colours.high) { teach(null) }
                 }
                 Events(now, visit.arrivals, choices, stage, clockPalette)
                 LetterApps(groups, stage, page, taps)
@@ -673,6 +685,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     },
             )
         }
+        lesson?.let { now ->
+            Guide(now, stage, groups[motion.letter].orEmpty().size, typed, touched) {
+                teach(Lesson.entries.drop(now.ordinal + 1).firstOrNull { it != Lesson.App || apps.dock.isNotEmpty() })
+            }
+        }
         Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
             motion.moveMenu(false)
             if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
@@ -681,6 +698,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             scope.launch { apps.favourite(app, instead) }
         }
         Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, {
+            touched = false
+            motion.moveSettings(false)
+            teach(Lesson.Search)
+        }, {
             hanging = it
             motion.moveSettings(false)
             motion.moveLook(true)
@@ -832,16 +853,24 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
         !apps.usageAllowed -> "Show most used apps"
         else -> return
     }
-    if (stage.motion.lettersOpen) return
-    BasicText(
+    Upper(text, stage, palette) {
+        if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
+        else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))
+            context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+}
+
+/** Something to tap at the top of the home screen. */
+@Composable
+private fun Upper(text: String, stage: Stage, palette: Palette, act: () -> Unit) {
+    if (!stage.motion.lettersOpen) BasicText(
         text,
         Modifier
-            .graphicsLayer { translationY = stage.statusBar - stage.motion.open * stage.travel }
-            .clickable(null, null) {
-                if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
-                else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))
-                    context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            .graphicsLayer {
+                translationY = stage.statusBar - stage.motion.open * stage.travel
+                alpha = 1 - smooth(0f, .4f, stage.motion.look)
             }
+            .clickable(null, null, role = Role.Button, onClick = act)
             .padding(horizontal = MARGIN.dp, vertical = 14.dp),
         Body.copy(color = palette.text),
     )

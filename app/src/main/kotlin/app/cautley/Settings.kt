@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,19 +69,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Hidden, Gestures, Access, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -106,8 +111,12 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
-    // Android's own. Not every phone has it yet.
-    val appLock = remember(visits) { Intent("android.settings.APP_LOCK_SETTINGS").takeIf { it.resolveActivity(context.packageManager) != null } }
+    val scope = rememberCoroutineScope()
+    // Android asks in front of the launcher before it locks an app.
+    LifecycleResumeEffect(apps) {
+        val look = scope.launch { apps.seeLocks() }
+        onPauseOrDispose { look.cancel() }
+    }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
             Modifier.fillMaxSize()
@@ -136,8 +145,7 @@ fun Settings(
             Spacer(Modifier.height(8.dp))
             Column(Modifier.rising(stage, 2)) {
                 Line("Widgets", palette) { path += Room.Widgets }
-                Line("Hidden apps", palette) { path += Room.Hidden }
-                Line("App lock", palette, if (appLock == null) "Coming soon" else "", go = appLock?.let { { context.go(it) } })
+                Line(apps.kept, palette) { path += Room.Hidden }
                 Line("Gestures", palette) { path += Room.Gestures }
                 Line("Permissions", palette) { path += Room.Access }
                 Line("About", palette) { path += Room.About }
@@ -161,8 +169,9 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, open)
-                    Room.Gestures -> GestureRoom(palette, ::back)
+                    Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
+                    Room.Choice -> ChoiceRoom(apps, choices, palette)
+                    Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
@@ -192,7 +201,7 @@ fun version(): String = LocalContext.current.run { remember { packageManager.get
 fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
-        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1, autoSize = TextAutoSize.StepBased(18.sp, Title.fontSize))
     }
     content()
 }
@@ -261,7 +270,6 @@ private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifie
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
-    if (Blinds.there) Switch("Privacy display for hidden and locked apps", choices.blinds, null, palette, each, DrawScope::blinds) { choices.blinds = it }
 }
 
 /** Without leave it is wanted all the same, and comes on as soon as Android allows it. */

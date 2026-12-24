@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,8 +94,7 @@ fun Menu(
             context.go(Intent(Intent.ACTION_DELETE, "package:${app.packageName}".toUri()).putExtra(Intent.EXTRA_USER, app.info.user))
         }
     }
-    Blinds(choices.blinds && held.locked == true && motion.menuOpen)
-    val across = if (deeds.size > 6) 4 else deeds.size
+    val across = if (deeds.size > if (LocalDensity.current.fontScale < 1.3f) 6 else 4) (deeds.size + 1) / 2 else deeds.size
     if (motion.menuOpen) Box(Modifier.fillMaxSize().clickable(null, null) { motion.moveMenu(false) })
     Column(
         Modifier
@@ -189,8 +189,7 @@ fun DrawScope.eye(colour: Color, shut: Boolean) {
     if (shut) drawLine(colour, Offset(wide * .16f, wide * .14f), Offset(wide * .84f, wide * .86f), line, StrokeCap.Round)
 }
 
-/** What a tap will make of it. */
-private fun DrawScope.lock(colour: Color, open: Boolean) {
+fun DrawScope.lock(colour: Color, open: Boolean) {
     val wide = size.width
     val line = wide * LINE
     drawRoundRect(colour, Offset(wide * .16f, wide * .44f), Size(wide * .68f, wide * .47f), CornerRadius(wide * .13f), style = Stroke(line))

@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -16,14 +17,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +41,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -138,24 +144,74 @@ fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Pale
     }
 }
 
+/** What is hidden or locked. */
+private val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
+
+/** Not every phone can lock apps yet. */
+val Apps.kept get() = if (locks.isEmpty()) "Hidden apps" else "Hidden and locked apps"
+
+/** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
-fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, open: (App) -> Unit) = Hall("Hidden apps", palette, back) {
+fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
     Blinds(choices.blinds)
-    val scope = rememberCoroutineScope()
-    if (apps.hidden.isEmpty()) return@Hall BasicText("To hide an app, hold it and tap Hide.", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
+    val first = remember { apps.away }
+    val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
-        items(apps.hidden, key = { it.id }) { app ->
-            Row(Modifier.animateItem().fillMaxWidth().height(68.dp).clickable(null, null) { open(app) }, verticalAlignment = Alignment.CenterVertically) {
-                Canvas(Modifier.size(ICON.dp)) { app.list?.draw(this, center.x, center.y, size.width, palette) }
-                BasicText(app.name, Modifier.weight(1f).padding(start = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                Canvas(
-                    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = "Show ${app.name}" }
-                        .clickable(null, null) { scope.launch { apps.hide(app, false) } }.padding(13.dp),
-                ) { eye(palette.text, shut = true) }
+        if (Blinds.there) item("blinds") {
+            Switch("Privacy display on this page", choices.blinds, null, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
+        }
+        items(shown, key = { it.id }) { Keep(it, apps, palette, Modifier.animateItem().clickable(null, null) { open(it) }) }
+        item("add") {
+            Row(Modifier.animateItem().fillMaxWidth().height(68.dp).clickable(null, null, role = Role.Button, onClick = add), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(ICON.dp)) {
+                    drawRoundRect(palette.ink.copy(alpha = .14f), cornerRadius = CornerRadius(size.width * .3f))
+                    rotate(45f) { cross(palette.ink) }
+                }
+                BasicText("Add apps", Modifier.padding(horizontal = GAP.dp), Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
             }
         }
     }
 }
+
+/** Every other app, to hide or lock. */
+@Composable
+fun ChoiceRoom(apps: Apps, choices: Choices, palette: Palette) = Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    Blinds(choices.blinds)
+    val query = rememberTextFieldState()
+    val typed = query.text.toString()
+    val first = remember { apps.away }
+    val shown = remember(apps.hidden, apps.all, typed) { search(apps.named.filter { it.id !in first }, typed) }
+    Seek("Search apps", query, palette) { magnifier(center.x, center.y, 26 * density, palette.text) }
+    if (shown.isEmpty()) return@Column Empty(palette)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
+        items(shown, key = { it.id }) { Keep(it, apps, palette, Modifier.animateItem()) }
+    }
+}
+
+/** An app, and whether it is locked and hidden. A tap on either turns it around. */
+@Composable
+private fun Keep(app: App, apps: Apps, palette: Palette, modifier: Modifier) = Row(modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
+    val scope = rememberCoroutineScope()
+    val feel = LocalFeel.current
+    val hidden = app in apps.hidden
+    val locked = apps.locks[app.id]
+    Canvas(Modifier.size(ICON.dp)) { app.list?.draw(this, center.x, center.y, size.width, palette) }
+    BasicText(app.name, Modifier.weight(1f).padding(horizontal = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+    if (locked != null && Build.VERSION.SDK_INT >= 37) Sign(if (locked) "Unlock ${app.name}" else "Lock ${app.name}", locked, palette, { lock(it, open = !locked) }) {
+        feel.press()
+        apps.lock(app, !locked)
+    }
+    Sign(if (hidden) "Show ${app.name}" else "Hide ${app.name}", hidden, palette, { eye(it, shut = hidden) }) {
+        feel.press()
+        scope.launch { apps.hide(app, !hidden) }
+    }
+}
+
+/** How something is, which a tap turns around. */
+@Composable
+private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(Color) -> Unit, tap: () -> Unit) = Canvas(
+    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = does }.clickable(null, null, role = Role.Button, onClick = tap).padding(13.dp),
+) { sign(if (on) palette.ink else palette.quiet) }
 
 /** What works only if Android allows it. */
 @Composable

@@ -75,7 +75,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     private var profiles = emptyList<UserHandle>()
 
     /** Everything on the phone, by name and most used first. What is hidden is in no other list. */
-    private var named = emptyList<App>()
+    var named = emptyList<App>()
+        private set
     private var ranked = emptyList<App>()
     var hidden by mutableStateOf(emptyList<App>())
         private set
@@ -93,6 +94,9 @@ class Apps(private val context: Context, private val choices: Choices) {
     var fresh by mutableStateOf(emptyList<App>())
         private set
     var dock by mutableStateOf(emptyList<App>())
+        private set
+    /** Every app that Android can lock, and whether it has. */
+    var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
     var usageAllowed by mutableStateOf(true)
         private set
@@ -261,6 +265,10 @@ class Apps(private val context: Context, private val choices: Choices) {
         return withContext(Dispatchers.IO) {
             runCatching { launcher.getApplicationInfo(app.packageName, 0, app.info.user).takeIf { it.isAppLockSupported }?.isAppLockEnabled }.getOrNull()
         }
+    }
+
+    suspend fun seeLocks() {
+        locks = withContext(Dispatchers.IO) { named.mapNotNull { app -> locked(app)?.let { app.id to it } }.toMap() }
     }
 
     /** Android asks for a fingerprint or the PIN first, and does the rest. */
