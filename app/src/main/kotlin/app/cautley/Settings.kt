@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -165,7 +166,11 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back, tell) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Looks -> LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night), stage) }, palette, ::back, tell) { motion.moveSettings(false) }
+                    Room.Looks -> {
+                        // What is on it is no part of a look, and would be in the way of its picture.
+                        LaunchedEffect(motion.cardOpen) { if (motion.cardOpen) motion.moveCard(false) }
+                        LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night), stage) }, palette, ::back, tell) { motion.moveSettings(false) }
+                    }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
                     Room.Choice -> ChoiceRoom(apps, choices, palette)

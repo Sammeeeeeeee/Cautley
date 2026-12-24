@@ -153,14 +153,14 @@ class LookFileTest : Rig() {
         assertTrue(choices.widgets.isEmpty())
         looks()
         tap("Night")
-        until { says("Don’t save") }
-        press("Don’t save")
+        until { says("Discard") }
+        press("Discard")
         until { !says("Add from a file") }
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
         assertEquals(mapOf(id to 180), choices.widgets)
         assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
-        assertEquals("what was hidden since stays hidden", setOf(CAMERA, MAPS), choices.hidden)
+        assertEquals("what is hidden here stays as it is", setOf(MAPS), choices.hidden)
         assertTrue("routines still work", choices.others)
 
         // Another phone, more or less.
@@ -194,12 +194,20 @@ class LookFileTest : Rig() {
         allow()
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
+        assertEquals("both are hidden", setOf(CAMERA, MAPS), choices.hidden)
         assertEquals(180, choices.widgets.values.single())
         assertEquals(weather, widgets.info(choices.widgets.keys.single())?.provider)
         shot("look back")
 
-        // The same file again is the same look, and its widget is here by now under another number.
+        // Its widget is here by now, under another number.
         placed = choices.widgets.keys.toIntArray()
+        until { File(added.folder, "here").exists() }
+        choices.hidden = emptySet()
+        choices.face = Face.Line
+        rule.runOnUiThread { app.cautley.work.launch { app.cautley.looks.wear(added) } }
+        until { choices.face == Face.Dial }
+        assertEquals("but only once", emptySet<String>(), choices.hidden)
+        // The same file again is the same look.
         looks()
         add(out.toByteArray())
         until { app.cautley.looks.all.single() !== added }
@@ -212,6 +220,9 @@ class LookFileTest : Rig() {
         assertEquals(Face.Dial to 1, choices.face to app.cautley.looks.all.size)
     }
 
+    private val all get() = app.cautley.looks.all
+    private val worn get() = app.cautley.looks.worn?.name
+
     @Test
     fun `what is not in a look yet can be saved first`() {
         start()
@@ -220,7 +231,8 @@ class LookFileTest : Rig() {
         looks()
         look()
         press("Save this look")
-        until { app.cautley.looks.all.size == 1 }
+        until { all.size == 1 }
+        assertEquals("Look 1", worn)
         // Nothing would be lost, so nothing is asked.
         tap("Look 1")
         until { !says("Add from a file") }
@@ -230,29 +242,111 @@ class LookFileTest : Rig() {
         looks()
         look()
         tap("Look 1")
-        until { says("Don’t save") }
-        shot("not saved")
-        assertEquals("only asks", Face.Stacked, choices.face)
+        until { says("Discard") }
+        shot("changed")
         // Back is a no to all of it.
         back()
-        assertFalse(says("Don’t save"))
-        assertEquals(Face.Stacked to 1, choices.face to app.cautley.looks.all.size)
+        assertFalse(says("Discard"))
+        assertEquals("only asks", Face.Stacked to 1, choices.face to all.size)
+        press("Save this look")
+        until { all.size == 2 }
+        assertEquals("Look 2", worn)
+
+        // Neither old nor new: the one it came from can have it, or another.
+        choices.face = Face.Words
+        val second = all.last()
+        val image = second.image!!.readBytes()
+        settle()
+        look()
         tap("Look 1")
         until { says("Don’t save") }
-        press("Save")
+        shot("not saved")
+        press("Update Look 2")
         until { !says("Add from a file") }
-        assertEquals(Face.Dial to 2, choices.face to app.cautley.looks.all.size)
-        choices.hidden = setOf(CAMERA)
+        assertEquals(Face.Dial to "Look 1", choices.face to worn)
+        assertEquals("what asks for it still finds it", listOf("Look 1", second.id), listOf(all.first().name, all.last().id))
+        assertFalse(image.contentEquals(all.last().image!!.readBytes()))
         looks()
         tap("Look 2")
         until { !says("Add from a file") }
-        assertEquals(Face.Stacked to Wall.Sierra, choices.face to pictures.wall(false))
+        assertEquals(Face.Words to Wall.Sierra, choices.face to pictures.wall(false))
+        choices.face = Face.Line
+        looks()
+        look()
+        tap("Look 1")
+        until { says("Save as new") }
+        press("Save as new")
+        until { !says("Add from a file") }
+        assertEquals(Face.Dial to 3, choices.face to all.size)
 
+        // Another wallpaper is not in there. The page stays, as there is nothing else to put on.
         hang(Wall.Silk)
         looks()
+        look()
+        tap("Look 1")
+        until { says("Discard") }
+        press("Update")
+        until { says("Updated") }
+        shot("updated")
+        assertTrue(says("Add from a file"))
+        assertEquals(3, all.size)
+        tap("Look 1")
+        until { !says("Add from a file") }
+        assertEquals(Wall.Silk, pictures.wall(false))
+
+        // What came from nowhere.
+        looks()
+        tap("Remove Look 1")
+        pass()
+        assertNull(worn)
+        choices.face = Face.Hour
+        look()
         tap("Look 2")
-        // Another wallpaper is not in there.
         until { says("Don’t save") }
+        shot("from nowhere")
+        press("Save")
+        until { !says("Add from a file") }
+        assertEquals(Face.Words to 3, choices.face to all.size)
+        restart()
+        assertEquals("Look 2", worn)
+    }
+
+    @Test
+    fun `an update that was cut short loses nothing`() {
+        start()
+        runBlocking { app.cautley.looks.save(null) }
+        val folder = all.single().folder
+        val (old, new) = listOf(".old", ".new").map { File(folder.path + it) }
+        folder.copyRecursively(new)
+        assertTrue(folder.renameTo(old))
+        assertEquals(listOf(folder), Looks(app.cautley).all.map(Look::folder))
+        assertFalse(old.exists() || new.exists())
+        folder.copyRecursively(old)
+        assertEquals(listOf(folder), Looks(app.cautley).all.map(Look::folder))
+        assertFalse(old.exists())
+    }
+
+    @Test
+    fun `the panel is not in the picture`() {
+        start()
+        hang(Wall.Fuji)
+        settle()
+        looks()
+        look()
+        press("Save this look")
+        until { all.size == 1 }
+        repeat(2) { back() }
+        tap("Widgets")
+        rule.mainClock.advanceTimeBy(2000)
+        settle()
+        shot("panel")
+        looks()
+        look()
+        press("Save this look")
+        until { all.size == 2 }
+        val (without, with) = all.map { it.image!!.readBytes() }
+        shot("panel put away")
+        assertArrayEquals(without, with)
     }
 
     @Test

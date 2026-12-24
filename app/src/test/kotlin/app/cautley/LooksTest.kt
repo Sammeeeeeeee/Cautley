@@ -99,8 +99,8 @@ class LooksTest : Rig() {
         looks()
         shot("again")
         tap("Night")
-        until { rule.onAllNodes(hasText("Don’t save")).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasText("Don’t save")).performClick()
+        until { rule.onAllNodes(hasText("Discard")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("Discard")).performClick()
         until { choices.face == Face.Dial }
         rule.mainClock.advanceTimeBy(2500)
         settle()

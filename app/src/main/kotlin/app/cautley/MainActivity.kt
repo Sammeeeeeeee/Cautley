@@ -20,7 +20,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -80,6 +82,7 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         widgets = Widgets(this, choices)
         unwatch = apps.watch(::load)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { apps.follow() } }
         lifecycleScope.launch { pictures.load(dark) }
         unhear = music.watch()
         cautley.looks.publish()

@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -231,8 +232,7 @@ fun LookRoom(
             busy = false
         }
     }
-    /** What is here now, and the look to change to once it is clear what becomes of that. */
-    var asked by remember { mutableStateOf<Pair<Bitmap?, Look>?>(null) }
+    var asked by remember { mutableStateOf<Swap?>(null) }
     /** The look to put in a file, once it is clear what of it. */
     var going by remember { mutableStateOf<Look?>(null) }
     suspend fun wear(look: Look) {
@@ -249,10 +249,11 @@ fun LookRoom(
             ) {
                 items(looks.all, key = Look::id) { look ->
                     val image by imageOf(look)
+                    val worn = look == looks.worn
                     Column(Modifier.animateItem()) {
-                        Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
-                            once { if (looks.saved(look)) wear(look) else asked = runCatching(photo).getOrNull() to look }
-                        }) { image?.let { cover(it, size) } }
+                        Phone(palette, Modifier.semantics { contentDescription = look.name; selected = worn }.clickable(null, null, role = Role.Button) {
+                            once { if (looks.saved(look)) wear(look) else asked = Swap(runCatching(photo).getOrNull(), looks.worn, look) }
+                        }, worn) { image?.let { cover(it, size) } }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Canvas(Modifier.offset(x = (-14).dp).size(48.dp).semantics { contentDescription = "Save ${look.name} to a file" }.clickable(null, null, !files.busy) { once { if (looks.hides(look)) going = look else files.save(look, true) } }.padding(14.dp)) { tray(palette.soft) }
                             BasicTextField(
@@ -288,9 +289,18 @@ fun LookRoom(
                 }
             }
         }
-        First(asked, palette, { asked = null }) { (now, look), save ->
+        First(asked, palette, { asked = null }) { change, now ->
             asked = null
-            once { if (!save || looks.save(now ?: photo())) wear(look) else tell(Note("Your setup can’t be saved")) }
+            once {
+                val done = when (now) {
+                    Now.Lost -> true
+                    Now.Saved -> looks.save(change.now ?: photo())
+                    Now.Kept -> looks.update(change.from!!, change.now ?: photo())
+                }
+                if (!done) tell(Note("Your setup can’t be saved"))
+                else if (now == Now.Kept && change.from == change.to) tell(Note("Updated"))
+                else wear(change.to)
+            }
         }
         Whole(going, palette, { going = null }) { look, whole ->
             going = null
@@ -299,21 +309,35 @@ fun LookRoom(
     }
 }
 
-/** Asks whether to save what is here before a look takes its place. Anywhere else is a no to all of it. */
+/** What is here [now], the look it came [from], if any, and the one [to] take its place. */
+private class Swap(val now: Bitmap?, val from: Look?, val to: Look)
+
+/** What becomes of what is here now: nothing, a look of its own, or a part of the one it came from. */
+private enum class Now { Lost, Saved, Kept }
+
+/** Asks what to do with what is here before a look takes its place. Anywhere else is a no to all of it. */
 @Composable
-private fun First(asked: Pair<Bitmap?, Look>?, palette: Palette, close: () -> Unit, choose: (Pair<Bitmap?, Look>, Boolean) -> Unit) {
-    Card(asked, "Save your current setup first?", palette, close, { choose(it, false) }, "Don’t save", { choose(it, true) }, "Save") { (now, look) ->
+private fun First(asked: Swap?, palette: Palette, close: () -> Unit, choose: (Swap, Now) -> Unit) {
+    fun Look.called() = name.trim().ifEmpty { "look" }
+    Card(asked, { if (it.from == it.to) "Update ${it.to.called()} with your changes?" else "Save your current setup first?" }, palette, close, {
+        fun answer(says: String, now: Now) = Answer(says) { choose(it, now) }
+        when (it.from) {
+            null -> listOf(answer("Don’t save", Now.Lost), answer("Save", Now.Saved))
+            it.to -> listOf(answer("Discard", Now.Lost), answer("Update", Now.Kept))
+            else -> listOf(answer("Don’t save", Now.Lost), answer("Save as new", Now.Saved), answer("Update ${it.from.called()}", Now.Kept))
+        }
+    }) { change ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                val image = remember(now) { now?.asImageBitmap() }
+                val image = remember(change) { change.now?.asImageBitmap() }
                 Phone(palette) { image?.let { cover(it, size) } }
                 Under("Now", palette)
             }
             Canvas(Modifier.padding(bottom = 54.dp).size(24.dp)) { rotate(180f) { arrow(palette.soft) } }
             Column(Modifier.weight(1f)) {
-                val image by imageOf(look)
+                val image by imageOf(change.to)
                 Phone(palette) { image?.let { cover(it, size) } }
-                Under(look.name, palette)
+                Under(change.to.name, palette)
             }
         }
     }
@@ -322,13 +346,15 @@ private fun First(asked: Pair<Bitmap?, Look>?, palette: Palette, close: () -> Un
 /** Asks whether a file of a look should say which apps are hidden. */
 @Composable
 private fun Whole(asked: Look?, palette: Palette, close: () -> Unit, choose: (Look, Boolean) -> Unit) =
-    Card(asked, "Include your hidden apps?", palette, close, { choose(it, false) }, "Leave out", { choose(it, true) }, "Include") {}
+    Card(asked, { "Include your hidden apps?" }, palette, close, { listOf(Answer("Leave out") { choose(it, false) }, Answer("Include") { choose(it, true) }) }) {}
 
-/** Comes up from below with a question about something, [asked], and stays while it goes away again. */
+private class Answer(val says: String, val act: () -> Unit)
+
+/** Comes up from below with a question about something, [asked], and stays while it goes away again. The last of the [answers] is the one to expect. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T : Any> Card(
-    asked: T?, question: String, palette: Palette, close: () -> Unit, no: (T) -> Unit, noSays: String, yes: (T) -> Unit, yesSays: String, about: @Composable (T) -> Unit,
+    asked: T?, question: (T) -> String, palette: Palette, close: () -> Unit, answers: (T) -> List<Answer>, about: @Composable (T) -> Unit,
 ) {
     val up by animateFloatAsState(if (asked == null) 0f else 1f, spring(.86f, 420f))
     var last by remember { mutableStateOf(asked) }
@@ -336,20 +362,21 @@ private fun <T : Any> Card(
     val it = last ?: return
     if (asked == null && up < .01f) return
     if (asked != null) BackHandler(onBack = close)
+    // A name that changes meanwhile changes nothing here.
+    val (title, choices) = remember(it) { question(it) to answers(it) }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .45f * up.coerceIn(0f, 1f)) }.clickable(null, null, asked != null, onClick = close), Alignment.BottomCenter) {
         Column(
             Modifier.graphicsLayer { translationY = (1 - up) * size.height * 1.1f }
                 .navigationBarsPadding().padding(8.dp).widthIn(max = 480.dp).fillMaxWidth()
                 .background(lerp(palette.ground, Color.White, if (palette.dark) .07f else .8f), RoundedCornerShape(36.dp))
-                .clickable(null, null) {}.semantics { paneTitle = question }
+                .clickable(null, null) {}.semantics { paneTitle = title }
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BasicText(question, Modifier.padding(top = 6.dp, bottom = 22.dp), Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+            BasicText(title, Modifier.padding(top = 6.dp, bottom = 22.dp), Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
             about(it)
             FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
-                Press(noSays, false, palette, Modifier.weight(1f)) { if (asked != null) no(it) }
-                Press(yesSays, true, palette, Modifier.weight(1f)) { if (asked != null) yes(it) }
+                for (answer in choices) Press(answer.says, answer === choices.last(), palette, Modifier.weight(1f)) { if (asked != null) answer.act() }
             }
         }
     }
@@ -364,7 +391,7 @@ private fun Under(name: String, palette: Palette) =
 private fun Press(name: String, first: Boolean, palette: Palette, modifier: Modifier, act: () -> Unit) = Box(
     modifier.heightIn(min = 52.dp).background(if (first) palette.ink else palette.text.copy(alpha = .07f), RoundedCornerShape(26.dp)).clickable(null, null, role = Role.Button, onClick = act),
     Alignment.Center,
-) { BasicText(name, style = Label.copy(color = if (first) palette.over else palette.text, fontWeight = FontWeight.SemiBold), maxLines = 1) }
+) { BasicText(name, Modifier.padding(horizontal = 16.dp), Label.copy(color = if (first) palette.over else palette.text, fontWeight = FontWeight.SemiBold), overflow = TextOverflow.Ellipsis, maxLines = 1) }
 
 /** The picture of a look, once it has been read. */
 @Composable
@@ -417,15 +444,15 @@ private fun DrawScope.folder(colour: Color) {
     }, colour, style = Stroke(2 * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
-/** The outline of a phone, as tall as there is room for, and what is on it. */
+/** The outline of a phone, as tall as there is room for, and what is on it. The one that is [worn] is in colour. */
 @Composable
-private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawScope.() -> Unit) = Canvas(modifier.fillMaxWidth().aspectRatio(.72f)) {
+private fun Phone(palette: Palette, modifier: Modifier = Modifier, worn: Boolean = false, screen: DrawScope.() -> Unit) = Canvas(modifier.fillMaxWidth().aspectRatio(.72f)) {
     val wide = size.height * .47f
     inset((size.width - wide) / 2, 0f) {
         val shape = Path().apply { addRoundRect(RoundRect(size.toRect().deflate(1.5f * density), CornerRadius(wide * .23f))) }
         drawPath(shape, palette.text.copy(alpha = .05f))
         clipPath(shape) { inset(3 * density) { screen() } }
-        drawPath(shape, lerp(palette.ground, palette.text, .16f), style = Stroke(3 * density))
+        drawPath(shape, if (worn) palette.ink else lerp(palette.ground, palette.text, .16f), style = Stroke(3 * density))
     }
 }
 
