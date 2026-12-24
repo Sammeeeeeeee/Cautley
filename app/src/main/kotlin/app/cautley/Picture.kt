@@ -148,9 +148,10 @@ class Pictures(private val context: Context) {
 
     /** The phone's wallpaper as it is now. One chosen in Android after ours takes its place. */
     suspend fun look(dark: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
-        val id = manager.getWallpaperId(FLAG_SYSTEM)
         val ours = prefs.getInt("sharedId", 0)
-        if (ours != 0 && ours != id) {
+        val id = manager.getWallpaperId(FLAG_SYSTEM)
+        // Unless ours was only just reaching the phone.
+        if (ours != 0 && ours != id && ours == prefs.getInt("sharedId", 0)) {
             prefs.edit { remove("sharedId") }
             remove(true)
             remove(false)
