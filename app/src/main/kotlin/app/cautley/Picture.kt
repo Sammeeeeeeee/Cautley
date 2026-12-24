@@ -157,7 +157,7 @@ class Pictures(private val context: Context) {
 
     /** No bigger than the screen. */
     private fun Bitmap.fitted(): Bitmap {
-        val soft = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
+        val soft = readable()
         val by = context.resources.displayMetrics.run { max(widthPixels / width.toFloat(), heightPixels / height.toFloat()) }
         return if (by < .9f) soft.scale((width * by).roundToInt(), (height * by).roundToInt()) else soft
     }
@@ -227,7 +227,7 @@ class Pictures(private val context: Context) {
             val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
             // Of ours it is known.
             if (picture !== phone) wall(name == "night")?.let { wall ->
-                picture.near = wall.near(context, name != "day", sharp.width, sharp.height)
+                runCatching { picture.near = wall.near(context, name != "day", sharp.width, sharp.height) }.onFailure { picture.lost = true }
                 return@withContext
             }
             val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
@@ -362,6 +362,9 @@ class Pictures(private val context: Context) {
         return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small), dark, high), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
+
+/** On a phone a picture may be where only the graphics chip gets at it. Nothing in memory can draw that. */
+fun Bitmap.readable(): Bitmap = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
 
 /** One at a time, even if Android has rebuilt the home screen in between. */
 private val sharing = Mutex()

@@ -61,17 +61,19 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
         else snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
             val (form, screen, foot) = at
             if (form.places.isEmpty()) return@collectLatest
-            val judge = withContext(Dispatchers.Default) { Judge(picture, photo, near, window, form, cut, screen, foot.first, foot.second) }
+            // Whatever a photo does to this, the home screen has to stay.
+            fun <T> tried(what: () -> T) = runCatching(what).onFailure { picture.lost = true }.getOrNull()
+            val judge = withContext(Dispatchers.Default) { tried { Judge(picture, photo, near, window, form, cut, screen, foot.first, foot.second) } } ?: return@collectLatest
             snapshotFlow { choices.hides to choices.blur }.collectLatest { (hides, blur) ->
-                val plan = withContext(Dispatchers.Default) { judge.plan(hides) }
+                val plan = withContext(Dispatchers.Default) { tried { judge.plan(hides) } } ?: return@collectLatest
                 val last = picture.front
                 // Whoever slides sees at once where that is.
                 if (last != null || !plan.depth.out) value = plan
                 if (!plan.depth.out || last?.than == plan.than && last.blur == blur) return@collectLatest
-                val front = withContext(Dispatchers.Default) {
+                val front = withContext(Dispatchers.Default) { tried {
                     val shape = last?.shape?.takeIf { last.than == plan.than } ?: finder.front(photo, near, plan.than)
                     Front(plan.than, shape, blur, if (blur > 0) finder.far(photo, near, plan.far, blur).asImageBitmap() else null)
-                }
+                } } ?: return@collectLatest
                 value = plan
                 picture.show(front)
             }
@@ -110,7 +112,7 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
     private val levels = lay(near).also { for (i in it.indices) it[i] = it[i] and 255 }
     /** A sixth of the photo is no nearer than this. */
     private val sixth = levels.sortedArray()[levels.size / 6]
-    private val colours = lay(photo)
+    private val colours = lay(photo.readable())
     /** How much of each figure is as near as that, or nearer. */
     private val inks: List<DoubleArray>
     private val whole: Double

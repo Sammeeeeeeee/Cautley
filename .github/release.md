@@ -1,3 +1,8 @@
+**Fixed in 0.7.1**
+- 0.7 closed again and again when "Behind the subject" was on. Install this over it: your looks and settings stay
+
+Everything else came with 0.7:
+
 **New**
 - **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back. If your current setup isn't saved, you can save it first
 - **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file". If you share it, you can leave out your hidden apps
