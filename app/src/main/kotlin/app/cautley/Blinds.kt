@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LifecycleStartEffect
 
 /** Samsung's Privacy display, which can only be read from the front. Samsung says nothing about these calls, so any of them may go. */
@@ -45,14 +44,12 @@ object Blinds {
     }
 }
 
-/** Nobody beside the phone can read the screen for as long as this is on it. */
+/** Nobody beside the phone can read the screen for as long as this is on it. [Lock] does the same for the apps themselves. */
 @Composable
 fun Blinds(wanted: Boolean) {
-    if (!wanted || !Blinds.there) return
-    val view = LocalView.current
-    LifecycleStartEffect(view) {
-        Blinds.down(view)
-        onStopOrDispose { Blinds.up(view) }
+    if (wanted && Blinds.there) LifecycleStartEffect(Unit) {
+        Lock.pages++
+        onStopOrDispose { Lock.pages-- }
     }
 }
 

@@ -152,13 +152,13 @@ val Apps.kept get() = if (locks.isEmpty()) "Hidden apps" else "Hidden and locked
 
 /** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
-fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
+fun HiddenRoom(apps: Apps, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
     Blinds(choices.blinds)
     val first = remember { apps.away }
     val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
-        if (Blinds.there) item("blinds") {
-            Switch("Privacy display on this page", choices.blinds, null, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
+        if (grants.blinds != null) item("blinds") {
+            Switch("Privacy display", choices.blinds, grants.blinds, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
         }
         items(shown, key = { it.id }) { Keep(it, apps, palette, Modifier.animateItem().clickable(null, null) { open(it) }) }
         item("add") {
