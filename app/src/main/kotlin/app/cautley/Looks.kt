@@ -121,6 +121,7 @@ class Looks(private val app: Cautley) {
         app.pictures.save(folder)
         if (image != null) File(folder, Look.IMAGE).outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         if (forNow) File(folder, FOR_NOW).createNewFile()
+        File(folder, HERE).createNewFile()
         File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
         File(folder, Look.WIDGETS).writeText(widgets().joinToString("\n"))
         // Without a name it was never finished.
@@ -147,19 +148,21 @@ class Looks(private val app: Cautley) {
     /** Widgets that are not on this phone yet are left out: only the home screen can ask for them. */
     suspend fun wear(look: Look) = turn.withLock {
         app.pictures.wear(look.folder)
-        val said = withContext(Dispatchers.IO) { said(look) }
+        val here = File(look.folder, HERE)
+        val (said, known) = withContext(Dispatchers.IO) { said(look) to here.exists() }
         withContext(Dispatchers.Main) {
             for ((key, value) in said) when (key) {
                 DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
-                // An older look must not give away what has been hidden since.
-                "hidden" -> app.choices.hidden += value.lines().filter(String::isNotEmpty)
-                "blinds" -> if (value == "true") app.choices.blinds = true
+                // Only from another phone. Here an older look must neither give away what has been hidden since, nor hide again what no longer is.
+                "hidden" -> if (!known) app.choices.hidden += value.lines().filter(String::isNotEmpty)
+                "blinds" -> if (!known && value == "true") app.choices.blinds = true
                 !in OWN -> app.choices[key] = value
             }
             look.widgets?.let(::dress)
             wears(look.id)
             settled()
         }
+        withContext(Dispatchers.IO) { here.createNewFile() }
     }
 
     /** Puts up the widgets on this [list] that Android still has for us, by their number or else by what they are. */
@@ -189,7 +192,7 @@ class Looks(private val app: Cautley) {
         ZipOutputStream(out.buffered()).use { zip ->
             for (file in look.folder.listFiles()!!) {
                 // Before 0.7 the picture had the next things in the calendar in it.
-                if (file.name == FOR_NOW || file.name == Look.IMAGE && look.widgets == null) continue
+                if (file.name == FOR_NOW || file.name == HERE || file.name == Look.IMAGE && look.widgets == null) continue
                 zip.putNextEntry(ZipEntry("$LOOKS/${look.id}/${file.name}"))
                 when {
                     file.name == NAME -> zip.write(look.name.trim().toByteArray())
@@ -321,6 +324,8 @@ class Looks(private val app: Cautley) {
         private const val CHOICES = "choices"
         private const val BEFORE = "Before"
         private const val FOR_NOW = "fornow"
+        /** Marks one whose hidden apps this phone knows of. */
+        private const val HERE = "here"
         private const val LAST = "look"
         private const val OLD = ".old"
         private const val NEW = ".new"
@@ -333,7 +338,7 @@ class Looks(private val app: Cautley) {
         private const val DOCK = "top"
         /** Which of it are lists of apps. */
         private val APPS = setOf("favourites", "elsewhere", "icons", DOCK)
-        /** What a look only adds to. */
+        /** What a look only adds to, and only once. */
         private val STAYS = setOf("hidden", "blinds")
         /** What other apps may change one by one. */
         private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "seconds", "day", "events", "alarm", "counts", "shade")

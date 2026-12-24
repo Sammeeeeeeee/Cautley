@@ -19,6 +19,6 @@
 - "Behind the subject" now works with most photos, your own too, and stays on when you change the clock
 - A dark wallpaper now shows behind the app list and search in light mode too
 
-Apps you have hidden stay hidden when you switch looks. App locks and permissions stay with the phone.
+Switching looks doesn't change which apps are hidden. Only a look from another phone brings its hidden apps along, once. App locks and permissions stay with the phone.
 
 Looks saved in 0.6 only have the wallpaper, clock, icons and dock. Save them again to keep everything. Backups from 0.6 still open with "Add from a file".

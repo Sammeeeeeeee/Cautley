@@ -160,7 +160,7 @@ class LookFileTest : Rig() {
         assertEquals(Wall.Fuji, pictures.wall(false))
         assertEquals(mapOf(id to 180), choices.widgets)
         assertNull(shadowOf(rule.activity).nextStartedActivityForResult)
-        assertEquals("what was hidden since stays hidden", setOf(CAMERA, MAPS), choices.hidden)
+        assertEquals("what is hidden here stays as it is", setOf(MAPS), choices.hidden)
         assertTrue("routines still work", choices.others)
 
         // Another phone, more or less.
@@ -194,12 +194,20 @@ class LookFileTest : Rig() {
         allow()
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
+        assertEquals("both are hidden", setOf(CAMERA, MAPS), choices.hidden)
         assertEquals(180, choices.widgets.values.single())
         assertEquals(weather, widgets.info(choices.widgets.keys.single())?.provider)
         shot("look back")
 
-        // The same file again is the same look, and its widget is here by now under another number.
+        // Its widget is here by now, under another number.
         placed = choices.widgets.keys.toIntArray()
+        until { File(added.folder, "here").exists() }
+        choices.hidden = emptySet()
+        choices.face = Face.Line
+        rule.runOnUiThread { app.cautley.work.launch { app.cautley.looks.wear(added) } }
+        until { choices.face == Face.Dial }
+        assertEquals("but only once", emptySet<String>(), choices.hidden)
+        // The same file again is the same look.
         looks()
         add(out.toByteArray())
         until { app.cautley.looks.all.single() !== added }
