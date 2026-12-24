@@ -217,8 +217,8 @@ class Pictures(private val context: Context) {
         prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
     }
 
-    /** Finds out how near everything in the wallpaper is. */
-    suspend fun seek(dark: Boolean) = withContext(Dispatchers.Default) {
+    /** Finds out how near everything in the wallpaper is. Unless it [may] take all that work, only if that is known already. */
+    suspend fun seek(dark: Boolean, may: Boolean) = withContext(Dispatchers.Default) {
         val picture = of(dark) ?: return@withContext
         val sharp = picture.sharp ?: return@withContext
         if (picture.near != null || picture.lost) return@withContext
@@ -239,6 +239,7 @@ class Pictures(private val context: Context) {
                 }
             }
         }
+        if (!may && !kept.exists()) return@withContext
         seeking.withLock {
             if (picture.near == null) runCatching { finder.near(sharp.asAndroidBitmap(), kept) }.onSuccess { picture.near = it }.onFailure { picture.lost = true }
         }

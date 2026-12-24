@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ln
@@ -58,7 +59,7 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
         val near = picture?.near
         val photo = picture?.sharp?.asAndroidBitmap()
         if (!wanted || near == null || photo == null) value = null
-        else snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
+        else snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.distinctUntilChangedBy { (at, cut) -> listOf(at.first.judged(), at.second, at.third, cut) }.collectLatest { (at, cut) ->
             val (form, screen, foot) = at
             if (form.places.isEmpty()) return@collectLatest
             // Whatever a photo does to this, the home screen has to stay.
@@ -89,6 +90,12 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
         }
     }
 }
+
+/** The figures that can go behind something. Small letters, and words that change every second, stay in front. */
+private val Form.solid get() = places.filter { it.says != SPELT && it.shape == null }
+
+/** All a [Judge] sees of them. Any digit is as good as another, so most minutes there is nothing new. */
+private fun Form.judged() = solid.map { listOf(it.says.takeIf { says -> says.length > 1 }, it.at, it.size, it.slot, it.turn) }
 
 /** Finds out where in a photo a clock can stand. It is drawn small for that, each figure as the mean of all that may stand there, so that nothing changes with the time. */
 private class Judge(private val picture: Picture, private val photo: Bitmap, near: Bitmap, private val window: Boolean, form: Form, cut: Cut, private val screen: Size, foot: Offset, by: Float) {
@@ -124,8 +131,7 @@ private class Judge(private val picture: Picture, private val photo: Bitmap, nea
             addRect(-.05f, -.9f, .05f, -.5f, Path.Direction.CW)
             transform(Matrix().apply { setRotate(hour * 30f, 0f, -.5f) })
         }
-        // Small letters, and words that change every second, stay in front.
-        figures = form.places.filter { it.says != SPELT && it.shape == null }.associate { mark ->
+        figures = form.solid.associate { mark ->
             val shapes: List<Pair<String, Path?>> = when {
                 // The dial is read by its hands, and they go everywhere.
                 mark.says == DIAL -> List(12) { DIAL to hand(it) }
