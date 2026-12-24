@@ -4,6 +4,7 @@
 - **Update a look:** change something, then tap a look. You can now update the one you were using, and routines that use it still work. It has a coloured outline
 - **Undo:** removed a look or a widget by mistake? Tap "Undo"
 - **Routines lose nothing:** when a routine switches looks and your setup isn't saved, it's kept as a look called "Before"
+- **Depth and Blur:** with "Behind the subject" on, slide Depth to move the clock further into your photo, and Blur to soften what is behind it
 - **Paused apps fade:** when Focus mode or an app timer pauses an app, its icon fades
 - **Watch updates arrive:** a ring fills round an app's icon while it updates or comes back from the archive
 
