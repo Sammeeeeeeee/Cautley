@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -79,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "App colour", TILE to "Pastel")
 
@@ -216,25 +218,21 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
             busy = false
         }
     }
-    LazyVerticalGrid(
-        GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    Phones {
         items(looks.all, key = Look::id) { look ->
-            val image by produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
             Column(Modifier.animateItem()) {
-                Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
+                Shown(look.image, look.name, palette) {
                     once {
                         looks.wear(look)
                         leave()
                     }
-                }) { image?.let { cover(it, size) } }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(
                         look.name, { look.name = it }, Modifier.weight(1f).padding(start = 48.dp).semantics { contentDescription = "Name" },
                         textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
                     )
-                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { looks.remove(look) }) { cross(palette.quiet) }
+                    Remove(look.name, palette) { looks.remove(look) }
                 }
                 DisposableEffect(look) {
                     val was = look.name
@@ -242,16 +240,7 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
                 }
             }
         }
-        if (looks.all.size < Looks.MOST) item("new") {
-            Column(Modifier.animateItem().clickable(null, null, role = Role.Button) { once { looks.save(photo()) } }) {
-                Phone(palette) {
-                    val arm = 9 * density
-                    drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
-                    drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText("Save this look", style = Label.copy(color = palette.text)) }
-            }
-        }
+        if (looks.all.size < Looks.MOST) item("new") { More("Save this look", palette, Modifier.animateItem()) { once { looks.save(photo()) } } }
         item("others", { GridItemSpan(maxLineSpan) }) {
             Column {
                 if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
@@ -260,6 +249,35 @@ fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palet
         }
     }
 }
+
+/** Home screens side by side. */
+@Composable
+fun Phones(content: LazyGridScope.() -> Unit) = LazyVerticalGrid(
+    GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
+    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
+)
+
+/** A home screen that was saved, as it looked. */
+@Composable
+fun Shown(file: File, name: String, palette: Palette, tap: () -> Unit) {
+    val image by produceState<ImageBitmap?>(null, file) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() } }
+    Phone(palette, Modifier.semantics { contentDescription = name }.clickable(null, null, role = Role.Button, onClick = tap)) { image?.let { cover(it, size) } }
+}
+
+/** Room for one more. */
+@Composable
+fun More(name: String, palette: Palette, modifier: Modifier, tap: () -> Unit) = Column(modifier.clickable(null, null, role = Role.Button, onClick = tap)) {
+    Phone(palette) {
+        val arm = 9 * density
+        drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
+        drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
+    }
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText(name, style = Label.copy(color = palette.text)) }
+}
+
+@Composable
+fun Remove(name: String, palette: Palette, tap: () -> Unit) =
+    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove $name" }.clickable(null, null, onClick = tap)) { cross(palette.quiet) }
 
 /** The outline of a phone, as tall as there is room for, and what is on it. */
 @Composable
@@ -276,15 +294,13 @@ private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawS
 /** What is hidden or locked. */
 val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
 
-/** Not every phone can lock apps yet. */
-val Apps.kept get() = if (locks.isEmpty()) "Hidden apps" else "Hidden and locked apps"
-
 /** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
-fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall(apps.kept, palette, back) {
+fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall("Hide and lock", palette, back) {
     val first = remember { apps.away }
     val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
     Blinds(choices.blinds && shown.any { it.id in apps.away })
+    if (apps.locks.isEmpty()) BasicText("This phone can’t lock apps yet", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         if (Blinds.there) item("blinds") {
             Switch("Privacy display", choices.blinds, null, palette, Modifier.padding(bottom = 12.dp).fillMaxWidth(), DrawScope::blinds) { choices.blinds = it }
@@ -329,18 +345,18 @@ private fun Keep(app: App, apps: Apps, palette: Palette, modifier: Modifier) = R
     if (locked != null && Build.VERSION.SDK_INT >= 37) Sign(if (locked) "Unlock ${app.name}" else "Lock ${app.name}", locked, palette, { lock(it, open = !locked) }) {
         feel.press()
         apps.lock(app, !locked)
-    }
+    } else Sign("Lock ${app.name}", false, palette, { lock(it, open = true) }, null)
     Sign(if (hidden) "Show ${app.name}" else "Hide ${app.name}", hidden, palette, { eye(it, shut = hidden) }) {
         feel.press()
         scope.launch { apps.hide(app, !hidden) }
     }
 }
 
-/** How something is, which a tap turns around. */
+/** How something is, which a [tap] turns around, or it is grey. */
 @Composable
-private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(Color) -> Unit, tap: () -> Unit) = Canvas(
-    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = does }.clickable(null, null, role = Role.Button, onClick = tap).padding(13.dp),
-) { sign(if (on) palette.ink else palette.quiet) }
+private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(Color) -> Unit, tap: (() -> Unit)?) = Canvas(
+    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = does }.clickable(null, null, tap != null, role = Role.Button) { tap?.invoke() }.padding(13.dp),
+) { sign(if (tap == null) palette.barred else if (on) palette.ink else palette.quiet) }
 
 /** What works only if Android allows it. */
 @Composable

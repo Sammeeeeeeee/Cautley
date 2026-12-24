@@ -31,6 +31,7 @@ class Cautley : Application() {
     val choices by lazy { Choices(this) }
     val pictures by lazy { Pictures(this) }
     val looks by lazy { Looks(this) }
+    val copies by lazy { Copies(this) }
     /** Outlives a home screen that Android rebuilds halfway through. */
     val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** While the home screen is in view: has it look again at what is in the dock. */
@@ -45,6 +46,9 @@ class Look(val folder: File, name: String) {
     val id: String get() = folder.name
     val image get() = File(folder, "image")
 }
+
+/** What a backup says about the widgets, what the home screen looked like, and when. */
+class Unpacked(val widgets: String, val image: ByteArray?, val time: Long)
 
 /** Every [Look] that has been saved, and the way back to it. They are too big for Android's backup. */
 class Looks(private val app: Cautley) {
@@ -87,32 +91,38 @@ class Looks(private val app: Cautley) {
         }
     }
 
-    /** Writes everything that was chosen to [out], with every look and what there is to know about the [widgets]. */
-    suspend fun pack(out: OutputStream, widgets: String) = turn.withLock { withContext(Dispatchers.IO) {
+    /** Writes everything that was chosen to [out], with every look, what there is to know about the [widgets] and an [image] of it all. Gives the time that is in it. */
+    suspend fun pack(out: OutputStream, widgets: String, image: ByteArray? = null): Long = turn.withLock { withContext(Dispatchers.IO) {
         val home = File(app.cacheDir, HOME).apply { deleteRecursively() }.apply { mkdirs() }
         try {
             app.pictures.save(home)
             write(home, app.choices.keys - OWN)
             File(home, WIDGETS).writeText(widgets)
+            if (image != null) File(home, IMAGE).writeBytes(image)
+            // A zip only knows every other second.
+            val now = System.currentTimeMillis() / 2000 * 2000
             ZipOutputStream(out.buffered()).use { zip ->
                 for ((at, folder) in all.map { "$LOOKS/${it.id}" to it.folder } + (HOME to home)) for (file in folder.listFiles().orEmpty()) {
-                    zip.putNextEntry(ZipEntry("$at/${file.name}"))
+                    zip.putNextEntry(ZipEntry("$at/${file.name}").apply { time = now })
                     file.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
             }
+            now
         } finally { home.deleteRecursively() }
     } }
 
-    /** The way back. Looks that are not in there stay. Gives what was said about the widgets, or fails before anything has changed. */
-    suspend fun unpack(from: InputStream): String = turn.withLock { withContext(Dispatchers.IO) {
+    /** The way back. Looks that are not in there stay. Fails before anything has changed. */
+    suspend fun unpack(from: InputStream): Unpacked = turn.withLock { withContext(Dispatchers.IO) {
         // Where the looks are, so that they only have to be moved.
         val folder = File(app.noBackupFilesDir, "unpacked").apply { deleteRecursively() }
+        var time = 0L
         try {
             ZipInputStream(from.buffered()).use { zip ->
                 for (entry in generateSequence { zip.nextEntry }) {
                     // Whoever made it, nothing of it may land anywhere else.
                     if (!INSIDE.matches(entry.name)) continue
+                    time = entry.time
                     File(folder, entry.name).apply { parentFile!!.mkdirs() }.outputStream().use { zip.copyTo(it) }
                 }
             }
@@ -126,7 +136,7 @@ class Looks(private val app: Cautley) {
             all = kept()
             publish()
             read(home, app.choices.keys - OWN)
-            File(home, WIDGETS).takeIf(File::exists)?.readText().orEmpty()
+            Unpacked(File(home, WIDGETS).takeIf(File::exists)?.readText().orEmpty(), File(home, IMAGE).takeIf(File::exists)?.readBytes(), time)
         } finally { folder.deleteRecursively() }
     } }
 
@@ -198,6 +208,7 @@ class Looks(private val app: Cautley) {
         private const val NAME = "name"
         private const val CHOICES = "choices"
         private const val WIDGETS = "widgets"
+        private const val IMAGE = "image"
         private const val HOME = "home"
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")

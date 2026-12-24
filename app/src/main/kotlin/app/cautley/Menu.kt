@@ -63,7 +63,8 @@ import kotlin.math.sin
 
 class Held(val app: App, val shortcuts: List<Shortcut>, val archivable: Boolean, val locked: Boolean?)
 
-private class Deed(val name: String, val sign: DrawScope.(Color) -> Unit, val act: () -> Unit)
+/** Without an [act] this phone or this app cannot do it, and it is grey. */
+private class Deed(val name: String, val sign: DrawScope.(Color) -> Unit, val act: (() -> Unit)?)
 
 /** What can be done with the app being held: what it offers itself, then what Cautley does. The glass opens out of its icon. */
 @Composable
@@ -87,6 +88,7 @@ fun Menu(
         add(Deed("Favourite", { star(it, pinned) }) { if (!pinned && apps.full) swapping = true else favourite(app, null) })
         add("Icon", { icon(it) }) { change(app) }
         if (held.locked != null && Build.VERSION.SDK_INT >= 37) add(if (held.locked) "Unlock" else "Lock", { lock(it, open = held.locked) }) { apps.lock(app, !held.locked) }
+        else add(Deed("Lock", { lock(it, open = false) }, null))
         add("Hide", { eye(it, shut = true) }) { scope.launch { apps.hide(app, true) } }
         add("Info", { info(it) }) { apps.details(app, Frame()) }
         if (held.archivable && Build.VERSION.SDK_INT >= 35) add("Archive", { box(it) }) { apps.archive(app) }
@@ -140,17 +142,18 @@ fun Menu(
 }
 
 @Composable
-fun RowScope.Act(name: String, palette: Palette, sign: DrawScope.(Color) -> Unit, act: () -> Unit) {
+fun RowScope.Act(name: String, palette: Palette, sign: DrawScope.(Color) -> Unit, act: (() -> Unit)?) {
     val feel = LocalFeel.current
+    val colour = if (act == null) palette.barred else palette.text
     Column(
-        Modifier.weight(1f).fillMaxHeight().clickable(null, null) {
+        Modifier.weight(1f).fillMaxHeight().clickable(null, null, act != null) {
             feel.press()
-            act()
+            act?.invoke()
         },
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
-        Canvas(Modifier.size(22.dp)) { sign(palette.text) }
-        BasicText(name, Modifier.padding(top = 6.dp), Number.copy(color = palette.text, fontWeight = FontWeight.Normal), softWrap = false, maxLines = 1)
+        Canvas(Modifier.size(22.dp)) { sign(colour) }
+        BasicText(name, Modifier.padding(top = 6.dp), Number.copy(color = colour, fontWeight = FontWeight.Normal), softWrap = false, maxLines = 1)
     }
 }
 
@@ -236,6 +239,9 @@ private fun DrawScope.info(colour: Color) {
     drawLine(colour, Offset(center.x, center.y - wide * .02f), Offset(center.x, center.y + wide * .2f), line, StrokeCap.Round)
     drawCircle(colour, line * .62f, Offset(center.x, center.y - wide * .2f))
 }
+
+/** For what this phone cannot do. */
+val Palette.barred get() = text.copy(alpha = .32f)
 
 /** Every line drawn on the glass is this thick, for its size. */
 const val LINE = .085f

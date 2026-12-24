@@ -9,8 +9,10 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Process
+import android.text.format.DateUtils
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -84,7 +86,7 @@ class BackupTest : Rig() {
         shadowOf(app.contentResolver).registerInputStreamSupplier(file) { ByteArrayInputStream(what) }
         settings()
         press("Backup")
-        press("Restore backup")
+        press("Restore from a file")
         pick(Intent.ACTION_OPEN_DOCUMENT)
     }
 
@@ -113,11 +115,15 @@ class BackupTest : Rig() {
         shadowOf(app.contentResolver).registerOutputStream(file, out)
         press("Backup")
         shot("backup")
+        look()
         press("Save backup")
         pick(Intent.ACTION_CREATE_DOCUMENT)
         until { says("Backup saved") }
         // They are where they left off.
-        rule.onNode(hasText("Restore backup")).assertIsDisplayed()
+        rule.onNode(hasText("Restore from a file")).assertIsDisplayed()
+        val copy = app.cautley.copies.all.single()
+        assertTrue(copy.image.length() > 0)
+        assertEquals(file, copy.place)
         shot("backed up")
         tap("Back")
         val first = settingsAre()
@@ -138,7 +144,7 @@ class BackupTest : Rig() {
         settle()
 
         restore(out.toByteArray())
-        until { !says("Restore backup") }
+        until { !says("Restore from a file") }
         allow()
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
@@ -146,16 +152,31 @@ class BackupTest : Rig() {
         assertEquals(weather, widgets.info(choices.widgets.keys.single())?.provider)
         assertEquals(saved.name, app.cautley.looks.all.single().name)
         assertArrayEquals(image, app.cautley.looks.all.single().image.readBytes())
-        assertFalse("Settings has made way", says("Restore backup"))
+        assertFalse("Settings has made way", says("Restore from a file"))
 
         shot("restored")
-        // What is here already is not added twice.
-        restore(out.toByteArray())
-        until { !says("Restore backup") }
+        // It is there to tap, and what is here already is not added twice.
+        assertEquals(copy.time, app.cautley.copies.all.single().time)
+        choices.face = Face.Words
+        settings()
+        press("Backup")
+        rule.onNode(hasContentDescription("Remove", substring = true)).assertIsDisplayed()
+        val date = DateUtils.formatDateTime(app, copy.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
+        tap(date)
+        shot("ask")
+        assertEquals("only asks", Face.Words, choices.face)
+        press("Restore")
+        until { !says("Restore from a file") }
         assertEquals(1, choices.widgets.size)
         assertEquals(1, app.cautley.looks.all.size)
+        assertEquals(Face.Dial, choices.face)
         restart()
         assertEquals(Face.Dial to 1, choices.face to app.cautley.looks.all.size)
+        assertEquals(copy.time, Copies(app).all.single().time)
+        settings()
+        press("Backup")
+        tap("Remove $date")
+        assertTrue(app.cautley.copies.all.isEmpty() && Copies(app).all.isEmpty())
     }
     private fun settingsAre() = (choices.keys - "widgets").sorted().associateWith { choices[it] }
 
@@ -167,6 +188,7 @@ class BackupTest : Rig() {
         restore("Just some words".toByteArray())
         until { says("This backup can’t be opened") }
         shot("no backup")
+        assertTrue(app.cautley.copies.all.isEmpty())
 
         // A backup that was cut short, and one that wants to be somewhere else.
         val whole = ByteArrayOutputStream().also { kotlinx.coroutines.runBlocking { app.cautley.looks.pack(it, "") } }.toByteArray()

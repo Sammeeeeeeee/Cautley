@@ -141,7 +141,7 @@ fun Settings(
                 val each = Modifier.weight(1f)
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
-                Line(apps.kept, palette) { path += Room.Hidden }
+                Line("Hide and lock", palette, each) { path += Room.Hidden }
                 Line("Gestures", palette, each) { path += Room.Gestures }
                 Line("Permissions", palette, each) { path += Room.Access }
                 Line("Backup", palette, each) { path += Room.Backup }
@@ -172,7 +172,7 @@ fun Settings(
                     Room.Choice -> ChoiceRoom(apps, choices, palette)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
-                    Room.Backup -> BackupRoom(backup, palette, ::back)
+                    Room.Backup -> BackupRoom(backup, { home.photo(pictures.of(night).plain(night)) }, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }
