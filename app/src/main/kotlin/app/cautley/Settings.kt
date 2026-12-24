@@ -161,7 +161,7 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
+                    Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, open)
                     Room.Gestures -> GestureRoom(palette, ::back)
                     Room.Access -> AccessRoom(grants, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
@@ -261,6 +261,7 @@ private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifie
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
+    if (Blinds.there) Switch("Privacy display for hidden and locked apps", choices.blinds, null, palette, each, DrawScope::blinds) { choices.blinds = it }
 }
 
 /** Without leave it is wanted all the same, and comes on as soon as Android allows it. */

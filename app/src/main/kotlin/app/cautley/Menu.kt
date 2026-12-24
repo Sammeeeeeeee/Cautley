@@ -93,6 +93,7 @@ fun Menu(
             context.go(Intent(Intent.ACTION_DELETE, "package:${app.packageName}".toUri()).putExtra(Intent.EXTRA_USER, app.info.user))
         }
     }
+    Blinds(choices.blinds && held.locked == true && motion.menuOpen)
     val across = if (deeds.size > 6) 4 else deeds.size
     if (motion.menuOpen) Box(Modifier.fillMaxSize().clickable(null, null) { motion.moveMenu(false) })
     Column(

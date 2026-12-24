@@ -139,7 +139,8 @@ fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Pale
 }
 
 @Composable
-fun HiddenRoom(apps: Apps, palette: Palette, back: () -> Unit, open: (App) -> Unit) = Hall("Hidden apps", palette, back) {
+fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, open: (App) -> Unit) = Hall("Hidden apps", palette, back) {
+    Blinds(choices.blinds)
     val scope = rememberCoroutineScope()
     if (apps.hidden.isEmpty()) return@Hall BasicText("To hide an app, hold it and tap Hide.", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
