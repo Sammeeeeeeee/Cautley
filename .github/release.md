@@ -12,6 +12,7 @@
 - Where an app can't be locked, Lock is grey instead of missing
 
 **Fixed**
+- "Behind the subject" now works with most photos, your own too, and stays on when you change the clock
 - A dark wallpaper now shows behind the app list and search in light mode too
 
 Apps you have hidden stay hidden when you switch looks. App locks and permissions stay with the phone.
