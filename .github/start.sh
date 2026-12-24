@@ -36,13 +36,11 @@ stays() {
 }
 
 adb root; sleep 3; adb wait-for-device
-# A slow phone says that it is not responding, over every picture. From here on what hangs is closed instead, and that shows below. What it has already said gets "Wait".
-adb shell settings put global hide_error_dialogs 1
-for i in 1 2 3 4 5; do
-  read -r x y < <(adb shell 'rm -f /sdcard/seen.xml; uiautomator dump /sdcard/seen.xml > /dev/null; cat /sdcard/seen.xml' | sed -n 's/.*aerr_wait"[^>]*bounds="\[\([0-9]*\),\([0-9]*\)\].*/\1 \2/p') || break
-  adb shell input tap $((x + 20)) $((y + 20)); sleep 2
-done
-echo "== still says: $(adb shell dumpsys window windows | grep -o 'Application Not Responding: [a-z.]*' | sort -u | tr '\n' ' ')"
+# A slow phone says that it is not responding, over every picture. From here on what hangs is closed instead, and that shows below. Starting again takes away what it has already said.
+adb shell settings put global hide_error_dialogs 1; sleep 5
+timeout 300 adb shell 'setprop sys.boot_completed 0; stop; sleep 2; start; while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || exit 1
+sleep 15
+echo "== boxes: $(adb shell settings get global hide_error_dialogs) $(adb shell dumpsys window windows | grep -o 'Application Not Responding: [a-z.]*' | sort -u | tr '\n' ' ')"
 adb install -g "$1" || exit 1
 open; sleep 6
 keep others=true guided=true
