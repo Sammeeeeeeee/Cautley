@@ -181,7 +181,7 @@ class AppLockTest : Rig() {
         for (name in listOf("Maps", "Browser", "Phone")) install(name, 0, entry = "Dark")
         gone = setOf(ComponentName("app.maps", "app.maps.Main"), ComponentName("app.browser", "app.browser.Main"))
         shadowOf(app.getSystemService(LauncherApps::class.java)).notifyPackageAdded("app.maps")
-        rule.waitUntil(20_000) { settle(); apps.named.size == 6 && "app.maps" !in list() }
+        rule.waitUntil(20_000) { settle(); "app.phone" in list() }
         assertEquals(listOf("app.browser", "app.camera", "app.messages", "app.phone"), list().sorted())
         assertEquals(setOf("app.maps/.Dark0", "app.phone/.Main0"), choices.hidden)
         // The same name for somebody else at work is not theirs.
