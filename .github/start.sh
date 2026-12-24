@@ -35,9 +35,9 @@ stays() {
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
-# Taps whatever says this, once it is on the screen.
+# Taps whatever says this, and swipes up until it is on the screen.
 press() {
-  for i in 1 2 3 4 5; do
+  for i in 1 2 3 4 5 6; do
     adb shell uiautomator dump /sdcard/screen.xml > /dev/null 2>&1; adb shell cat /sdcard/screen.xml > screen.xml
     at=$(python3 - "$1" <<'P'
 import re, sys
@@ -49,7 +49,7 @@ for it in re.findall(r'<node [^>]*>', open('screen.xml', encoding='utf-8').read(
 P
 )
     [ -n "$at" ] && { echo "== $1: at $at"; adb shell input tap $at; sleep 3; return; }
-    sleep 2
+    adb shell input swipe 540 1200 540 400 500; sleep 2
   done
   echo "== $1: NOWHERE"; bad=1
 }
@@ -96,8 +96,6 @@ adb shell cmd package set-home-activity $home
 work=$(adb shell pm create-user --profileOf 0 --managed Work | grep -o 'id [0-9]*' | tr -dc 0-9)
 if [ -n "$work" ] && adb shell am start-user -w "$work" | grep -q Success; then
   stays profile
-  adb shell input swipe 540 1500 540 500 200; sleep 3
-  adb exec-out screencap -p > list.png
   press "Show work apps"; adb exec-out screencap -p > work.png
   press "Pause work"; sleep 5; adb exec-out screencap -p > paused.png
   press "Resume work"; sleep 5

@@ -19,7 +19,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,7 +156,9 @@ class WorkTest : Rig() {
     @Test
     fun `a favourite comes home from work`() {
         start()
-        runBlocking { apps.favourite(apps.work.first { it.name == "Files" }) }
+        // Icons may still be drawn, which ends on this very thread. So it must not be held up.
+        MainScope().launch { apps.favourite(apps.work.first { it.name == "Files" }) }
+        rule.waitUntil(20_000) { settle(); apps.dock.any(App::work) }
         settle()
         assertEquals(listOf("Files"), apps.dock.filter(App::work).map(App::name))
         tap("Files")
