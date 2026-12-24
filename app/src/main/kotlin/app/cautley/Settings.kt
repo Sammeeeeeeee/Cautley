@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,13 +69,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Gestures, Access, Backup, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, Backup, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -107,8 +112,12 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
-    // Android's own. Not every phone has it yet.
-    val appLock = remember(visits) { Intent("android.settings.APP_LOCK_SETTINGS").takeIf { it.resolveActivity(context.packageManager) != null } }
+    val scope = rememberCoroutineScope()
+    // Android asks in front of the launcher before it locks an app.
+    LifecycleResumeEffect(apps) {
+        val look = scope.launch { apps.seeLocks() }
+        onPauseOrDispose { look.cancel() }
+    }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
             Modifier.fillMaxSize()
@@ -140,9 +149,8 @@ fun Settings(
                 val each = Modifier.weight(1f)
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
-                Line("Hidden apps", palette, each) { path += Room.Hidden }
+                Line(apps.kept, palette) { path += Room.Hidden }
                 Line("Gestures", palette, each) { path += Room.Gestures }
-                Line("App lock", palette, each, go = appLock?.let { { context.go(it) } })
                 Line("Permissions", palette, each) { path += Room.Access }
                 Line("Backup", palette, each) { path += Room.Backup }
                 Line("About", palette, each) { path += Room.About }
@@ -168,7 +176,8 @@ fun Settings(
                     Room.Shelves -> Shelves(widgets, apps, palette)
                     Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
-                    Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
+                    Room.Hidden -> HiddenRoom(apps, choices, grants, palette, ::back, { path += Room.Choice }, open)
+                    Room.Choice -> ChoiceRoom(apps, choices, palette)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
                     Room.Backup -> BackupRoom(backup, palette, ::back)
@@ -200,7 +209,7 @@ fun version(): String = LocalContext.current.run { remember { packageManager.get
 fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
-        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1, autoSize = TextAutoSize.StepBased(18.sp, Title.fontSize))
     }
     content()
 }
@@ -217,8 +226,8 @@ fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() 
 /** Something Android only lets the person allow. */
 class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
 
-class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
-    val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
+class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val blinds: Grant?, val files: Grant?) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, lock, blinds, files)
 }
 
 @Composable
@@ -249,6 +258,7 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
             if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
         Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        if (!Blinds.there) null else Grant("Privacy display", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         },

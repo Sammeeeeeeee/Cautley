@@ -2,6 +2,8 @@
 - **Search:** choose up to 3 apps to search with, such as your browser, ChatGPT or YouTube
 - **Looks:** save your home screen and switch back to it with a tap
 - **Backup:** save all your settings, looks, wallpaper and widgets to a file, and restore them on any phone. App locks and permissions stay with the phone
+- **Hidden and locked apps:** hide and lock apps on one page in Settings. Locks need a phone with Android's App lock
+- **Privacy display:** can turn on by itself for hidden and locked apps, on phones that have it
 - **Routines:** Modes and Routines, Tasker and other apps can switch looks or change the wallpaper. [How it works](https://github.com/Sammeeeeeeee/Cautley/blob/HEAD/AUTOMATION.md)
 - **Guide:** learn the gestures on your home screen. To start it again, open Settings, then Gestures
 

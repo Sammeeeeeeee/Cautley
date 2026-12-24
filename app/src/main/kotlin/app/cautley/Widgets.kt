@@ -39,6 +39,7 @@ import kotlin.math.roundToInt
 class Widgets(private val activity: ComponentActivity, private val choices: Choices) {
     private val host = object : AppWidgetHost(activity.applicationContext, 1) {
         override fun onCreateView(context: Context, id: Int, info: AppWidgetProviderInfo?) = Bare(context)
+        override fun onAppWidgetRemoved(id: Int) = remove(id)
     }
     private val manager = AppWidgetManager.getInstance(activity)
     private var adding = 0
@@ -54,7 +55,11 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         drop()
     }
 
-    fun start() = runCatching { host.startListening() }
+    /** The widgets of an app that has gone, or has been locked, go with it. Android only says so while it is being listened to. */
+    fun start() = runCatching {
+        host.startListening()
+        (choices.widgets.keys - host.appWidgetIds.toSet()).forEach(::remove)
+    }
     fun stop() = runCatching { host.stopListening() }
 
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)

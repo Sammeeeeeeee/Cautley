@@ -1,12 +1,8 @@
 package app.cautley
 
 import android.app.UiModeManager
-import android.content.ComponentName
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
@@ -69,20 +65,5 @@ class SettingsTest : Rig() {
         tap("Dark")
         assertEquals(Shade.Dark, choices.shade)
         assertEquals(UiModeManager.MODE_NIGHT_YES, shadowOf(app.getSystemService(UiModeManager::class.java)).applicationNightMode)
-    }
-
-    @Test
-    fun `the app lock line is grey until the phone has one`() {
-        settings()
-        rule.onNode(hasText("App lock")).assertIsNotEnabled()
-        back()
-        val page = ComponentName("com.android.lock", "com.android.lock.Page")
-        shadowOf(app.packageManager).run {
-            addActivityIfNotPresent(page)
-            addIntentFilterForActivity(page, IntentFilter("android.settings.APP_LOCK_SETTINGS").apply { addCategory(Intent.CATEGORY_DEFAULT) })
-        }
-        settings()
-        press("App lock")
-        assertEquals("android.settings.APP_LOCK_SETTINGS", generateSequence { shadowOf(app).nextStartedActivity }.last().action)
     }
 }
