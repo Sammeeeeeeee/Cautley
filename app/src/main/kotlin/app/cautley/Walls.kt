@@ -116,7 +116,7 @@ enum class Wall(val says: String, val by: String, val kind: Style, @RawRes val p
         if (!shaped) return whole to null
         val front = if (photo == 0) run(dark, true, width / 2, height / 2) else read(shape, 2)
         val pixels = IntArray(front.width * front.height).also { front.getPixels(it, 0, front.width, 0, 0, front.width, front.height) }
-        return whole to subject(FloatArray(pixels.size) { (pixels[it] and 255) / 255f }, front.width)
+        return whole to subject(sheet(1, front.width, front.height) { _, x, y -> smooth(.35f, .65f, (pixels[y * front.width + x] and 255) / 255f) })
     }
 
     private fun run(dark: Boolean, only: Boolean, width: Int, height: Int): Bitmap {
@@ -146,14 +146,13 @@ fun middle(source: ImageDecoder.Source, width: Int, height: Int) = ImageDecoder.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Walls(
-    dark: Boolean, choices: Choices, pictures: Pictures, stage: Stage, palette: Palette, night: Boolean,
-    choose: (Wall) -> Unit, own: () -> Unit, clock: () -> Unit,
+    dark: Boolean, pictures: Pictures, stage: Stage, palette: Palette, night: Boolean,
+    tell: (String) -> Unit, choose: (Wall) -> Unit, own: () -> Unit, clock: () -> Unit,
 ) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
     var kind by remember(dark) { mutableStateOf(pictures.wall(dark)?.kind ?: Style.Subjects) }
-    var told by remember { mutableStateOf("" to 0) }
     val small by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { ImageBitmap.imageResource(context.resources, R.drawable.walls) } }
 
     Shelf(stage) {
@@ -181,9 +180,8 @@ fun Walls(
                     Canvas(
                         Modifier.arrive(i + 1)
                             .semantics { contentDescription = wall.says; selected = pictures.wall(dark) == wall }
-                            .combinedClickable(null, null, role = Role.RadioButton, onLongClick = { told = "${wall.says}, ${wall.by}" to told.second + 1 }) {
+                            .combinedClickable(null, null, role = Role.RadioButton, onLongClick = { tell("${wall.says}, ${wall.by}") }) {
                                 feel.press()
-                                if (kind == Style.Subjects) choices.behind = true
                                 choose(wall)
                             },
                     ) {
@@ -248,7 +246,6 @@ fun Walls(
         clock()
     }) { clock(palette.quiet) }
     Finish(stage, palette)
-    Told(told.first, told.second, stage)
 }
 
 private const val HIGHSMITH = "Carol M. Highsmith, Library of Congress"

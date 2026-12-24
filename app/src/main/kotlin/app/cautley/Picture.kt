@@ -53,9 +53,10 @@ import kotlin.math.roundToInt
  * Android shows the phone's own wallpaper to everyone but lets few read it. Unread, it has no copies, and shows through instead.
  */
 class Picture(
-    val sharp: ImageBitmap?, val soft: ImageBitmap?, val accent: Color, val dark: Boolean, val veil: Float = 0f,
-    /** Its next strongest colour, if it has another worth the name. */
-    val second: Color? = null,
+    val sharp: ImageBitmap?, val soft: ImageBitmap?, val accent: Color,
+    /** Its next strongest colour. */
+    val second: Color,
+    val dark: Boolean, val veil: Float = 0f,
     /** How much dark it takes for light words to be clear on it. */
     val shade: Float = .72f,
 ) {
@@ -117,7 +118,7 @@ class Pictures(private val context: Context) {
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
             val main = listOfNotNull(it.primaryColor, it.secondaryColor, it.tertiaryColor).map { Color(it.toArgb()) }
             val (ink, veil) = stand(main, dark)
-            Picture(null, null, accent(it), ink, veil, main.map { Lab(it.toArgb()) to it }.find { (lab, _) -> lab.chroma > .05f && apart(lab.hue, Lab(accent(it).toArgb()).hue) > 40 }?.second)
+            Picture(null, null, accent(it), second(accent(it), main), ink, veil)
         }
         ready = true
     } }
@@ -139,19 +140,21 @@ class Pictures(private val context: Context) {
         }.isSuccess
     } }
 
-    /** Takes one that came with the launcher. Those that are drawn bring another for dark mode. */
+    /** Takes one that came with the launcher. Those that are drawn bring another for dark mode. False if it cannot be opened. */
     suspend fun choose(wall: Wall, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.Default) {
         val names = if (dark) listOf("night") else if (wall.photo == 0) listOf("late", "day") else listOf("day")
-        val made = runCatching { names.map { it to wall.paint(context, it != "day", width, height) } }.getOrNull() ?: return@withContext
+        val made = runCatching { names.map { it to wall.paint(context, it != "day", width, height) } }.getOrNull() ?: return@withContext false
         // By now somebody may have moved on to the next.
         ensureActive()
         came(dark, wall)
-        for ((name, it) in made) hang(name, it.first) { search = if (it.second == null) Search.Nothing else Search.Found; subject = it.second }
-        if (!dark && "late" !in names) forget("late")
-        for ((name, it) in made) {
-            finder.keep(it.second, kept(name))
-            prefs.edit { putString(kept(name).name, "${file(name).lastModified()}") }
-        }
+        runCatching {
+            for ((name, it) in made) hang(name, it.first) { search = if (it.second == null) Search.Nothing else Search.Found; subject = it.second }
+            if (!dark && "late" !in names) forget("late")
+            for ((name, it) in made) {
+                finder.keep(it.second, kept(name))
+                prefs.edit { putString(kept(name).name, "${file(name).lastModified()}") }
+            }
+        }.isSuccess
     } }
 
     /** Shows a photo at once, and then keeps it. */
@@ -195,9 +198,9 @@ class Pictures(private val context: Context) {
                 kept.delete()
                 prefs.edit { putString(kept.name, of) }
             }
-            val (search, subject) = finder.find(sharp.asAndroidBitmap(), kept) ?: return@withContext
-            picture.subject = subject
-            picture.search = search
+            // Half a file, or no memory left: there will be another time.
+            picture.subject = runCatching { finder.find(sharp.asAndroidBitmap(), kept) }.onFailure { kept.delete() }.getOrNull()
+            picture.search = if (picture.subject == null) Search.Nothing else Search.Found
         }
     }
     private val finder by lazy { Finder(context) }
@@ -265,12 +268,12 @@ class Pictures(private val context: Context) {
         val sharp = photo.veiled().run { copy(Bitmap.Config.HARDWARE, false) ?: this }
         val accent = accent(WallpaperColors.fromBitmap(photo))
         val soft = blur(small.veiled())
-        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, dark, second = second(small, Lab(accent.toArgb()).hue), shade = shade(soft))
+        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small)), dark, shade = shade(soft))
     }
 }
 
-/** The strongest colour of [image] that is clearly not [first], if there is enough of it. */
-private fun second(image: Bitmap, first: Float): Color? {
+/** The colours of [image] that there is enough of, the strongest first. */
+private fun strongest(image: Bitmap): List<Color> {
     val a = FloatArray(24)
     val b = FloatArray(24)
     val much = FloatArray(24)
@@ -282,12 +285,8 @@ private fun second(image: Bitmap, first: Float): Color? {
         b[bin] += lab.b * lab.chroma
         much[bin] += lab.chroma
     }
-    val best = much.indices.filter { much[it] > 0 && apart(hue(a[it], b[it]), first) > 40 }.maxByOrNull { much[it] } ?: return null
-    return oklch(.6f, .15f, hue(a[best], b[best])).takeIf { much[best] > image.width * image.height * .0012f }
+    return much.indices.filter { much[it] > image.width * image.height * .0012f }.sortedByDescending { much[it] }.map { oklch(.6f, .15f, hue(a[it], b[it])) }
 }
-
-/** How far apart two hues are, either way round. */
-private fun apart(one: Float, other: Float) = kotlin.math.abs((one - other + 540) % 360 - 180)
 
 /** Three passes of a plain average in each direction come close to a soft lens. */
 private fun blur(image: Bitmap): Bitmap {
@@ -331,26 +330,29 @@ fun DrawScope.cover(image: ImageBitmap, area: Size, zoom: Float = 1f, alpha: Flo
 val Stage.quiet get() = max(smooth(0f, .7f, motion.open), smooth(0f, .8f, motion.out))
 val Stage.zoom get() = lerp(1.05f, 1f, motion.arrived.coerceAtMost(1f)) + quiet * .04f
 
+/** The wallpaper there was [before] this one, and how far this one has come up through it. */
+class Change(var before: Brushes?) {
+    val come = Animatable(if (before == null) 1f else 0f)
+}
+
+@Composable
+fun change(picture: Picture?): Change {
+    val last = remember { arrayOf(picture) }
+    val change = remember(picture) { Change(last[0]?.takeIf { it !== picture && it.sharp != null }?.let(::Brushes)).also { last[0] = picture } }
+    LaunchedEffect(change) {
+        change.come.animateTo(1f, tween(450))
+        change.before = null
+    }
+    return change
+}
+
 /** Behind everything: the wallpaper or, as far as it is [bare], the [ground]. It goes quiet behind a list, in the light or the dark of the [page]. */
 @Composable
-fun Backdrop(picture: Picture?, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette) {
-    // The next one comes up through the one before it.
-    val seen = remember { arrayOf(picture, null) }
-    if (seen[0] !== picture) {
-        seen[1] = seen[0]
-        seen[0] = picture
-    }
-    val come = remember(picture) { Animatable(if (seen[1]?.sharp == null) 1f else 0f) }
-    LaunchedEffect(picture) {
-        come.animateTo(1f, tween(450))
-        seen[1] = null
-    }
-    Drawing(Modifier.fillMaxSize()) {
-        val before = seen[1]?.sharp
-        if (before != null && come.value < 1) translate(0f, -stage.lift) { cover(before, size, stage.zoom) }
-        behind(picture, bare(), stage, page, if (before == null) 1f else come.value)
-        if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
-    }
+fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette) = Drawing(Modifier.fillMaxSize()) {
+    val come = change.come.value
+    if (come < 1) change.before?.picture?.sharp?.let { scene(it, stage, 1f) }
+    behind(picture, bare(), stage, page, come)
+    if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
 }
 
 private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float) {
@@ -362,19 +364,21 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
         if (picture != null) drawRect(if (picture.dark) Color.Black else Color.White, alpha = picture.veil)
         return drawRect(page.ground, alpha = (if (page.dark && picture != null) picture.shade else .92f) * quiet)
     }
-    val up = stage.lift
-    translate(0f, -up) {
-        if (quiet < 1) cover(sharp, size, stage.zoom, come)
-        if (quiet > 0) {
-            cover(soft, size, stage.zoom, quiet)
-            drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
-        }
+    if (quiet < 1) scene(sharp, stage, come)
+    if (quiet > 0) translate(0f, -stage.lift) {
+        cover(soft, size, stage.zoom, quiet)
+        drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
     }
-    // While the clock is being changed the whole scene stands higher. Its reflection fills the gap.
+}
+
+/** While the clock is being changed the whole scene stands higher. Its reflection fills the gap. */
+private fun DrawScope.scene(image: ImageBitmap, stage: Stage, alpha: Float) {
+    val up = stage.lift
+    translate(0f, -up) { cover(image, size, stage.zoom, alpha) }
     if (up > 0) clipRect(top = size.height - up) {
         withTransform({
             translate(0f, size.height * 2 - up)
             scale(1f, -1f, Offset.Zero)
-        }) { cover(sharp, size, stage.zoom, come) }
+        }) { cover(image, size, stage.zoom, alpha) }
     }
 }

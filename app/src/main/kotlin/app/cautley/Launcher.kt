@@ -203,6 +203,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
+        stage.asking = if (visit.isHome && apps.usageAllowed) 0f else 42 * stage.dp
         stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
@@ -241,14 +242,23 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val top = rememberTop(apps.dock, pressed, taps, stage)
 
-    val depth = depth(now, choices, picture, stage)
+    /** The last thing said over the dock, and how many there have been. */
+    var told by remember { mutableStateOf("" to 0) }
+    fun tell(what: String) {
+        feel.turn(false)
+        told = what to told.second + 1
+    }
+    val change = change(picture)
+    val depth = depth(choices, picture, stage)
     LaunchedEffect(picture, choices.behind || motion.lookOpen, visit.arrivals) {
         if (choices.behind || motion.lookOpen) pictures.seek(night)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }
     var forNight by rememberSaveable { mutableStateOf(false) }
-    val own = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) scope.launch { pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt()) } }
+    val own = rememberLauncherForActivityResult(PickVisualMedia()) {
+        if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
+    }
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -576,8 +586,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         Box(
             Modifier.fillMaxSize().seen(behind),
         ) {
-            Backdrop(picture, clockPalette, bare::value, stage, page)
-            Clock(now, stage, clockPalette, picture, depth, choices)
+            Backdrop(picture, change, clockPalette, bare::value, stage, page)
+            Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices)
             Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                 AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
                 TopApps(top, false, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
@@ -605,7 +615,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 }
                 Ask(apps, visit.isHome, stage, palette)
             }
-            Events(now, visit.arrivals, choices, stage, palette)
+            Events(now, visit.arrivals, choices, stage, clockPalette)
             LetterApps(groups, stage, page, taps)
             if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
         }
@@ -627,17 +637,21 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
         val hung = hanging
         if (changing && hung != null) Walls(
-            hung, choices, pictures, stage, palette, night,
+            hung, pictures, stage, palette, night, ::tell,
             choose = {
                 painting?.cancel()
-                painting = scope.launch { pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt()) }
+                painting = scope.launch {
+                    if (!pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt())) tell("This wallpaper can’t be opened")
+                    else if (it.kind == Style.Subjects) choices.behind = true
+                }
             },
             own = {
                 forNight = hung
                 own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
             },
         ) { hanging = null }
-        else if (changing) Editor(now, choices, picture, depth, stage, palette, night) { hanging = system && pictures.night != null }
+        else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }
+        Told(told.first, told.second, stage)
         if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
             Modifier
                 .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
@@ -812,7 +826,7 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
     BasicText(
         text,
         Modifier
-            .graphicsLayer { translationY = stage.statusBar + 28 * stage.dp - stage.motion.open * stage.travel }
+            .graphicsLayer { translationY = stage.statusBar - stage.motion.open * stage.travel }
             .clickable(null, null) {
                 if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
                 else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))

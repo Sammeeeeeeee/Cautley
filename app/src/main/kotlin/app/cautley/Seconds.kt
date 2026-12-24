@@ -16,18 +16,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.nio.ByteBuffer
-import java.text.DateFormatSymbols
+import java.time.DayOfWeek
+import java.time.format.TextStyle
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -43,24 +49,13 @@ enum class Seconds(val says: String) {
     None("No seconds"), Punched("Punched"), Full("In full"), Level("Level"), Woven("Woven"), Tape("Tape"), Travel("Travelling"), Perched("Perched"),
     Rise("Filling up"), Weight("Gaining weight"), Shadow("Shadow");
 
-    /** Why this cannot go with the clock as it is. */
-    fun why(face: Face, cut: Cut, day: Day) = when (this) {
-        Punched -> if (face == Face.Words || face == Face.Corner || face == Face.Line || cut.type == Type.Dots || cut.type == Type.Hairline && face.written) "These figures are too thin" else null
-        Full -> if (face == Face.Sun) "The sun has no digits" else null
-        Weight -> if (!face.written) "This clock has no digits" else null
-        Travel -> if (face != Face.Stacked) "Only between two lines" else if (day == Day.Between) "The date is there" else null
-        else -> null
-    }
-
     /** Whether something moves on the way from one second to the next. */
     fun glides(face: Face) = this == Level || this == Tape || this == Travel || this == Rise || this == Shadow || this == Full && face == Face.Dial
 }
 
 /** Where the date goes. */
 enum class Day(val says: String) {
-    None("No date"), Line("Date before what is next"), Between("Date between the lines"), Row("Date as a line of the clock"), Week("The week");
-
-    fun why(face: Face) = if (this == Between && face != Face.Stacked) "Only between two lines" else if (this == Row && face == Face.Corner) "Too big for this clock" else null
+    None("No date"), Line("Date before what is next"), Between("Date between the lines"), Row("Date as a line of the clock"), Week("The week")
 }
 
 /** Counts the seconds while somebody can see them. It never goes back to 0, so whatever turns with it keeps turning. */
@@ -93,22 +88,32 @@ fun beat(on: Boolean, glides: Boolean): Beat {
 }
 
 /** Writes [text] with its foot at [at]. [along] is how much of it is to the left of that. */
-fun DrawScope.write(cut: Cut, text: String, at: Offset, size: Float, colour: Color, along: Float = 0f, alpha: Float = 1f) {
+fun DrawScope.write(cut: Cut, text: String, at: Offset, size: Float, colour: Color, along: Float = 0f, alpha: Float = 1f, halo: Color? = null) {
     val glyph = cut[text]
     withTransform({
         translate(at.x, at.y)
         scale(size, size, Offset.Zero)
         translate(-lerp(glyph.left, glyph.right, along), 0f)
-    }) { drawPath(glyph.shape, colour, alpha) }
+    }) { small(glyph.path, colour, alpha, halo, size) }
 }
 
-fun two(second: Int) = second.toString().padStart(2, '0')
+private val inked = Paint(Paint.ANTI_ALIAS_FLAG)
+
+/** Draws the outline of small letters, with a [halo] if they need one. Everything is drawn [by] times as big. */
+fun DrawScope.small(path: Path, colour: Color, alpha: Float, halo: Color?, by: Float = 1f) {
+    inked.color = colour.copy(alpha = colour.alpha * alpha).toArgb()
+    if (halo == null) inked.clearShadowLayer() else inked.setShadowLayer(HALO * density / by, 0f, 0f, halo.copy(alpha = halo.alpha * alpha).toArgb())
+    drawContext.canvas.nativeCanvas.drawPath(path, inked)
+}
+
+/** In the digits that the language of the phone writes the time in. */
+fun two(second: Int) = "%02d".format(second)
 
 /** Writes a number of two digits, each in a place of its own, so that neither moves when the other changes. */
-fun DrawScope.count(cut: Cut, number: Int, at: Offset, size: Float, colour: Color, along: Float = .5f, alpha: Float = 1f) {
+fun DrawScope.count(cut: Cut, number: Int, at: Offset, size: Float, colour: Color, alpha: Float = 1f, halo: Color? = null) {
     val apart = cut.wide + .05f
-    val left = at.x - lerp(0f, cut.wide + apart, along) * size
-    two(number).forEachIndexed { i, it -> write(cut, it.toString(), Offset(left + (cut.wide / 2 + i * apart) * size, at.y), size, colour, .5f, alpha) }
+    val left = at.x - (cut.wide + apart) / 2 * size
+    two(number).forEachIndexed { i, it -> write(cut, it.toString(), Offset(left + (cut.wide / 2 + i * apart) * size, at.y), size, colour, .5f, alpha, halo) }
 }
 
 /** Rows of the number, to fill the clock with. */
@@ -158,11 +163,16 @@ fun shadow(path: Path, turns: Float, far: Float, into: Path): Path {
 
 private const val STEPS = 18
 
-/** Somewhere in a figure with room for a number: where, for a size of 1 seen from the middle of its foot, and how high. */
-class Spot(val at: Offset, val room: Float)
+/** Somewhere in a figure with room for a number: where, for a size of 1 seen from the middle of its foot, and how [high] the number may be. */
+class Spot(val at: Offset, val high: Float)
 
-/** Finds the biggest box in [shape] above [low] and clear of what is [hidden] that is this much [wider] than high, and of the ones as good as each other the one closest to the middle. */
-fun roomiest(shape: Path, low: Float, wider: Float, hidden: Bitmap? = null, area: RectF? = null): Spot {
+/** How high a number of seconds can be that has to fit into any of the digits, for a size of 1. */
+fun Cut.solid(small: Cut) = solid.getOrPut(this) { ('0'..'9').minOf { digit -> roomiest(this[digit.toString()].run { Path(path).apply { offset(-middle, 0f) } }, 0f, small).high } }
+private val solid = ConcurrentHashMap<Cut, Float>()
+
+/** Finds the biggest place for a number in [shape], above [low] and clear of what is [hidden], and of the ones as good as each other the one closest to the middle. */
+fun roomiest(shape: Path, low: Float, small: Cut, hidden: Bitmap? = null, area: RectF? = null): Spot {
+    val wider = (2 * small.wide + .05f) / small.cap
     val scale = 140f
     val wide = 170
     val tall = 170
@@ -204,22 +214,23 @@ fun roomiest(shape: Path, low: Float, wider: Float, hidden: Bitmap? = null, area
             at = here
         }
     }
-    return Spot(Offset((at.x - wide / 2f) / scale * wider, (at.y - tall + 10) / scale), best / scale)
+    return Spot(Offset((at.x - wide / 2f) / scale * wider, (at.y - tall + 10) / scale), best / scale * .72f)
 }
 
-/** The numbers sliding past, the one it is now in a disc of its own. */
-fun DrawScope.tape(beat: Beat, y: Float, cut: Cut, palette: Palette, dp: Float) {
-    val step = (size.width - 2 * MARGIN * dp - 30 * dp) / 6
+/** The numbers sliding past along [line], the one it is now in a disc of its own. */
+fun DrawScope.tape(beat: Beat, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float) {
+    val step = 47 * dp
+    val half = line.width / 2
+    val middle = line.center.x
     val from = beat.passed
     val here = (from + .5f).toInt()
-    drawCircle(palette.ink, 17 * dp, Offset(center.x, y))
+    drawCircle(palette.ink, DISC * dp * alpha, Offset(middle, line.top))
     for (i in here - 4..here + 4) {
         val off = i - from
-        val x = center.x + off * step
         val near = 1 - smooth(.12f, .5f, abs(off))
         count(
-            cut, ((i % 60) + 60) % 60, Offset(x, y + 5.4f * dp), 15 * dp,
-            androidx.compose.ui.graphics.lerp(palette.text, palette.ground, near), .5f, (1 - smooth(1.4f, 3.6f, abs(off)) * .85f) * (1 - smooth(3.2f, 3.9f, abs(off))),
+            cut, i.mod(60), Offset(middle + off * step, line.top + 5.4f * dp), 15 * dp,
+            lerp(palette.text, palette.ground, near), alpha * (1 - smooth(half - 50 * dp, half, abs(off * step))), palette.halo.run { copy(alpha = this.alpha * (1 - near)) },
         )
     }
 }
@@ -227,18 +238,19 @@ fun DrawScope.tape(beat: Beat, y: Float, cut: Cut, palette: Palette, dp: Float) 
 /** This week: the first letter of each day, and for today, which is [at], its number. */
 class Week(context: Context, now: Long) {
     private val today = Calendar.getInstance().apply { timeInMillis = now }
-    private val names = DateFormatSymbols(context.resources.configuration.locales[0]).shortWeekdays
+    private val locale = context.resources.configuration.locales[0]
     val at = (today.get(Calendar.DAY_OF_WEEK) - today.firstDayOfWeek + 7) % 7
-    val days = List(7) { if (it == at) "${today.get(Calendar.DAY_OF_MONTH)}" else names[(today.firstDayOfWeek - 1 + it) % 7 + 1].take(1).uppercase() }
+    val days = List(7) {
+        if (it == at) "%d".format(today.get(Calendar.DAY_OF_MONTH))
+        else DayOfWeek.SUNDAY.plus(today.firstDayOfWeek - 1L + it).getDisplayName(TextStyle.NARROW_STANDALONE, locale)
+    }
 }
 
-/** The [week], with today's number in a disc. */
-fun DrawScope.week(week: Week, y: Float, cut: Cut, palette: Palette, dp: Float) {
-    val step = (size.width - 2 * MARGIN * dp - 32 * dp) / 6
-    week.days.forEachIndexed { i, text ->
-        val x = (MARGIN + 16) * dp + i * step
-        val today = i == week.at
-        if (today) drawCircle(palette.ink, 16 * dp, Offset(x, y))
-        write(cut, text, Offset(x, y + 5.4f * dp), 15 * dp, if (today) palette.ground else palette.text, .5f, if (today) 1f else if (i < week.at) .5f else .92f)
-    }
+/** The [week] along [line], with today's number in a disc. */
+fun DrawScope.week(week: Week, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float) = week.days.forEachIndexed { i, text ->
+    val along = lerp(DISC * dp, line.width - DISC * dp, i / 6f)
+    val at = Offset(if (layoutDirection == LayoutDirection.Rtl) line.right - along else line.left + along, line.top)
+    val today = i == week.at
+    if (today) drawCircle(palette.ink, DISC * dp * alpha, at)
+    write(cut, text, at + Offset(0f, 5.4f * dp), 15 * dp, if (today) palette.ground else palette.text, .5f, alpha * if (today || i > week.at) 1f else .7f, palette.halo.takeIf { !today })
 }
