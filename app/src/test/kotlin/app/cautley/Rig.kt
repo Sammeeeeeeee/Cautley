@@ -79,6 +79,9 @@ abstract class Rig {
     class Host : ShadowAppWidgetHost() {
         @Implementation
         fun getAppWidgetIds() = placed
+
+        @Implementation
+        public override fun allocateAppWidgetId() = given++
     }
 
     /** Opens apps and says what stores are bringing in, which Robolectric cannot do yet. */
@@ -89,6 +92,9 @@ abstract class Rig {
 
         @Implementation
         fun startMainActivity(name: ComponentName, user: UserHandle, from: Rect?, options: Bundle?) = app.startActivity(Intent().setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+        @Implementation
+        public override fun getActivityList(name: String?, user: UserHandle): List<LauncherActivityInfo> = super.getActivityList(name, user).filter { it.componentName !in gone }
 
         @Implementation
         public override fun registerPackageInstallerSessionCallback(executor: Executor, callback: PackageInstaller.SessionCallback) = installer.registerSessionCallback(callback, Handler(Looper.getMainLooper()))
@@ -116,6 +122,8 @@ abstract class Rig {
             app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(NOON + 20 * 3_600_000 + 2_182_000, null), PendingIntent.getActivity(app, 0, Intent(), PendingIntent.FLAG_IMMUTABLE))
             app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).commit()
             placed = intArrayOf()
+            given = 0
+            gone = emptySet()
             prepare()
         }
     }
@@ -139,9 +147,9 @@ abstract class Rig {
     protected open fun prepare() {}
 
     /** Puts an app on the phone, which answers to [filter]. */
-    protected fun install(name: String, colour: Int, id: String = "app.${name.lowercase()}", filter: IntentFilter? = null) {
+    protected fun install(name: String, colour: Int, id: String = "app.${name.lowercase()}", filter: IntentFilter? = null, entry: String = "Main") {
         val about = ApplicationInfo().apply { packageName = id; sourceDir = "/$id"; nonLocalizedLabel = name; uid = 10_100 }
-        val activity = ActivityInfo().apply { exported = true; packageName = id; this.name = "$id.Main"; applicationInfo = about; nonLocalizedLabel = name }
+        val activity = ActivityInfo().apply { exported = true; packageName = id; this.name = "$id.$entry"; applicationInfo = about; nonLocalizedLabel = name }
         shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(id, activity.name))
         shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = id; applicationInfo = about; activities = arrayOf(activity) })
         shadowOf(app.packageManager).addDrawableResolution(id, 0, AdaptiveIconDrawable(ColorDrawable(colour), ColorDrawable(0)))
@@ -237,6 +245,10 @@ abstract class Rig {
 
     companion object {
         var placed = intArrayOf()
+        /** How many numbers for widgets it has given away. */
+        private var given = 0
+        /** What apps can no longer be opened by. */
+        var gone = emptySet<ComponentName>()
         /** 21 June 2026, 10:23:38 in London. */
         const val NOON = 1_782_033_818_000L
         val CLOCK = SemanticsMatcher("the clock") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Change the clock" }

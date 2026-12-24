@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -60,6 +62,34 @@ class ShareTest {
         }
         number++
         hangs(null)
+    }
+
+    @Test
+    fun `wallpapers that came along to another phone stay`() = runBlocking {
+        ShadowEnvironment.addExternalDir("sdcard")
+        hang(Wall.Moon)
+        written.release()
+        pictures.share(false)
+        // Another phone got the launcher at another time, and has numbers of its own.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences("home", 0).edit().putLong("sharedOn", 1).commit()
+        number = 3
+        val there = Pictures(app)
+        there.load(false)
+        there.look(false)
+        assertEquals(Wall.Moon, there.wall(false))
+        assertNotNull(there.day)
+        // From here on it is as it was on the first.
+        written.release()
+        there.share(false)
+        assertEquals("the phone gets it too", 4, number)
+        there.look(false)
+        assertEquals(Wall.Moon, there.wall(false))
+        number++
+        there.look(false)
+        assertNull(there.wall(false))
+        begun.drainPermits()
+        Unit
     }
 
     private companion object {
