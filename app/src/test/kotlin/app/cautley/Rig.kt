@@ -6,8 +6,12 @@ import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
 import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.IntentFilter
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.ContextWrapper
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -49,6 +53,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.util.TimeZone
 import kotlin.math.abs
@@ -93,10 +98,11 @@ abstract class Rig {
     /** Whatever has to be there before the launcher starts. */
     protected open fun prepare() {}
 
-    private fun install(name: String, colour: Int) {
-        val id = "app.${name.lowercase()}"
+    /** Puts an app on the phone, which answers to [filter]. */
+    protected fun install(name: String, colour: Int, id: String = "app.${name.lowercase()}", filter: IntentFilter? = null) {
         val about = ApplicationInfo().apply { packageName = id; sourceDir = "/$id"; nonLocalizedLabel = name; uid = 10_100 }
-        val activity = ActivityInfo().apply { packageName = id; this.name = "$id.Main"; applicationInfo = about; nonLocalizedLabel = name }
+        val activity = ActivityInfo().apply { exported = true; packageName = id; this.name = "$id.Main"; applicationInfo = about; nonLocalizedLabel = name }
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(id, activity.name))
         shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = id; applicationInfo = about; activities = arrayOf(activity) })
         shadowOf(app.packageManager).addDrawableResolution(id, 0, AdaptiveIconDrawable(ColorDrawable(colour), ColorDrawable(0)))
         val states = make("android.content.pm.IncrementalStatesInfo", false, 1f, 0L)
@@ -104,6 +110,9 @@ abstract class Rig {
         shadowOf(app.getSystemService(LauncherApps::class.java)).run {
             addActivity(Process.myUserHandle(), info as LauncherActivityInfo)
             addEnabledPackage(Process.myUserHandle(), id)
+        }
+        if (filter != null) shadowOf(app.packageManager).run {
+            addIntentFilterForActivity(ComponentName(id, activity.name), filter.apply { addCategory(Intent.CATEGORY_DEFAULT) })
         }
     }
 
@@ -156,6 +165,17 @@ abstract class Rig {
     }
     protected val choices: Choices get() = own("choices")
     protected val pictures: Pictures get() = own("pictures")
+
+    /** Forgets all that is not written down, as when Android has ended the launcher and starts it again. */
+    protected fun restart() {
+        val new = Cautley::class.java.getDeclaredConstructor().newInstance().also { ReflectionHelpers.callInstanceMethod<Unit>(ContextWrapper::class.java, it, "attachBaseContext", ReflectionHelpers.ClassParameter.from(Context::class.java, app.baseContext)) }
+        for (name in listOf("choices", "pictures", "looks")) Cautley::class.java.getDeclaredField("$name\$delegate").run {
+            isAccessible = true
+            set(app, get(new))
+        }
+        rule.activityRule.scenario.recreate()
+        start()
+    }
 
     protected fun hang(wall: Wall, dark: Boolean = false) {
         runBlocking { pictures.choose(wall, dark, 1080, 2340) }

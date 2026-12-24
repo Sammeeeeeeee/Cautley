@@ -68,6 +68,9 @@ class Picture(
     var search by mutableStateOf(Search.Looking)
 }
 
+private val NAMES = listOf("day", "late", "night")
+private const val WALLS = "walls"
+
 /** The phone's wallpaper, or a picture chosen here for the day, and if wanted another for dark mode. */
 class Pictures(private val context: Context) {
     private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
@@ -212,6 +215,42 @@ class Pictures(private val context: Context) {
         }
     }
     private val finder by lazy { Finder(context) }
+
+    /** Puts a copy of the wallpaper in [folder], with all that is known about it. */
+    suspend fun save(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
+        for (name in NAMES) {
+            val from = file(name).takeIf(File::exists) ?: continue
+            from.copyTo(File(folder, from.name), true)
+            val kept = kept(name)
+            if (kept.exists() && prefs.getString(kept.name, null) == "${from.lastModified()}") kept.copyTo(File(folder, kept.name), true)
+        }
+        // The phone's own, as long as we may read it. Later it may be another.
+        if (day == null) phone?.sharp?.let { photo -> File(folder, file("day").name).outputStream().use { photo.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        File(folder, WALLS).writeText("${daily?.name}\n${nightly?.name}")
+    } }
+
+    /** Hangs what was saved in [folder]. Where there was nothing of ours for the day, that stays as it is. */
+    suspend fun wear(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
+        fun of(name: String) = File(folder, file(name).name)
+        val days = of("day").exists()
+        // A routine may ask for the same again and again. What hangs already is not hung again.
+        val names = NAMES.filter { (it == "night" || days) && !(of(it).length() == file(it).length() && (!of(it).exists() || of(it).readBytes().contentEquals(file(it).readBytes()))) }
+        val new = names.filter { of(it).exists() }.associateWith { name ->
+            val fresh = File(context.filesDir, "$name.new")
+            of(name).copyTo(fresh, true)
+            fresh.renameTo(file(name))
+            val known = File(folder, kept(name).name).takeIf(File::exists)?.copyTo(kept(name), true)
+            prefs.edit { putString(kept(name).name, if (known == null) null else "${file(name).lastModified()}") }
+            saved(name)
+        }
+        for (name in names) new[name]?.let { set(name, it) } ?: forget(name)
+        val walls = runCatching { File(folder, WALLS).readLines() }.getOrDefault(emptyList()).map { was -> Wall.entries.find { it.name == was } }
+        if (days) came(false, walls.getOrNull(0))
+        came(true, walls.getOrNull(1))
+    } }
+
+    /** Whether dark mode has a wallpaper to itself. */
+    val nights get() = file("night").exists()
 
     fun remove(dark: Boolean) {
         forget(if (dark) "night" else "day")

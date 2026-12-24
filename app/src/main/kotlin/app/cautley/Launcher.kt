@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
@@ -176,6 +177,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val sure = !typed || found.isNotEmpty() && isSure(found[0], query.text.toString())
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
+    val elsewhere = rememberElsewhere(apps).chosen(choices)
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
     }
@@ -631,7 +633,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
-            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null) {
+            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
                 found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
             }
             SearchTarget(stage, feel)
@@ -719,12 +721,13 @@ private fun Search(
     stage: Stage,
     palette: Palette,
     unknown: String?,
+    elsewhere: List<Elsewhere>,
     go: () -> Unit,
 ) {
     val motion = stage.motion
     if (!motion.listOpen && motion.open < .01f) return
     val context = LocalContext.current
-    val elsewhere by animateFloatAsState(if (unknown != null) 1f else 0f, spring(.55f, 420f))
+    val shown by animateFloatAsState(if (unknown != null && elsewhere.isNotEmpty()) 1f else 0f, spring(.55f, 420f))
     val active = motion.listOpen && !motion.tucked
     val hint = androidx.compose.ui.text.rememberTextMeasurer().let { it.measure("Search", Body) }
     Box(
@@ -762,7 +765,7 @@ private fun Search(
     ) {
         BasicTextField(
             query,
-            Modifier.fillMaxWidth().padding(start = (MARGIN + ICON + GAP).dp, end = lerp(48f, 128f, elsewhere).coerceAtLeast(48f).dp).focusRequester(field).semantics { contentDescription = "Search apps" },
+            Modifier.fillMaxWidth().padding(start = (MARGIN + ICON + GAP).dp, end = lerp(48f, 32f + 48 * elsewhere.size, shown).coerceAtLeast(48f).dp).focusRequester(field).semantics { contentDescription = "Search apps" },
             enabled = active,
             textStyle = Body.copy(color = palette.text),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
@@ -770,18 +773,14 @@ private fun Search(
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(palette.ink),
         )
-        if (elsewhere > .01f) androidx.compose.foundation.layout.Row(Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)) {
-            Elsewhere("Ask Claude", { elsewhere }, { burst(it, palette.text) }) { context.askClaude(unknown ?: return@Elsewhere) }
-            Elsewhere("Search the web", { elsewhere }, { globe(it, palette.text) }) { context.searchWeb(unknown ?: return@Elsewhere) }
+        if (shown > .01f) androidx.compose.foundation.layout.Row(Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)) {
+            for (it in elsewhere) Canvas(
+                Modifier.size(48.dp, 56.dp).semantics { contentDescription = "Search with ${it.name}" }
+                    .clickable(null, null, role = Role.Button) { it.search(context, unknown ?: return@clickable) },
+            ) { it.draw(this, 30 * density * shown.coerceAtLeast(0f), palette) }
         }
     }
 }
-
-/** Somewhere else to take what was typed. */
-@Composable
-private fun Elsewhere(name: String, shown: () -> Float, draw: DrawScope.(Float) -> Unit, act: () -> Unit) = Canvas(
-    Modifier.size(48.dp, 56.dp).semantics { contentDescription = name }.clickable(null, null, onClick = act),
-) { draw(25 * density * shown().coerceAtLeast(0f)) }
 
 private data class Span(val left: Float, val right: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =

@@ -2,6 +2,8 @@ package app.cautley
 
 import android.app.UiModeManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Picture as Recording
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -34,17 +36,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
@@ -60,7 +65,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -76,6 +83,23 @@ fun Modifier.modelled(layer: GraphicsLayer, away: () -> Boolean) = drawWithConte
     // Glass takes the place of what is under it. On its own ground that must stay inside the model.
     layer.compositingStrategy = CompositingStrategy.Offscreen
     layer.record { this@drawWithContent.drawContent() }
+}
+
+/** What the model shows, small, over [ground] where the phone's own wallpaper would be. */
+fun GraphicsLayer.photo(ground: Color): Bitmap {
+    val wide = 360
+    val tall = size.height * wide / size.width
+    // Android only draws layers within layers straight onto the graphics chip. A recording would lose them.
+    val picture = object : Recording() {
+        override fun getWidth() = wide
+        override fun getHeight() = tall
+        override fun requiresHardwareAcceleration() = true
+        override fun draw(canvas: android.graphics.Canvas) = CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(canvas), Size(wide.toFloat(), tall.toFloat())) {
+            drawRect(ground)
+            scale(wide / this@photo.size.width.toFloat(), Offset.Zero) { drawLayer(this@photo) }
+        }
+    }
+    return Bitmap.createBitmap(picture, wide, tall, Bitmap.Config.HARDWARE).copy(Bitmap.Config.ARGB_8888, false)
 }
 
 /** Something on the home screen that can be changed. */
@@ -339,6 +363,17 @@ fun DrawScope.bars(colour: Color, t: Float) {
         val high = r * lerp(.24f, listOf(.6f, 1f, .72f, .42f)[i], t) * (1 + .5f * sin(t * PI.toFloat() * (3 + i)) * (1 - t))
         val x = center.x + (i - 1.5f) * r * .6f
         drawLine(colour, Offset(x, center.y - high), Offset(x, center.y + high), pen * 1.25f, StrokeCap.Round)
+    }
+}
+
+/** Something coming in and something going out, which change places. */
+fun DrawScope.exchange(colour: Color, t: Float) {
+    val r = 8 * density
+    for (way in listOf(-1, 1)) rotate(if (way < 0) 180f else 0f) {
+        val y = center.y - r * .42f
+        val tip = center.x + r * lerp(.55f, 1f, t)
+        drawLine(colour, Offset(tip - 1.7f * r, y), Offset(tip, y), pen, StrokeCap.Round)
+        for (up in listOf(-1, 1)) drawLine(colour, Offset(tip - r * .42f, y + up * r * .42f), Offset(tip, y), pen, StrokeCap.Round)
     }
 }
 

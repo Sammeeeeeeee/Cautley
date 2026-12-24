@@ -1,6 +1,9 @@
 package app.cautley
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -12,19 +15,28 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -36,8 +48,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -48,7 +71,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "App colour", TILE to "Pastel")
 
@@ -135,6 +161,111 @@ fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Pale
             }
         }
         item("add") { BasicText("Add widget", Modifier.animateItem().fillMaxWidth().clickable(null, null, role = Role.Button, onClick = add).padding(vertical = 18.dp), Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold)) }
+    }
+}
+
+/** Where to take what is typed, when it is no app. */
+@Composable
+fun SearchRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit) = Hall("Search", palette, back) {
+    val feel = LocalFeel.current
+    val all = rememberElsewhere(apps)
+    val chosen = all.chosen(choices).map(Elsewhere::id)
+    BasicText("Choose up to $PLACES_TO_SEARCH", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
+        items(all, key = Elsewhere::id) { it ->
+            val mine = it.id in chosen
+            val free = mine || chosen.size < PLACES_TO_SEARCH
+            val on by animateFloatAsState(if (mine) 1f else 0f, spring(1f, 500f))
+            val clear by animateFloatAsState(if (free) 1f else .4f, spring(1f, 500f))
+            Row(
+                Modifier.fillMaxWidth().height(68.dp).graphicsLayer { alpha = clear }.toggleable(mine, null, null, free, Role.Checkbox) { _ ->
+                    feel.press()
+                    choices.elsewhere = if (mine) chosen - it.id else chosen + it.id
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Canvas(Modifier.size(ICON.dp)) { it.draw(this, if (it.app == null) 30 * density else size.width, palette) }
+                BasicText(it.name, Modifier.weight(1f).padding(horizontal = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+                Canvas(Modifier.size(28.dp)) {
+                    drawCircle(palette.faint, 13 * density, style = Stroke(2 * density), alpha = 1 - on)
+                    drawCircle(palette.ink, 14 * density * on)
+                    if (on > 0) tick(palette.over, on)
+                }
+            }
+        }
+    }
+}
+
+/** Every look that was saved, and room for one more. Tapped, it is the home screen again. */
+@Composable
+fun LookRoom(looks: Looks, choices: Choices, photo: () -> Bitmap, palette: Palette, back: () -> Unit, leave: () -> Unit) = Hall("Looks", palette, back) {
+    val scope = rememberCoroutineScope()
+    val feel = LocalFeel.current
+    var busy by remember { mutableStateOf(false) }
+    fun once(what: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        feel.press()
+        // Half a look would be worse than none, even if the page is left meanwhile.
+        scope.launch(NonCancellable) {
+            runCatching { what() }
+            busy = false
+        }
+    }
+    LazyVerticalGrid(
+        GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(looks.all, key = Look::id) { look ->
+            val image by produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
+            Column(Modifier.animateItem()) {
+                Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
+                    once {
+                        looks.wear(look)
+                        leave()
+                    }
+                }) { image?.let { cover(it, size) } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(
+                        look.name, { look.name = it }, Modifier.weight(1f).padding(start = 34.dp).semantics { contentDescription = "Name" },
+                        textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
+                    )
+                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) { looks.remove(look) }) { cross(palette.quiet) }
+                }
+                DisposableEffect(look) {
+                    val was = look.name
+                    onDispose { if (look.name != was) looks.name(look) }
+                }
+            }
+        }
+        if (looks.all.size < Looks.MOST) item("new") {
+            Column(Modifier.animateItem().clickable(null, null, role = Role.Button) { once { looks.save(photo()) } }) {
+                Phone(palette) {
+                    val arm = 9 * density
+                    drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
+                    drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText("Save this look", style = Label.copy(color = palette.text)) }
+            }
+        }
+        item("others", { GridItemSpan(maxLineSpan) }) {
+            Column {
+                if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
+                Switch("Let other apps change Cautley", choices.others, null, palette, Modifier.fillMaxWidth(), DrawScope::exchange) { choices.others = it }
+            }
+        }
+    }
+}
+
+/** The outline of a phone, as tall as there is room for, and what is on it. */
+@Composable
+private fun Phone(palette: Palette, modifier: Modifier = Modifier, screen: DrawScope.() -> Unit) = Canvas(modifier.fillMaxWidth().aspectRatio(.72f)) {
+    val wide = size.height * .47f
+    inset((size.width - wide) / 2, 0f) {
+        val shape = Path().apply { addRoundRect(RoundRect(size.toRect().deflate(1.5f * density), CornerRadius(wide * .15f))) }
+        drawPath(shape, palette.text.copy(alpha = .05f))
+        clipPath(shape) { screen() }
+        drawPath(shape, palette.text.copy(alpha = .3f), style = Stroke(1.6f * density))
     }
 }
 

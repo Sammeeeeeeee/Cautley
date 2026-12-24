@@ -38,7 +38,7 @@ class SettingsTest : Rig() {
     @Test
     fun `it all fits on one screen, and every page leads back`() {
         settings()
-        for (room in listOf("Widgets", "Hidden apps", "Gestures", "Permissions", "About")) {
+        for (room in listOf("Widgets", "Looks", "Search", "Hidden apps", "Gestures", "Permissions", "About")) {
             shows(room)
             press(room)
             shot(room)

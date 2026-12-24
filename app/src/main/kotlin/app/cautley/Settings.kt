@@ -73,9 +73,10 @@ import androidx.core.net.toUri
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Hidden, Gestures, Access, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
@@ -134,13 +135,16 @@ fun Settings(
             )
             Switches(choices, grants, palette, Modifier.rising(stage, 1))
             Spacer(Modifier.height(8.dp))
-            Column(Modifier.rising(stage, 2)) {
-                Line("Widgets", palette) { path += Room.Widgets }
-                Line("Hidden apps", palette) { path += Room.Hidden }
-                Line("App lock", palette, if (appLock == null) "Coming soon" else "", go = appLock?.let { { context.go(it) } })
-                Line("Gestures", palette) { path += Room.Gestures }
-                Line("Permissions", palette) { path += Room.Access }
-                Line("About", palette) { path += Room.About }
+            FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
+                val each = Modifier.weight(1f)
+                Line("Widgets", palette, each) { path += Room.Widgets }
+                Line("Looks", palette, each) { path += Room.Looks }
+                Line("Search", palette, each) { path += Room.Search }
+                Line("Hidden apps", palette, each) { path += Room.Hidden }
+                Line("Gestures", palette, each) { path += Room.Gestures }
+                Line("App lock", palette, each, go = appLock?.let { { context.go(it) } })
+                Line("Permissions", palette, each) { path += Room.Access }
+                Line("About", palette, each) { path += Room.About }
             }
         }
         AnimatedContent(
@@ -161,6 +165,8 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
+                    Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
+                    Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
                     Room.Gestures -> GestureRoom(palette, ::back)
                     Room.Access -> AccessRoom(grants, palette, ::back)
@@ -197,14 +203,13 @@ fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable 
     content()
 }
 
-/** A line that leads somewhere, and how things stand there. As long as there is nowhere to [go], it is grey. */
+/** A line that leads somewhere. As long as there is nowhere to [go], it is grey. */
 @Composable
-fun Line(name: String, palette: Palette, says: String = "", go: (() -> Unit)?) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
+fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
+    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
     verticalAlignment = Alignment.CenterVertically,
 ) {
     BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = if (go == null) palette.quiet else palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-    if (says.isNotEmpty()) BasicText(says, style = Body.copy(color = palette.quiet), maxLines = 1)
 }
 
 /** Something Android only lets the person allow. */
@@ -250,11 +255,15 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
 
 private fun Context.own(page: String) = Intent(page, "package:$packageName".toUri())
 
+/** Large words need the whole width. */
+@Composable
+private fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
+
 /** Everything that is simply there or not. The model above shows what it does. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifier: Modifier) = FlowRow(
-    modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale < 1.3f) 2 else 1,
+    modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val each = Modifier.weight(1f)
     Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }

@@ -21,11 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+
+val Configuration.dark get() = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
 /** What the home screen needs to know about coming and going. */
 class Visit {
@@ -53,9 +52,9 @@ class Visit {
 }
 
 class MainActivity : ComponentActivity() {
-    private val choices by lazy { Choices(this) }
+    private val choices by lazy { cautley.choices }
     private val apps by lazy { Apps(applicationContext, choices) }
-    private val pictures by lazy { Pictures(applicationContext) }
+    private val pictures by lazy { cautley.pictures }
     private val music by lazy { Music(applicationContext, lifecycleScope) }
     private lateinit var widgets: Widgets
     private val visit = Visit()
@@ -71,7 +70,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val dark get() = resources.configuration.dark
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +82,7 @@ class MainActivity : ComponentActivity() {
         unwatch = apps.watch(::load)
         lifecycleScope.launch { pictures.load(dark) }
         unhear = music.watch()
+        cautley.looks.publish()
         val feel = Feel(applicationContext)
         setContent { CompositionLocalProvider(LocalFeel provides feel) { Launcher(apps, choices, pictures, music, widgets, visit) } }
     }
@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
         widgets.start()
         music.start()
         visit.arrivals++
+        cautley.seen = ::load
         load()
         if (!Notices.bound && music.allowed) lifecycleScope.launch { Notices.wake(applicationContext) }
     }
@@ -129,8 +130,9 @@ class MainActivity : ComponentActivity() {
         stopped = SystemClock.elapsedRealtime()
         visit.kept = visit.gone && visit.deep()
         visit.leavings++
+        cautley.seen = null
         val dark = dark
-        BACKGROUND.launch { pictures.share(dark) }
+        cautley.work.launch { pictures.share(dark) }
         super.onStop()
     }
 
@@ -165,7 +167,5 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val GESTURE = 1500
         const val MEMORY = 120_000
-        /** Outlives a home screen that Android rebuilds halfway through. */
-        val BACKGROUND = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

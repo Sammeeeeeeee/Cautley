@@ -1,3 +1,9 @@
+**New**
+- **Search:** choose up to 3 apps to search with, such as your browser, ChatGPT or YouTube
+- **Looks:** save your home screen and switch back to it with a tap
+- **Routines:** Modes and Routines, Tasker and other apps can switch looks or change the wallpaper. [How it works](https://github.com/Sammeeeeeeee/Cautley/blob/HEAD/AUTOMATION.md)
+
+**Better**
 - Simpler words in Settings
 - Permissions are named after what they turn on
 
