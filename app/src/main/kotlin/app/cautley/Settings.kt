@@ -221,8 +221,8 @@ fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() 
 /** Something Android only lets the person allow. */
 class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
 
-class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
-    val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
+class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val lock: Grant, val files: Grant?) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, tasks, lock, files)
 }
 
 @Composable
@@ -234,13 +234,19 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
     val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         asked++
         choices.events = it
-        if (!it) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS))
+        if (!it) context.details()
+    }
+    val tasks = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked++
+        choices.tasks = true in it.values
+        if (!choices.tasks) context.details()
     }
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     val isHome = remember(visits, asked) { roles.isRoleHeld(RoleManager.ROLE_HOME) }
     val mayRead = remember(visits, asked) { context.may(Manifest.permission.READ_CALENDAR) }
-    // Only a wallpaper set in Android needs this. One chosen here is ours to read.
-    val foreign = pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
+    val lists = remember(visits, asked) { Tasks.here(context).associateWith { context.may(it.leave) } }
+    // Only a wallpaper set in Android needs this. One chosen here is ours to read, and Muzei shows its own to anyone.
+    val foreign = !pictures.muzei && pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
     return Grants(
         Grant("Home app", isHome) {
             if (isHome) context.go(Intent(Settings.ACTION_HOME_SETTINGS)) else role.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
@@ -250,7 +256,10 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
         },
         Grant("Notifications", music.allowed, context::askForNotices),
         Grant("Calendar events", mayRead) {
-            if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
+            if (mayRead) context.details() else calendar.launch(Manifest.permission.READ_CALENDAR)
+        },
+        if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
+            if (true in lists.values) context.details() else tasks.launch(lists.keys.map(Tasks::leave).toTypedArray())
         },
         Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
@@ -260,12 +269,14 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
 }
 
 private fun Context.own(page: String) = Intent(page, "package:$packageName".toUri())
+/** Where a permission can be given or taken back by hand. */
+private fun Context.details() = go(own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS))
 
 /** Large words need the whole width. */
 @Composable
 fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 
-/** Everything that is simply there or not. The model above shows what it does. */
+/** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifier: Modifier) = FlowRow(
@@ -273,7 +284,9 @@ private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifie
 ) {
     val each = Modifier.weight(1f)
     Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
+    if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
 }

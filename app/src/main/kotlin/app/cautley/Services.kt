@@ -16,17 +16,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 
-/** Android tells only a service like this what is playing, and how many notifications each app has. It keeps the number and nothing else. */
+/**
+ * Android tells only a service like this what is playing, and which notifications there are. It keeps how many each app has,
+ * and of a Live Update, if those are wanted, what the home screen shows of it. Nothing is written down.
+ */
 class Notices : NotificationListenerService() {
     private class Note(val owner: String, val group: String, val heads: Boolean, val number: Int)
     private val found = HashMap<String, Note>()
+    /** In the order they came. */
+    private val going = LinkedHashMap<String, Live>()
     /** With the phone's own badges off, only what an app says about each kind of notification counts. */
     private var badges = true
 
     override fun onListenerConnected() {
-        bound = true
+        running = this
+        read()
+    }
+
+    private fun read() {
         badges = runCatching { Settings.Secure.getInt(contentResolver, "notification_badging", 1) }.getOrDefault(1) != 0
-        found.clear()
+        clear()
         runCatching { activeNotifications }.getOrNull()?.forEach(::note)
         tell()
     }
@@ -38,16 +47,24 @@ class Notices : NotificationListenerService() {
 
     override fun onNotificationRemoved(it: StatusBarNotification) {
         found -= it.key
+        going -= it.key
         tell()
     }
 
     override fun onListenerDisconnected() {
-        bound = false
-        found.clear()
+        running = null
+        clear()
         tell()
     }
 
+    private fun clear() {
+        found.clear()
+        going.clear()
+    }
+
     private fun note(it: StatusBarNotification) {
+        val live = if (cautley.choices.live) Live.of(it) else null
+        if (live == null) going -= it.key else going[it.key] = live
         val rank = Ranking()
         val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)
         val counts = it.isClearable && (!known || if (badges) rank.canShowBadge() else rank.channel?.canShowBadge() != false)
@@ -60,15 +77,22 @@ class Notices : NotificationListenerService() {
         // The head of a group only counts if it came alone.
         val groups = found.values.filter { !it.heads }.map(Note::group).toSet()
         waiting = found.values.filter { !it.heads || it.group !in groups }.groupBy(Note::owner, Note::number).mapValues { it.value.sum() }
+        lives = going.values.toList()
     }
 
     companion object {
         /** How many there are, by [owner]. */
         var waiting by mutableStateOf(emptyMap<String, Int>())
             private set
-        var bound = false
+        /** What is going on right now, whichever app says so. */
+        var lives by mutableStateOf(emptyList<Live>())
             private set
+        private var running: Notices? = null
+        val bound get() = running != null
         private var shaken = false
+
+        /** Looks at all of them again, after what is wanted has changed. */
+        fun again() = running?.read() ?: Unit
 
         fun owner(app: String, user: UserHandle) = app + user.hashCode()
 

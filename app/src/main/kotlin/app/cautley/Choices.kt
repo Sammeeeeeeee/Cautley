@@ -25,8 +25,12 @@ class Choices(context: Context) {
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")
+    var tasks by flag("tasks")
     var alarm by flag("alarm")
+    var live by flag("live")
     var music by flag("music")
+    /** Whether the player has a row for what only the app that plays can do. */
+    var extras by flag("extras")
     var counts by flag("counts")
     var lock by flag("lock")
     var blinds by flag("blinds", false)

@@ -14,6 +14,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.SystemClock
 import android.view.KeyEvent
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 class Track(val title: String, val artist: String, val length: Long, val from: String)
+
+/** Something only the app that plays can do, such as a heart or half a minute back. */
+class Extra(val name: String, val from: String, val sign: Int, val act: () -> Unit)
 
 /** Whatever is playing on the phone, whichever app plays it. Listens only while the home screen shows. */
 class Music(private val context: Context, private val scope: CoroutineScope) {
@@ -52,6 +56,12 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     /** Whether [track] can be controlled, or is only what was playing last. */
     var live by mutableStateOf(false)
         private set
+    /** No more than there is room for, side by side. */
+    val extras by derivedStateOf {
+        state?.customActions.orEmpty().take(TOP + 1).mapNotNull { action ->
+            player?.let { Extra("${action.name}", it.packageName, action.icon) { it.transportControls.sendCustomAction(action, action.extras) } }
+        }
+    }
     var headphones by mutableStateOf(false)
         private set
     /** Counted each time headphones are put on. */

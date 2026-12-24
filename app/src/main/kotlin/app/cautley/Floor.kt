@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
@@ -91,7 +92,7 @@ private const val EDGE = 12
  */
 @Composable
 fun Floor(
-    pager: PagerState, music: Music, widgets: Widgets, ids: List<Int>, stage: Stage, palette: Palette,
+    pager: PagerState, music: Music, widgets: Widgets, ids: List<Int>, extras: List<Extra>, stage: Stage, palette: Palette,
     open: (String, Rect) -> Unit, add: () -> Unit, tell: (Note) -> Unit, closed: () -> Unit,
 ) {
     val feel = LocalFeel.current
@@ -127,7 +128,7 @@ fun Floor(
                 key = { ids.getOrNull(it - 1) ?: -it },
             ) { page ->
                 when (page) {
-                    0 -> Playing(music, stage, palette, open)
+                    0 -> Playing(music, extras, stage, palette, open)
                     ids.size + 1 -> Box(
                         Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null, onClick = add), Alignment.Center,
                     ) { BasicText("Add widget", style = Body.copy(color = palette.text)) }
@@ -190,9 +191,9 @@ fun Floor(
     Chevron(pager, music, stage, palette)
 }
 
-/** How tall each page needs the floor to be, in dp. */
-fun Widgets.floor(page: Int, ids: List<Int>, edit: Float): Float {
-    val id = ids.getOrNull(page - 1) ?: return ROOM.toFloat()
+/** How tall each page needs the floor to be, in dp. The first has the player, with this [much] of a second row. */
+fun Widgets.floor(page: Int, ids: List<Int>, edit: Float, much: Float): Float {
+    val id = ids.getOrNull(page - 1) ?: return ROOM + if (page == 0) EXTRAS * much else 0f
     return tall(id) + EDGE + if (id == edited) (GRIP + TOOLS) * edit else 0f
 }
 
@@ -233,6 +234,8 @@ private suspend fun PointerInputScope.stretch(id: Int, widgets: Widgets, stage: 
 private const val LOW = 48f
 private const val GRIP = 14
 private const val TOOLS = 76
+/** The room for what only the app that plays can do. */
+private const val EXTRAS = 48
 private val CORNERS = RoundedCornerShape((38 - EDGE).dp)
 
 /** The part of the floor that is up, with the dock's own corners. */
@@ -300,14 +303,18 @@ private fun Chevron(pager: PagerState, music: Music, stage: Stage, palette: Pale
 }
 
 @Composable
-private fun Playing(music: Music, stage: Stage, palette: Palette, open: (String, Rect) -> Unit) {
+private fun Playing(music: Music, extras: List<Extra>, stage: Stage, palette: Palette, open: (String, Rect) -> Unit) {
     val context = LocalContext.current
     val track = music.track
     if (!music.allowed) return Box(
         Modifier.fillMaxWidth().height(ROOM.dp).clickable(null, null) { context.askForNotices() }, Alignment.Center,
     ) { BasicText("Show music", style = Body.copy(color = palette.text)) }
-    Box(Modifier.fillMaxWidth().height(ROOM.dp)) {
-        Row(Modifier.fillMaxSize().padding(start = if (track == null || music.cover == null) 24.dp else 87.dp), verticalAlignment = Alignment.CenterVertically) {
+    val more by animateFloatAsState(if (extras.isEmpty()) 0f else 1f, spring(.8f, 380f))
+    // Those that go stay until their row has closed.
+    val last = remember { arrayOf(extras) }
+    if (extras.isNotEmpty()) last[0] = extras
+    Box(Modifier.fillMaxWidth().height((ROOM + EXTRAS * more).dp)) {
+        Row(Modifier.fillMaxWidth().height(ROOM.dp).padding(start = if (track == null || music.cover == null) 24.dp else 87.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.weight(1f).height(64.dp).clickable(null, null, enabled = track != null) {
                     val left = (stage.size.width - stage.dockWide) / 2
@@ -323,23 +330,29 @@ private fun Playing(music: Music, stage: Stage, palette: Palette, open: (String,
                     track.artist, Modifier.padding(top = 1.dp), Label.copy(color = palette.quiet), overflow = TextOverflow.Ellipsis, maxLines = 1,
                 )
             }
-            val wide = Dp(stage.pitch * .8f / stage.dp)
+            val wide = Modifier.width(Dp(stage.pitch * .8f / stage.dp))
             val paused by animateFloatAsState(if (music.playing) 0f else 1f, spring(.6f, 500f))
             Press(if (music.playing) "Pause" else "Play", wide, music::toggle) { play(21 * density, paused, palette.text) }
             if (music.live) Press("Next", wide, music::next) { skip(18 * density, palette.text) }
+        }
+        if (more > .01f) Row(Modifier.padding(top = (ROOM - 12).dp, start = 18.dp, end = 18.dp).fillMaxWidth().height(EXTRAS.dp).graphicsLayer { alpha = smooth(.4f, 1f, more) }) {
+            for (it in last[0]) key(it.name) {
+                val image = rememberSign(remember(it.from, it.sign) { Icon.createWithResource(it.from, it.sign) }, it.from to it.sign)
+                Press(it.name, Modifier.weight(1f), it.act) { image?.let { image -> sign(image, 24 * density, palette.text) } }
+            }
         }
         if (music.live) Wave(music, palette, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).height(12.dp))
     }
 }
 
 @Composable
-private fun Press(name: String, wide: Dp, act: () -> Unit, draw: DrawScope.() -> Unit) {
+private fun Press(name: String, modifier: Modifier, act: () -> Unit, draw: DrawScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (down) .76f else 1f, spring(.42f, 700f))
     val feel = LocalFeel.current
     Canvas(
-        Modifier.size(wide, 56.dp).semantics { contentDescription = name }
+        modifier.height(56.dp).semantics { contentDescription = name }
             .clickable(source, null) {
                 feel.press()
                 act()

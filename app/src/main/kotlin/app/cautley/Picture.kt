@@ -96,6 +96,7 @@ class Front(val than: Int, val shape: Bitmap, val blur: Int, val far: ImageBitma
 
 private val NAMES = listOf("day", "late", "night")
 private const val WALLS = "walls"
+private const val MUZEI = "Muzei"
 
 /** The phone's wallpaper, or a picture chosen here for the day, and if wanted another for dark mode. */
 class Pictures(private val context: Context) {
@@ -119,6 +120,13 @@ class Pictures(private val context: Context) {
     var readable by mutableStateOf(true)
         private set
 
+    /** Whether the phone's wallpaper is Muzei's. */
+    var muzei by mutableStateOf(false)
+        private set
+
+    /** Whether that is what is to be seen here. */
+    fun muzei(dark: Boolean) = muzei && of(dark) === phone
+
     fun of(dark: Boolean) = (if (dark) night ?: late ?: day else day) ?: phone
     private fun file(name: String) = File(context.filesDir, "$name.jpg")
     private fun kept(name: String) = File(context.filesDir, "$name.near")
@@ -141,10 +149,17 @@ class Pictures(private val context: Context) {
         }
         readable = Environment.isExternalStorageManager()
         val colours = manager.getWallpaperColors(FLAG_SYSTEM)
-        val now = listOf(id, readable, dark, colours)
+        val live = manager.wallpaperInfo
+        muzei = live?.packageName == Muzei.APP
+        val now = listOf(id, readable, dark, colours, if (muzei) Muzei.work(context)?.id else null)
         if (now == seen) return@withContext
-        seen = now
-        val photo = if (readable && manager.wallpaperInfo == null) runCatching { manager.drawable?.toBitmap() }.getOrNull() else null
+        val photo = when {
+            muzei -> context.resources.displayMetrics.run { Muzei.picture(context, widthPixels, heightPixels) }
+            readable && live == null -> runCatching { manager.drawable?.toBitmap() }.getOrNull()
+            else -> null
+        }
+        // Muzei may still have been fetching its own.
+        seen = if (muzei && photo == null) emptyList() else now
         // Android would hold on to all of it for as long as we run.
         manager.forgetLoadedWallpaper()
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
@@ -257,7 +272,7 @@ class Pictures(private val context: Context) {
         }
         // The phone's own, as long as we may read it. Later it may be another.
         if (day == null) phone?.sharp?.let { photo -> File(folder, file("day").name).outputStream().use { photo.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 95, it) } }
-        File(folder, WALLS).writeText("${daily?.name}\n${nightly?.name}")
+        File(folder, WALLS).writeText("${if (day == null && muzei) MUZEI else daily?.name}\n${nightly?.name}")
     } }
 
     /** Which wallpapers are not the same here as in [folder]. */
@@ -269,13 +284,18 @@ class Pictures(private val context: Context) {
     /** Whether [folder] has what hangs now. The phone's own wallpaper cannot be compared, so it counts as the same. */
     fun hangs(folder: File) = others(folder).none { it != "day" || file(it).exists() }
 
-    /** Hangs what was saved in [folder]. Where there was nothing of ours for the day, that stays as it is. */
+    /**
+     * Hangs what was saved in [folder]. Where there was nothing of ours for the day, that stays as it is.
+     * If it was Muzei's then, and the phone still has Muzei, there is something newer to see than what was saved.
+     */
     suspend fun wear(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
         fun of(name: String) = File(folder, file(name).name)
         val days = of("day").exists()
+        val walls = runCatching { File(folder, WALLS).readLines() }.getOrDefault(emptyList())
+        val turns = walls.firstOrNull() == MUZEI && Muzei.hangs(context)
         // A routine may ask for the same again and again. What hangs already is not hung again.
         val names = others(folder)
-        val new = names.filter { of(it).exists() }.associateWith { name ->
+        val new = names.filter { of(it).exists() && !(turns && it != "night") }.associateWith { name ->
             val fresh = File(context.filesDir, "$name.new")
             of(name).copyTo(fresh, true)
             fresh.renameTo(file(name))
@@ -284,13 +304,20 @@ class Pictures(private val context: Context) {
             saved(name)
         }
         for (name in names) new[name]?.let { set(name, it) } ?: forget(name)
-        val walls = runCatching { File(folder, WALLS).readLines() }.getOrDefault(emptyList()).map { was -> Wall.entries.find { it.name == was } }
-        if (days) came(false, walls.getOrNull(0))
-        came(true, walls.getOrNull(1))
+        val known = walls.map { was -> Wall.entries.find { it.name == was } }
+        if (days) came(false, known.getOrNull(0))
+        came(true, known.getOrNull(1))
     } }
 
     /** Whether dark mode has a wallpaper to itself. */
     val nights get() = file("night").exists()
+
+    /** Shows the phone's own wallpaper, once it has been given one from here. Ours for the day would only take its place again. */
+    fun follow(dark: Boolean) {
+        prefs.edit { remove("sharedId") }
+        if (dark) remove(true)
+        remove(false)
+    }
 
     fun remove(dark: Boolean) {
         forget(if (dark) "night" else "day")

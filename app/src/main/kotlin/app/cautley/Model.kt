@@ -361,6 +361,38 @@ fun DrawScope.alarm(colour: Color, t: Float) = rotate(sin(t * 5 * PI.toFloat()) 
     for (way in listOf(-1, 1)) drawLine(colour, at + Offset(way * r * 1.2f, -r * .78f), at + Offset(way * r * .74f, -r * 1.2f), pen, StrokeCap.Round)
 }
 
+/** Something to do, which gets done. */
+fun DrawScope.ticked(colour: Color, t: Float) {
+    val r = 8 * density
+    drawCircle(colour, r, style = Stroke(pen))
+    if (t > 0) scale(.62f) { tick(colour, t) }
+}
+
+/** Something on its way, which arrives. */
+fun DrawScope.underway(colour: Color, t: Float) {
+    val r = 8.5f * density
+    val at = center + Offset(lerp(-r * .45f, r * .35f, t), 0f)
+    val dot = r * .42f
+    drawLine(colour, center - Offset(r, 0f), at - Offset(dot * 1.5f, 0f), pen, StrokeCap.Round)
+    drawLine(colour, at + Offset(dot * 1.5f, 0f), center + Offset(r, 0f), pen, StrokeCap.Round, alpha = .4f)
+    drawCircle(colour, dot, at)
+}
+
+/** A heart, which fills and beats once. */
+fun DrawScope.heart(colour: Color, t: Float) {
+    val r = 8 * density * (1 + .16f * sin(t * PI.toFloat()))
+    fun x(at: Float) = center.x + at * r
+    fun y(at: Float) = center.y + at * r
+    val shape = Path().apply {
+        moveTo(x(0f), y(.92f))
+        cubicTo(x(-1.5f), y(-.05f), x(-.95f), y(-1.15f), x(0f), y(-.42f))
+        cubicTo(x(.95f), y(-1.15f), x(1.5f), y(-.05f), x(0f), y(.92f))
+        close()
+    }
+    drawPath(shape, colour, alpha = t.coerceIn(0f, 1f))
+    drawPath(shape, colour, style = Stroke(pen, join = StrokeJoin.Round))
+}
+
 /** An icon with a number on it. */
 fun DrawScope.bubble(colour: Color, t: Float) {
     val r = 8 * density
