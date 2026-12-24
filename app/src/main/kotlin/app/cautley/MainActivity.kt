@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android remembers this itself, but not on a new phone.
+        if (choices.shade != Shade.Auto) choices.shade.fall(this)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         widgets = Widgets(this, choices)

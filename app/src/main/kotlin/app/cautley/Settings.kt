@@ -1,90 +1,95 @@
 package app.cautley
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
-import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import java.text.NumberFormat
 
-/** What the page is open at: everything, or only an icon for one app, or only widgets. */
-class Page(val app: App? = null, val widgets: Boolean = false)
+/** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
+class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-/** Everything there is to choose, on one page that slides over the home screen. */
+enum class Room(val says: String) {
+    Icons("Icons"), Widgets("Widgets"), Shelves("Add a widget"), Hidden("Hidden apps"), Gestures("Gestures"), Access("Permissions"),
+    About("About"), Source("Open source"), Licence("Licence"), Credits("Wallpapers"),
+}
+
+/** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @Composable
 fun Settings(
-    now: Long, apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets,
-    visits: Int, page: Page, stage: Stage, palette: Palette, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
+    val context = LocalContext.current
     val motion = stage.motion
     val shown by remember { derivedStateOf { motion.settingsOpen || motion.settings >= .001f } }
     if (!shown) return
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var picking by remember { mutableStateOf(false) }
-    val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        choices.events = it
-        if (!it) context.go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
-    }
-    Box(
+    if (page.sheet) return Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -94,215 +99,211 @@ fun Settings(
             }
             .background(palette.ground)
             .clickable(null, null) {},
-    ) {
-        if (page.app != null) return@Box Wardrobe(page.app, apps, choices, palette) { motion.moveSettings(false) }
-        if (picking) androidx.activity.compose.BackHandler { picking = false }
-        if (picking || page.widgets) return@Box Shelves(widgets, apps, palette)
+    ) { if (page.app != null) Wardrobe(page.app, apps, choices, palette) { motion.moveSettings(false) } else Shelves(widgets, apps, palette) }
+
+    val path = remember(page) { mutableStateListOf<Room>().apply { page.room?.let(::add) } }
+    var licence by remember { mutableStateOf<Work?>(null) }
+    val grants = rememberGrants(apps, choices, pictures, music, visits)
+    val inner by animateFloatAsState(if (path.isEmpty()) 0f else 1f, spring(.9f, 320f))
+    fun back() {
+        if (path.isNotEmpty()) path.removeAt(path.lastIndex)
+    }
+    if (path.isNotEmpty()) BackHandler(onBack = ::back)
+    val see = pictures.of(night)?.sharp != null
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
-                .padding(start = MARGIN.dp, end = MARGIN.dp, top = 40.dp, bottom = MARGIN.dp),
+            Modifier.fillMaxSize()
+                .graphicsLayer { translationX = -inner * motion.settings * size.width * .3f }
+                .then(if (path.isEmpty()) Modifier else Modifier.clearAndSetSemantics {})
+                .verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
+                .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp, bottom = 8.dp),
         ) {
-            BasicText("Cautley", style = Title.copy(color = palette.text))
-            Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
-                val ratio = (stage.size.width / stage.size.height).coerceIn(.4f, .8f) * 1.32f
-                for (night in listOf(false, true)) Wallpaper(
-                    pictures.of(night), night, night && pictures.night != null, palette,
-                    Modifier.weight(1f).aspectRatio(ratio),
-                    choose = { hang(night) },
-                    remove = { pictures.remove(night) },
+            Row(Modifier.fillMaxWidth().rising(stage, 0), verticalAlignment = Alignment.CenterVertically) {
+                BasicText("Cautley", Modifier.weight(1f), Title.copy(color = palette.text))
+                Daylight(choices.shade, palette) {
+                    choices.shade = it
+                    it.fall(context)
+                }
+            }
+            Model(
+                stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 20.dp).zIndex(1f),
+                Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
+                Part("Clock") {
+                    motion.moveSettings(false)
+                    motion.moveLook(true)
+                },
+                Part("Icons") { path += Room.Icons },
+            )
+            Switches(choices, grants, palette, Modifier.rising(stage, 1))
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.rising(stage, 2)) {
+                fun count(n: Int) = if (n == 0) "" else NumberFormat.getInstance().format(n)
+                Line("Widgets", count(choices.widgets.size), palette) { path += Room.Widgets }
+                Line("Hidden apps", count(apps.hidden.size), palette) { path += Room.Hidden }
+                Line("Gestures", "", palette) { path += Room.Gestures }
+                Line("Permissions", grants.all.run { "${count { it.given }} of $size" }, palette) { path += Room.Access }
+                Line("About", "", palette) { path += Room.About }
+            }
+        }
+        AnimatedContent(
+            path.toList(), Modifier.fillMaxSize().graphicsLayer { alpha = smooth(.35f, .95f, motion.settings) },
+            transitionSpec = {
+                val deeper = targetState.size > initialState.size
+                ContentTransform(
+                    slideInHorizontally(spring(.9f, 320f)) { if (deeper) it else -it * 3 / 10 },
+                    slideOutHorizontally(spring(.9f, 320f)) { if (deeper) -it * 3 / 10 else it },
+                    targetState.size.toFloat(), null,
                 )
-            }
-            // Only a wallpaper set in Android needs this. One chosen here is ours to read.
-            if (pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true) Toggle("Glass bends the wallpaper", pictures.readable, palette) {
-                val all = Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
-                if (!context.go(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:${context.packageName}".toUri()))) context.go(Intent(all))
-            }
-            Line("Clock", palette, Modifier.clickable(null, null) { motion.moveSettings(false); motion.moveLook(true) }) {
-                BasicText(android.text.format.DateFormat.getTimeFormat(context).format(now), style = Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
-            }
-            val packs = remember(visits) { Pack.installed(context) }
-            val sample = apps.dock.firstOrNull()
-            Styles("Home icons", packs, choices.homeIcons, sample, apps, palette) {
-                choices.homeIcons = it
-                scope.launch { apps.draw() }
-            }
-            Styles("List icons", packs, choices.listIcons, sample, apps, palette) {
-                choices.listIcons = it
-                scope.launch { apps.draw() }
-            }
-            var listed by remember { mutableStateOf(false) }
-            Column(Modifier.padding(top = 16.dp).animateContentSize(spring(.8f, 500f))) {
-                Line("Widgets", palette, Modifier.clickable(null, null) { if (choices.widgets.isEmpty()) picking = true else listed = !listed }) {
-                    BasicText("${choices.widgets.size + 1}", style = Body.copy(color = palette.quiet))
-                }
-                if (listed) {
-                    choices.widgets.keys.forEach { id ->
-                        Line(widgets.info(id)?.let(widgets::label) ?: "Widget", palette, Modifier.padding(start = GAP.dp)) {
-                            Canvas(
-                                Modifier.offset(x = 14.dp).size(44.dp).semantics { contentDescription = "Remove" }.clickable(null, null) { widgets.remove(id) },
-                            ) { cross(palette.text) }
-                        }
-                    }
-                    Line("Add a widget", palette, Modifier.padding(start = GAP.dp).clickable(null, null) { picking = true }) {}
-                }
-            }
-            var unseen by remember { mutableStateOf(false) }
-            if (apps.hidden.isNotEmpty()) Column(Modifier.animateContentSize(spring(.8f, 500f))) {
-                Line("Hidden apps", palette, Modifier.clickable(null, null) { unseen = !unseen }) {
-                    BasicText("${apps.hidden.size}", style = Body.copy(color = palette.quiet))
-                }
-                if (unseen) apps.hidden.forEach { app ->
-                    Row(Modifier.fillMaxWidth().height(60.dp).clickable(null, null) { open(app) }, verticalAlignment = Alignment.CenterVertically) {
-                        Canvas(Modifier.size(40.dp)) { app.list?.draw(this, center.x, center.y, size.width, palette) }
-                        BasicText(app.name, Modifier.weight(1f).padding(start = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-                        Canvas(
-                            Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = "Show ${app.name} again" }
-                                .clickable(null, null) { scope.launch { apps.hide(app, false) } }.padding(13.dp),
-                        ) { eye(palette.text, shut = false) }
-                    }
-                }
-            }
-            val mayRead = remember(visits, choices.events) { context.may(Manifest.permission.READ_CALENDAR) }
-            Spacer(Modifier.height(16.dp))
-            Toggle("Next events", choices.events && mayRead, palette) {
-                if (mayRead) choices.events = it else calendar.launch(Manifest.permission.READ_CALENDAR)
-            }
-            Toggle("Next alarm", choices.alarm, palette) { choices.alarm = it }
-            Toggle("Notification counts", choices.counts && music.allowed, palette) {
-                if (music.allowed) choices.counts = it else {
-                    choices.counts = true
-                    context.askForNotices()
-                }
-            }
-            Toggle("Music opens itself", choices.music && music.allowed, palette) {
-                if (music.allowed) choices.music = it else {
-                    choices.music = true
-                    context.askForNotices()
-                }
-            }
-            Toggle("Double tap to lock", choices.lock && Lock.allowed, palette) {
-                if (Lock.allowed) choices.lock = it else {
-                    choices.lock = true
-                    context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            },
+            contentKey = { it.lastOrNull() },
+        ) { at ->
+            val room = at.lastOrNull() ?: return@AnimatedContent Spacer(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(palette.ground).clickable(null, null) {}) {
+                when (room) {
+                    Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
+                    Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
+                    Room.Shelves -> Shelves(widgets, apps, palette)
+                    Room.Hidden -> HiddenRoom(apps, palette, ::back, open)
+                    Room.Gestures -> GestureRoom(palette, ::back)
+                    Room.Access -> AccessRoom(grants, palette, ::back)
+                    Room.About -> AboutRoom(palette, ::back, path::add)
+                    Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
+                    Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }
+                    Room.Credits -> CreditRoom(palette, ::back)
                 }
             }
         }
     }
 }
 
+/** Whether this comes up over the home screen, instead of the home screen making way for it. */
+val Page.sheet get() = app != null || widgets
+
+/** Comes in as the home screen makes room, one after another. */
+fun Modifier.rising(stage: Stage, i: Int) = graphicsLayer {
+    val t = smooth(.52f + i * .08f, .84f + i * .08f, stage.motion.settings)
+    alpha = t
+    translationY = (1 - t) * 48.dp.toPx()
+}
+
 @Composable
-private fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, end: @Composable () -> Unit) = Row(
-    modifier.fillMaxWidth().height(60.dp),
+fun version(): String = LocalContext.current.run { remember { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() } }
+
+/** The name of a room and the way out of it, over what is in it. */
+@Composable
+fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
+        BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+    }
+    content()
+}
+
+/** A line that leads somewhere, and how things stand there. */
+@Composable
+fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modifier, go: () -> Unit) = Row(
+    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, role = Role.Button, onClick = go),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
-    end()
+    if (says.isNotEmpty()) BasicText(says, style = Body.copy(color = palette.quiet), maxLines = 1)
+}
+
+/** Something Android only lets the person allow. */
+class Grant(val name: String, val why: String, val given: Boolean, val ask: () -> Unit)
+
+class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
 }
 
 @Composable
-private fun Wallpaper(
-    picture: Picture?, night: Boolean, own: Boolean, palette: Palette, modifier: Modifier, choose: () -> Unit, remove: () -> Unit,
-) = Box(
-    modifier
-        .clip(RoundedCornerShape(28.dp))
-        .semantics { contentDescription = if (night) "Wallpaper in dark mode" else "Wallpaper" }
-        .clickable(null, null, onClick = choose),
+private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visits: Int): Grants {
+    val context = LocalContext.current
+    // Android asks in front of the launcher, which then never counts as having been away.
+    var asked by remember { mutableIntStateOf(0) }
+    val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { asked++ }
+    val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asked++
+        choices.events = it
+        if (!it) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS))
+    }
+    val roles = remember { context.getSystemService(RoleManager::class.java) }
+    val isHome = remember(visits, asked) { roles.isRoleHeld(RoleManager.ROLE_HOME) }
+    val mayRead = remember(visits, asked) { context.may(Manifest.permission.READ_CALENDAR) }
+    // Only a wallpaper set in Android needs this. One chosen here is ours to read.
+    val foreign = pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
+    return Grants(
+        Grant("Home app", "Makes this your home screen", isHome) {
+            if (isHome) context.go(Intent(Settings.ACTION_HOME_SETTINGS)) else role.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+        },
+        Grant("Usage access", "Puts the apps you use most first", apps.usageAllowed) {
+            if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        },
+        Grant("Notifications", "Counts them, and shows what is playing", music.allowed, context::askForNotices),
+        Grant("Calendar", "Shows what is next", mayRead) {
+            if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
+        },
+        Grant("Accessibility", "Locks the phone when you double tap", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        if (!foreign) null else Grant("All files", "Lets the glass bend a wallpaper set in Android", pictures.readable) {
+            if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        },
+    )
+}
+
+private fun Context.own(page: String) = Intent(page, "package:$packageName".toUri())
+
+/** Everything that is simply there or not. The model above shows what it does. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifier: Modifier) = FlowRow(
+    modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale < 1.3f) 2 else 1,
 ) {
-    Canvas(Modifier.fillMaxSize()) {
-        val sharp = picture?.sharp
-        val plain = if (picture?.dark ?: night) Color(0xFF17171B) else Color(0xFFDFE1EA)
-        if (sharp != null) cover(sharp, size) else drawRect(if (picture == null) plain else lerp(plain, picture.accent, .35f))
-        val sign = if (picture?.dark ?: night) Color.White else Color(0xFF17171B)
-        val at = Offset(24 * density, size.height - 24 * density)
-        // On a photo it needs a disc of its own.
-        if (sharp != null) drawCircle(palette.ground, 13 * density, at)
-        val shown = if (sharp != null) palette.text else sign
-        if (night) moon(at, 8 * density, shown) else sun(at, 8 * density, shown)
-        if (picture == null) {
-            val arm = 9 * density
-            drawLine(sign, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
-            drawLine(sign, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
-        }
-    }
-    if (own) Canvas(
-        Modifier.align(Alignment.TopEnd).size(48.dp).semantics { contentDescription = "Remove wallpaper" }.clickable(null, null, onClick = remove),
-    ) {
-        drawCircle(palette.ground, 13 * density)
-        cross(palette.text, .1f)
+    val each = Modifier.weight(1f)
+    Switch("Next events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
+    Switch("Notification counts", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
+    Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
+}
+
+/** Without leave it is wanted all the same, and comes on as soon as Android allows it. */
+@Composable
+fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, choose: (Boolean) -> Unit) {
+    val barred = grant?.given == false
+    Switch(name, on && !barred, palette, modifier, sign) {
+        choose(it || barred)
+        if (barred) grant.ask()
     }
 }
 
+/** All of it is the switch: the knob crosses over and the words change sides. */
 @Composable
-private fun Styles(
-    name: String, packs: List<String>, chosen: String, sample: App?, apps: Apps, palette: Palette, choose: (String) -> Unit,
-) = Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
-    BasicText(name, Modifier.padding(end = 16.dp), Body.copy(color = palette.text))
+private fun Switch(name: String, on: Boolean, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, change: (Boolean) -> Unit) {
     val feel = LocalFeel.current
-    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.End) {
-        for (style in STYLES + packs) {
-            val art by produceState<Art?>(null, sample, style) { value = sample?.let { apps.sample(it, style) } }
-            val on by animateFloatAsState(if (style == chosen) 1f else 0f, spring(.6f, 600f))
-            Canvas(
-                Modifier.size(52.dp)
-                    .semantics { contentDescription = SAID[style] ?: style; selected = style == chosen }
-                    .clickable(null, null, role = Role.RadioButton) { feel.press(); choose(style) },
-            ) {
-                if (on > .01f) {
-                    val side = size.width * (.7f + .3f * on)
-                    drawRoundRect(
-                        lerp(palette.ground, palette.ink, .2f * on.coerceIn(0f, 1f)),
-                        Offset((size.width - side) / 2, (size.height - side) / 2), Size(side, side), CornerRadius(side * .31f),
-                    )
-                }
-                art?.draw(this, center.x, center.y, 34 * density, palette)
+    val at by animateFloatAsState(if (on) 1f else 0f, spring(.68f, 380f))
+    val over = palette.over
+    Box(
+        modifier.heightIn(min = 52.dp)
+            .toggleable(on, null, null, role = Role.Switch) {
+                feel.turn(it)
+                change(it)
             }
-        }
-    }
-}
-
-private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "Its own colour", TILE to "Soft tile")
-
-@Composable
-private fun Toggle(name: String, on: Boolean, palette: Palette, change: (Boolean) -> Unit) {
-    val feel = LocalFeel.current
-    val at by animateFloatAsState(if (on) 1f else 0f, spring(.62f, 520f))
-    Line(name, palette, Modifier.semantics { selected = on }.clickable(null, null, role = Role.Switch) {
-        feel.turn(!on)
-        change(!on)
-    }) {
-        Canvas(Modifier.size(50.dp, 30.dp)) {
-            val off = lerp(palette.ground, palette.text, .2f)
-            drawRoundRect(lerp(off, palette.ink, at.coerceIn(0f, 1f)), cornerRadius = CornerRadius(size.height))
+            .drawBehind { drawRoundRect(lerp(palette.text.copy(alpha = .07f), palette.ink, at.coerceIn(0f, 1f)), cornerRadius = CornerRadius(26.dp.toPx())) },
+        Alignment.CenterStart,
+    ) {
+        BasicText(
+            name, Modifier.padding(top = 6.dp, bottom = 6.dp, end = 66.dp).graphicsLayer { translationX = lerp(54f, 16f, at).dp.toPx() },
+            Label, overflow = TextOverflow.Ellipsis, maxLines = 2, color = { lerp(palette.text, over, at.coerceIn(0f, 1f)) },
+        )
+        Canvas(Modifier.matchParentSize()) {
+            val r = 21.5f * density
+            val x = lerp(26 * density, size.width - 26 * density, at)
             // It stretches on the way across.
-            val stretch = 4 * at * (1 - at) * 7 * density
-            val r = 11 * density
-            val x = lerp(15 * density, size.width - 15 * density, at)
-            drawRoundRect(
-                Color.White, Offset(x - r - stretch / 2, size.height / 2 - r), Size(2 * r + stretch, 2 * r), CornerRadius(r),
-            )
+            val stretch = (4 * at * (1 - at)).coerceAtLeast(0f) * 10 * density
+            drawRoundRect(Color.White, Offset(x - r - stretch / 2, center.y - r), Size(2 * r + stretch, 2 * r), CornerRadius(r))
+            translate(x - center.x) { sign(lerp(Color(0xFF6E6E76), if (palette.ink.luminance() > .5f) Color(0xFF17171B) else palette.ink, at.coerceIn(0f, 1f)), at) }
         }
     }
 }
 
-private fun DrawScope.cross(colour: Color, reach: Float = .13f) {
-    val r = size.width * reach
-    drawLine(colour, center + Offset(-r, -r), center + Offset(r, r), 2 * density, StrokeCap.Round)
-    drawLine(colour, center + Offset(-r, r), center + Offset(r, -r), 2 * density, StrokeCap.Round)
-}
-
-private fun DrawScope.sun(at: Offset, r: Float, colour: Color) {
-    drawCircle(colour, r * .5f, at)
-    for (i in 0 until 8) {
-        val way = (i * PI / 4).let { Offset(cos(it).toFloat(), sin(it).toFloat()) }
-        drawLine(colour, at + way * (r * .8f), at + way * (r * 1.05f), r * .2f, StrokeCap.Round)
-    }
-}
-
-private fun DrawScope.moon(at: Offset, r: Float, colour: Color) = drawPath(
-    Path.combine(
-        androidx.compose.ui.graphics.PathOperation.Difference,
-        Path().apply { addOval(androidx.compose.ui.geometry.Rect(at, r)) },
-        Path().apply { addOval(androidx.compose.ui.geometry.Rect(at + Offset(r * .62f, -r * .42f), r * .86f)) },
-    ),
-    colour,
-)
+/** For words on the ink. */
+val Palette.over get() = if (ink.luminance() > .32f) Color(0xFF17171B) else Color.White
