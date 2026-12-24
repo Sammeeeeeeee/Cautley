@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
@@ -14,87 +13,80 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** What came of looking for a subject. */
-enum class Search { Looking, Found, Nothing }
-
-/** Finds the subject of a photo, on the phone itself. What it finds is kept in a file, so each photo is looked at once. */
+/** Finds out what of a photo the clock can go behind, on the phone itself. */
 class Finder(private val context: Context) {
-    fun find(photo: Bitmap, file: File): Subject? {
-        if (!file.exists()) keep(look(photo.copy(Bitmap.Config.ARGB_8888, false)), file)
-        return kept(file)
+    /** How near everything in this [photo] is: the nearer, the lighter. It is kept in a [file], so each photo is looked at once. */
+    fun near(photo: Bitmap, file: File): Bitmap {
+        BitmapFactory.decodeFile(file.path)?.let { return it }
+        val net = Net(ByteBuffer.wrap(context.resources.openRawResource(R.raw.finder).use { it.readBytes() }))
+        val seen = photo.copy(Bitmap.Config.ARGB_8888, false).at(SHORT, Net.PATCH)
+        val near = net.run(sheet(3, seen.wide, seen.tall) { i, x, y -> (seen[i, x, y] - MIDDLE[i]) / RANGE[i] })
+        // Around it the sheet is empty.
+        val all = (0 until near.tall).flatMap { y -> (0 until near.wide).map { near[0, it, y] } }
+        val least = all.min()
+        val range = (all.max() - least).coerceAtLeast(.01f)
+        val found = picture(near.wide, near.tall) { x, y -> ((near[0, x, y] - least) / range * 255).roundToInt() * 0x010101 or (255 shl 24) }
+        // Half of it could pass for all of it.
+        val fresh = File("${file.path}.new")
+        fresh.outputStream().use { found.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        fresh.renameTo(file)
+        return found
     }
 
-    /** Its first line says where in the photo it is. An empty file means there was nothing to find. */
-    fun keep(found: Subject?, file: File) = file.outputStream().use { out ->
-        if (found == null) return@use
-        out.write(found.box.run { "$left $top $right $bottom\n" }.toByteArray())
-        found.shape.compress(Bitmap.CompressFormat.PNG, 100, out)
+    /** How much of each pixel is nearer [than] this. Where nothing ends there, as on the ground, it fades. */
+    fun front(photo: Bitmap, near: Bitmap, than: Int): Bitmap {
+        val soft = photo.copy(Bitmap.Config.ARGB_8888, false)
+        val rough = soft.at(ROUGH)
+        val levels = near.levels(rough)
+        val mix = mix(rough, sheet(1, rough.wide, rough.tall) { _, x, y -> ((levels[y * rough.wide + x] - than) / SOFT + .5f).coerceIn(0f, 1f) })
+        val fine = soft.at(min(720, min(photo.width, photo.height)))
+        val sure = mix.sized(fine.wide, fine.tall).on(fine)
+        return picture(fine.wide, fine.tall) { x, y -> (smooth(.35f, .65f, sure[0, x, y]) * 255).roundToInt() shl 24 }
     }
 
-    private fun kept(file: File): Subject? {
-        val bytes = file.readBytes()
-        if (bytes.isEmpty()) return null
-        val end = bytes.indexOf('\n'.code.toByte())
-        val (left, top, right, bottom) = String(bytes, 0, end).split(' ').map(String::toFloat)
-        return Subject(BitmapFactory.decodeByteArray(bytes, end + 1, bytes.size - end - 1), Rect(left, top, right, bottom))
-    }
-
-    /** One network knows what stands out, the other knows people. The surer of the two is right. */
-    private fun look(photo: Bitmap): Subject? {
-        fun at(short: Int, step: Int = 1): Sheet {
-            val by = short / step / min(photo.width, photo.height).toFloat()
-            return photo.sheet((photo.width * by).roundToInt() * step, (photo.height * by).roundToInt() * step)
+    /** What is further [than] this, with so much [blur]: the further, the more. Nothing of what is nearer shines through it. */
+    fun far(photo: Bitmap, near: Bitmap, than: Int, blur: Int): Bitmap {
+        val rough = photo.copy(Bitmap.Config.ARGB_8888, false).at(ROUGH)
+        val levels = near.levels(rough)
+        val soft = min(30f, (than + 1) / 2f)
+        val away = mix(rough, sheet(1, rough.wide, rough.tall) { _, x, y -> ((than - levels[y * rough.wide + x]) / soft).coerceIn(0f, 1f) }).on(rough)
+        var all = sheet(4, rough.wide, rough.tall) { i, x, y -> away[0, x, y].coerceIn(.004f, 1f) * if (i < 3) rough[i, x, y] else 1f }
+        // Three times is as good as round.
+        repeat(3) { all = all.around(1 shl blur - 1) }
+        return picture(rough.wide, rough.tall) { x, y ->
+            (0..2).fold((away[0, x, y].coerceIn(0f, 1f) * 255).roundToInt()) { so, i -> so shl 8 or (all[i, x, y] / all[3, x, y] * 255).roundToInt().coerceIn(0, 255) }
         }
-        val from = ByteBuffer.wrap(context.resources.openRawResource(R.raw.finder).use { it.readBytes() })
-        val seen = at(192, 32)
-        val light = seen.at.max().coerceAtLeast(.01f)
-        val things = Net(from).run(sheet(3, seen.wide, seen.tall) { i, x, y -> (seen[i, x, y] / light - MIDDLE[i]) / RANGE[i] })
-        val people = Net(from).run(photo.sheet(256, 256))
-
-        val rough = at(270)
-        val thing = things.sized(rough.wide, rough.tall)
-        val person = people.sized(rough.wide, rough.tall)
-        val sure = sheet(1, rough.wide, rough.tall) { _, x, y -> max(thing[0, x, y], person[0, x, y]) }
-        val some = sure.at.count { it > .2f }
-        if (some < rough.wide * rough.tall * .01f || sure.at.count { it > .2f && it < .8f } > some * .45f) return null
-
-        val fine = at(min(720, min(photo.width, photo.height)))
-        val mix = mix(rough, sure).sized(fine.wide, fine.tall)
-        return subject(sheet(1, fine.wide, fine.tall) { _, x, y ->
-            smooth(.35f, .65f, mix[0, x, y] * fine[0, x, y] + mix[1, x, y] * fine[1, x, y] + mix[2, x, y] * fine[2, x, y] + mix[3, x, y])
-        })
     }
+
+    private fun Bitmap.at(short: Int, step: Int = 1): Sheet {
+        val by = short / step / min(width, height).toFloat()
+        return sheet((width * by).roundToInt() * step, (height * by).roundToInt() * step)
+    }
+
+    /** From 0 to 255, at the size of the [photo]. */
+    private fun Bitmap.levels(photo: Sheet) = IntArray(photo.wide * photo.tall).also { scale(photo.wide, photo.tall).getPixels(it, 0, photo.wide, 0, 0, photo.wide, photo.tall) }.also { for (i in it.indices) it[i] = it[i] and 255 }
 
     private companion object {
-        /** What the first network takes for the middle of red, green and blue, and for how far they range. */
+        /** How many pixels the short side has where the network looks, and where edges are looked for. */
+        const val SHORT = 196
+        const val ROUGH = 270
+        /** Over how many of 255 levels it fades. */
+        const val SOFT = 24f
+        /** What the network takes for the middle of red, green and blue, and for how far they range. */
         val MIDDLE = floatArrayOf(.485f, .456f, .406f)
         val RANGE = floatArrayOf(.229f, .224f, .225f)
     }
 }
 
-/** What stands out from a photo: its [shape], and the part of the photo that [box] is, from 0 to 1 each way. */
-class Subject(val shape: Bitmap, val box: Rect) {
-    /** Where it is when the [photo] covers this much. */
-    fun on(width: Float, height: Float, photo: Size): RectF {
-        val by = max(width / photo.width, height / photo.height)
-        val left = (width - photo.width * by) / 2
-        val top = (height - photo.height * by) / 2
-        return RectF(left + box.left * photo.width * by, top + box.top * photo.height * by, left + box.right * photo.width * by, top + box.bottom * photo.height * by)
-    }
-}
+private inline fun picture(wide: Int, tall: Int, of: (x: Int, y: Int) -> Int) =
+    createBitmap(wide, tall).apply { setPixels(IntArray(wide * tall) { of(it % wide, it / wide) }, 0, wide, 0, 0, wide, tall) }
 
-/** The part of [all] that is not empty. */
-fun subject(all: Sheet): Subject? {
-    val columns = (0 until all.wide).filter { x -> (0 until all.tall).any { all[0, x, it] > .01f } }
-    val rows = (0 until all.tall).filter { y -> (0 until all.wide).any { all[0, it, y] > .01f } }
-    if (rows.isEmpty()) return null
-    val left = columns.first()
-    val top = rows.first()
-    val wide = columns.last() + 1 - left
-    val tall = rows.last() + 1 - top
-    val shape = createBitmap(wide, tall)
-    shape.setPixels(IntArray(wide * tall) { (all[0, left + it % wide, top + it / wide] * 255).roundToInt() shl 24 }, 0, wide, 0, 0, wide, tall)
-    return Subject(shape, Rect(left / all.wide.toFloat(), top / all.tall.toFloat(), (left + wide) / all.wide.toFloat(), (top + tall) / all.tall.toFloat()))
+/** Where a [photo] is when it covers this much. */
+fun Size.under(photo: Bitmap): RectF {
+    val by = max(width / photo.width, height / photo.height)
+    val left = (width - photo.width * by) / 2
+    val top = (height - photo.height * by) / 2
+    return RectF(left, top, width - left, height - top)
 }
 
 /** Red, green and blue, from 0 to 1. Halved until it is nearly there, so that no pixel goes unseen. */
@@ -153,10 +145,13 @@ private fun mix(photo: Sheet, sure: Sheet): Sheet {
     return mix.around()
 }
 
-private const val LITTLE = 1e-4f
+/** What this mix makes of the [photo]. */
+private fun Sheet.on(photo: Sheet) = sheet(1, wide, tall) { _, x, y -> this[0, x, y] * photo[0, x, y] + this[1, x, y] * photo[1, x, y] + this[2, x, y] * photo[2, x, y] + this[3, x, y] }
+
+private const val LITTLE = 1e-3f
 
 /** For each pixel the mean of the square around it, taken from sums that run from the corner. */
-private fun Sheet.around(): Sheet {
+private fun Sheet.around(reach: Int = 8): Sheet {
     val row = wide + 1
     val sums = List(many) { DoubleArray(row * (tall + 1)) }
     each(many) { i ->
@@ -169,13 +164,11 @@ private fun Sheet.around(): Sheet {
         }
     }
     return sheet(many, wide, tall) { i, x, y ->
-        val left = max(x - REACH, 0)
-        val right = min(x + REACH + 1, wide)
-        val top = max(y - REACH, 0) * row
-        val bottom = min(y + REACH + 1, tall) * row
+        val left = max(x - reach, 0)
+        val right = min(x + reach + 1, wide)
+        val top = max(y - reach, 0) * row
+        val bottom = min(y + reach + 1, tall) * row
         val sum = sums[i]
         ((sum[bottom + right] - sum[bottom + left] - sum[top + right] + sum[top + left]) * row / ((right - left) * (bottom - top))).toFloat()
     }
 }
-
-private const val REACH = 8

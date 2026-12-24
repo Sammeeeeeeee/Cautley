@@ -30,6 +30,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
@@ -59,8 +64,14 @@ class App(val info: LauncherActivityInfo) {
     val archived = Build.VERSION.SDK_INT >= 35 && info.applicationInfo.isArchived
     /** When it was put on the phone, unless it came with it. */
     val installed = if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) info.firstInstallTime else null
+    /** Focus mode or a time limit holds it back. Android says which when it is tapped. */
+    var paused by mutableStateOf(false)
     private val owner = Notices.owner(packageName, info.user)
     val waiting get() = Notices.waiting[owner] ?: 0
+    /** How much of it is here, while a store updates it or brings it back. */
+    val coming get() = Apps.coming[owner]
+    /** The same in a word, for TalkBack. */
+    val state get() = if (coming != null) "Downloading" else if (paused) "Paused" else null
 }
 
 class Apps(private val context: Context, private val choices: Choices) {
@@ -114,6 +125,8 @@ class Apps(private val context: Context, private val choices: Choices) {
             override fun onPackageRemoved(name: String, user: UserHandle) = changed()
             override fun onPackagesAvailable(names: Array<String>, user: UserHandle, replacing: Boolean) = changed()
             override fun onPackagesUnavailable(names: Array<String>, user: UserHandle, replacing: Boolean) = changed()
+            override fun onPackagesSuspended(names: Array<String>, user: UserHandle) = changed()
+            override fun onPackagesUnsuspended(names: Array<String>, user: UserHandle) = changed()
         }
         // Android answers a request to archive with a question for the user.
         val question = object : BroadcastReceiver() {
@@ -127,6 +140,35 @@ class Apps(private val context: Context, private val choices: Choices) {
         return {
             launcher.unregisterCallback(callback)
             context.unregisterReceiver(question)
+        }
+    }
+
+    /** Keeps up with what stores are bringing in. */
+    suspend fun follow() {
+        val over = HashSet<Int>()
+        callbackFlow {
+            val callback = object : PackageInstaller.SessionCallback() {
+                override fun onCreated(id: Int) { trySend(Unit) }
+                override fun onBadgingChanged(id: Int) {}
+                override fun onActiveChanged(id: Int, active: Boolean) { trySend(Unit) }
+                override fun onProgressChanged(id: Int, progress: Float) { trySend(Unit) }
+                override fun onFinished(id: Int, success: Boolean) {
+                    // Android says so a moment before it takes it off the list.
+                    over += id
+                    trySend(Unit)
+                }
+            }
+            launcher.registerPackageInstallerSessionCallback(context.mainExecutor, callback)
+            send(Unit)
+            awaitClose {
+                launcher.unregisterPackageInstallerSessionCallback(callback)
+                coming = emptyMap()
+            }
+        }.flowOn(Dispatchers.IO).conflate().collect {
+            coming = withContext(Dispatchers.IO) { launcher.allPackageInstallerSessions }
+                .filter { it.isActive && it.sessionId !in over }
+                .mapNotNull { session -> session.appPackageName?.let { Notices.owner(it, session.user) to session.progress } }.toMap()
+            delay(100)
         }
     }
 
@@ -155,7 +197,9 @@ class Apps(private val context: Context, private val choices: Choices) {
             .associateBy { it.version }
         // The icons of apps that have gone, or have been updated since, go with them.
         known.keys.retainAll(here.keys)
-        return here.map { (version, info) -> known.getOrPut(version) { App(info) } }.sortedWith { a, b -> order.compare(a.name, b.name) }
+        return here.map { (version, info) ->
+            known.getOrPut(version) { App(info) }.apply { paused = info.applicationInfo.flags and ApplicationInfo.FLAG_SUSPENDED != 0 }
+        }.sortedWith { a, b -> order.compare(a.name, b.name) }
     }
 
     private fun sort() {
@@ -335,6 +379,12 @@ class Apps(private val context: Context, private val choices: Choices) {
     ).mapNotNull { intent ->
         val name = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
         all.find { it.packageName == name }
+    }
+
+    companion object {
+        /** How much is here of every app that a store is bringing in. */
+        var coming by mutableStateOf(emptyMap<String, Float>())
+            private set
     }
 }
 

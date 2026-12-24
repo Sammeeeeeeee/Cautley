@@ -134,7 +134,7 @@ class BlindsTest : Rig() {
         leave()
         comeBack()
         settings()
-        press("Hidden apps")
+        press("Hide and lock")
         assertFalse(shut)
         press("Privacy display")
         shot("privacy")
@@ -158,7 +158,7 @@ class BlindsTest : Rig() {
         there = false
         start()
         settings()
-        press("Hidden apps")
+        press("Hide and lock")
         rule.onNode(hasText("Privacy display")).assertDoesNotExist()
     }
 

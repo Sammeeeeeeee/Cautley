@@ -36,7 +36,6 @@ class WallsTest : Rig() {
                 seen[wall] = look().small()
                 assertEquals(wall, pictures.wall(false))
                 assertEquals(wall.says, 360 to 780, pictures.day!!.sharp!!.run { width to height })
-                assertEquals(wall.says, wall.shaped, pictures.day!!.subject != null)
             }
         }
         assertEquals(Wall.entries.size, seen.size)

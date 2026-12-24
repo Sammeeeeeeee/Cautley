@@ -135,8 +135,7 @@ private val CODE = listOf(
     Work("Kotlin coroutines and serialization", "JetBrains and contributors", Terms.Apache, "https://github.com/Kotlin/kotlinx.coroutines"),
     Work("Guava ListenableFuture", "The Guava Authors", Terms.Apache, "https://github.com/google/guava"),
     Work("JSpecify", "The JSpecify Authors", Terms.Apache, "https://github.com/jspecify/jspecify"),
-    Work("U²-Net", "Xuebin Qin and others", Terms.Apache, "https://github.com/xuebinqin/U-2-Net"),
-    Work("MediaPipe Selfie Segmentation", "Google", Terms.Apache, "https://github.com/google-ai-edge/mediapipe"),
+    Work("Depth Anything V2", "Lihe Yang and others", Terms.Apache, "https://github.com/DepthAnything/Depth-Anything-V2"),
     Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
     Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )
@@ -161,7 +160,7 @@ fun SourceRoom(palette: Palette, back: () -> Unit, read: (Work) -> Unit) = Hall(
 
 private fun Work.face() = FontFamily(if (weight == null) Font(font) else Font(font, variationSettings = FontVariation.Settings(FontVariation.weight(weight))))
 
-/** The licence word for word, as both of them ask. */
+/** The licence word for word, as all of them ask. */
 @Composable
 fun LicenceRoom(work: Work, palette: Palette, back: () -> Unit) = Hall(work.name, palette, back) {
     val context = LocalContext.current

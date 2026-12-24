@@ -73,52 +73,47 @@ import android.graphics.Picture as Recording
 enum class Style { Subjects, Photos, Space, Art, Abstract, Colour, Minimal }
 
 /**
- * The wallpapers that come with the launcher. A [photo] can have a [shape] for the clock to go behind.
+ * The wallpapers that come with the launcher. Of each [photo] it is written down how [near] everything is.
  * The last ones are not photos but little programs, which draw one for the light and one for the dark.
  */
-enum class Wall(val says: String, val by: String, val kind: Style, @RawRes val photo: Int = 0, @RawRes val shape: Int = 0, val code: String = "", val shaped: Boolean = shape != 0) {
-    Hatteras("Cape Hatteras", HIGHSMITH, Style.Subjects, R.raw.hatteras, R.raw.hatteras_shape),
-    Moon("Supermoon", "Jordan Salkin, NASA", Style.Subjects, R.raw.moon, R.raw.moon_shape),
-    Horse("Horse, Tang dynasty", CLEVELAND, Style.Subjects, R.raw.horse, R.raw.horse_shape),
-    Saguaro("Saguaro", HIGHSMITH, Style.Subjects, R.raw.saguaro, R.raw.saguaro_shape),
-    Bobcat("Bobcat", "Carla Thomas, NASA", Style.Subjects, R.raw.bobcat, R.raw.bobcat_shape),
-    Head("Idealized Head", CLEVELAND, Style.Subjects, R.raw.head, R.raw.head_shape),
-    Liberty("Statue of Liberty", HIGHSMITH, Style.Subjects, R.raw.liberty, R.raw.liberty_shape),
-    Longhorn("Longhorn", HIGHSMITH, Style.Subjects, R.raw.longhorn, R.raw.longhorn_shape),
-    Ibis("Ibis Eating a Lizard", CLEVELAND, Style.Subjects, R.raw.ibis, R.raw.ibis_shape),
-    Sierra("Sierra Nevada", HIGHSMITH, Style.Photos, R.raw.sierra, R.raw.sierra_shape),
-    Dune("Dune", HIGHSMITH, Style.Photos, R.raw.dune, R.raw.dune_shape),
-    Redwoods("Redwoods", HIGHSMITH, Style.Photos, R.raw.redwoods),
-    Neon("Pink Champagne", HIGHSMITH, Style.Photos, R.raw.neon),
-    Aurora("Aurora", NASA, Style.Space, R.raw.aurora),
-    Cities("Cities at night", NASA, Style.Space, R.raw.cities),
-    Desert("Desert from orbit", NASA, Style.Space, R.raw.desert),
-    Andromeda("Andromeda", "NASA/JPL-Caltech", Style.Space, R.raw.andromeda),
-    Nebula("Nebula", "NASA/JPL-Caltech/University of Colorado", Style.Space, R.raw.nebula),
-    Fuji("South Wind, Clear Sky, Hokusai", CLEVELAND, Style.Art, R.raw.fuji),
-    Rain("Sudden Shower, Hiroshige", CLEVELAND, Style.Art, R.raw.rain),
-    Thief("Strawberry Thief, Morris", CLEVELAND, Style.Art, R.raw.thief),
-    Flowers("Vase of Flowers, Redon", CLEVELAND, Style.Art, R.raw.flowers),
-    Plums("Plums, Brookshaw", CLEVELAND, Style.Art, R.raw.plums),
+enum class Wall(val says: String, val by: String, val kind: Style, @RawRes val photo: Int = 0, @RawRes private val near: Int = 0, val code: String = "") {
+    Hatteras("Cape Hatteras", HIGHSMITH, Style.Subjects, R.raw.hatteras, R.raw.hatteras_near),
+    Moon("Supermoon", "Jordan Salkin, NASA", Style.Subjects, R.raw.moon, R.raw.moon_near),
+    Horse("Horse, Tang dynasty", CLEVELAND, Style.Subjects, R.raw.horse, R.raw.horse_near),
+    Saguaro("Saguaro", HIGHSMITH, Style.Subjects, R.raw.saguaro, R.raw.saguaro_near),
+    Bobcat("Bobcat", "Carla Thomas, NASA", Style.Subjects, R.raw.bobcat, R.raw.bobcat_near),
+    Head("Idealized Head", CLEVELAND, Style.Subjects, R.raw.head, R.raw.head_near),
+    Liberty("Statue of Liberty", HIGHSMITH, Style.Subjects, R.raw.liberty, R.raw.liberty_near),
+    Longhorn("Longhorn", HIGHSMITH, Style.Subjects, R.raw.longhorn, R.raw.longhorn_near),
+    Ibis("Ibis Eating a Lizard", CLEVELAND, Style.Subjects, R.raw.ibis, R.raw.ibis_near),
+    Sierra("Sierra Nevada", HIGHSMITH, Style.Photos, R.raw.sierra, R.raw.sierra_near),
+    Dune("Dune", HIGHSMITH, Style.Photos, R.raw.dune, R.raw.dune_near),
+    Redwoods("Redwoods", HIGHSMITH, Style.Photos, R.raw.redwoods, R.raw.redwoods_near),
+    Neon("Pink Champagne", HIGHSMITH, Style.Photos, R.raw.neon, R.raw.neon_near),
+    Aurora("Aurora", NASA, Style.Space, R.raw.aurora, R.raw.aurora_near),
+    Cities("Cities at night", NASA, Style.Space, R.raw.cities, R.raw.cities_near),
+    Desert("Desert from orbit", NASA, Style.Space, R.raw.desert, R.raw.desert_near),
+    Andromeda("Andromeda", "NASA/JPL-Caltech", Style.Space, R.raw.andromeda, R.raw.andromeda_near),
+    Nebula("Nebula", "NASA/JPL-Caltech/University of Colorado", Style.Space, R.raw.nebula, R.raw.nebula_near),
+    Fuji("South Wind, Clear Sky, Hokusai", CLEVELAND, Style.Art, R.raw.fuji, R.raw.fuji_near),
+    Rain("Sudden Shower, Hiroshige", CLEVELAND, Style.Art, R.raw.rain, R.raw.rain_near),
+    Thief("Strawberry Thief, Morris", CLEVELAND, Style.Art, R.raw.thief, R.raw.thief_near),
+    Flowers("Vase of Flowers, Redon", CLEVELAND, Style.Art, R.raw.flowers, R.raw.flowers_near),
+    Plums("Plums, Brookshaw", CLEVELAND, Style.Art, R.raw.plums, R.raw.plums_near),
     Silk("Silk", "Cautley", Style.Abstract, code = SILK_CODE),
     Lines("Lines", "Cautley", Style.Abstract, code = LINES_CODE),
     Tiles("Tiles", "Cautley", Style.Abstract, code = TILES_CODE),
     Dusk("Dusk", "Cautley", Style.Colour, code = DUSK_CODE),
     Bands("Bands", "Cautley", Style.Colour, code = BANDS_CODE),
     Reeds("Reeds", "Cautley", Style.Colour, code = REEDS_CODE),
-    Dunes("Dunes", "Cautley", Style.Minimal, code = DUNES_CODE, shaped = true),
-    Sun("Sun", "Cautley", Style.Minimal, code = SUN_CODE, shaped = true),
+    Dunes("Dunes", "Cautley", Style.Minimal, code = DUNES_CODE),
+    Sun("Sun", "Cautley", Style.Minimal, code = SUN_CODE),
     Fold("Fold", "Cautley", Style.Minimal, code = FOLD_CODE);
 
-    /** At this size, and what of it the clock can go behind. */
-    fun paint(context: Context, dark: Boolean, width: Int, height: Int): Pair<Bitmap, Subject?> {
-        fun read(id: Int, by: Int) = middle(ImageDecoder.createSource(context.resources, id), width / by, height / by)
-        val whole = if (photo == 0) run(dark, false, width, height) else read(photo, 1)
-        if (!shaped) return whole to null
-        val front = if (photo == 0) run(dark, true, width / 2, height / 2) else read(shape, 2)
-        val pixels = IntArray(front.width * front.height).also { front.getPixels(it, 0, front.width, 0, 0, front.width, front.height) }
-        return whole to subject(sheet(1, front.width, front.height) { _, x, y -> smooth(.35f, .65f, (pixels[y * front.width + x] and 255) / 255f) })
-    }
+    fun paint(context: Context, dark: Boolean, width: Int, height: Int) = if (photo == 0) run(dark, false, width, height) else middle(ImageDecoder.createSource(context.resources, photo), width, height)
+
+    /** How near everything in it is: the nearer, the lighter. */
+    fun near(context: Context, dark: Boolean, width: Int, height: Int) = if (near == 0) run(dark, true, width / 2, height / 2) else middle(ImageDecoder.createSource(context.resources, near), width / 4, height / 4)
 
     private fun run(dark: Boolean, only: Boolean, width: Int, height: Int): Bitmap {
         val shader = RuntimeShader(START + code + END)
@@ -253,7 +248,7 @@ private const val HIGHSMITH = "Carol M. Highsmith, Library of Congress"
 private const val CLEVELAND = "Cleveland Museum of Art"
 private const val NASA = "NASA"
 
-/** What they all have in common: [ok] is a colour by lightness, strength and hue, u the place seen from the top left where the screen is 1 wide, c the colour and front whether it stands in front of the clock. */
+/** What they all have in common: [ok] is a colour by lightness, strength and hue, u the place seen from the top left where the screen is 1 wide, c the colour and near how near it is. */
 const val START = """
 uniform float2 size;
 uniform float dark;
@@ -293,10 +288,10 @@ half4 main(float2 p){
     float tall=size.y/size.x;
     float px=1.0/size.x;
     float3 c=float3(0.0);
-    float front=0.0;
+    float near=0.0;
 """
 const val END = """
-    if (only > 0.5) return half4(half3(half(front)), 1.0);
+    if (only > 0.5) return half4(half3(half(near)), 1.0);
     // A little grain, or the smooth parts would show steps.
     c = lit(c) + (rnd(p + .5) - .5) / 170.0;
     return half4(half3(clamp(c, 0.0, 1.0)), 1.0);
@@ -349,6 +344,8 @@ float i=floor(t);
 float f=t-i;
 c=ok(mix(.80,.42,dark)-.03*i*dark,mix(.13,.14,dark),mod(20.0+i*48.0,360.0));
 c*=1.0-.22*smoothstep(.30,0.0,f);
+// Each lies on the next.
+near=1.0-(i+1.0)/9.0;
 """
 
 private const val REEDS_CODE = """
@@ -368,7 +365,7 @@ for(int i=0;i<5;i++){
     float y=tall*(.47+.115*k)+(.05+.02*k)*sin(u.x*(2.2+.5*k)+k*2.1)+.03*sin(u.x*5.0+k);
     float g=smoothstep(0.0,.5,u.y-y);
     c=mix(c,ok(mix(.84-.085*k,.36-.055*k,dark)+.05*g,mix(.07+.02*k,.08-.008*k,dark),mix(55.0-7.0*k,320.0-10.0*k,dark)),smoothstep(px,-px,y-u.y));
-    if(i==1)front=smoothstep(px,-px,y-u.y);
+    near=mix(near,.2*k+.2,smoothstep(px,-px,y-u.y));
 }
 """
 
@@ -377,7 +374,7 @@ float3 g=ok(mix(.93,.16,dark),mix(.03,.03,dark),40.0);
 float d=length(u-float2(.5,tall*.46))-.33;
 float f=smoothstep(tall*.46+.33,tall*.46-.30,u.y);
 c=mix(g,mix(g,ok(mix(.70,.68,dark),.20,mix(28.0,50.0,f)),f),smoothstep(px,-px,d));
-front=smoothstep(px,-px,d)*smoothstep(.15,.6,f);
+near=smoothstep(px,-px,d)*smoothstep(.15,.6,f);
 """
 
 private const val FOLD_CODE = """

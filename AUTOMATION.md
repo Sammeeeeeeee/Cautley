@@ -1,6 +1,8 @@
 # Change Cautley from another app
 
-Save a home screen in Settings › Looks. It keeps the wallpaper, clock, icons, dock, and light or dark.
+Save a home screen in Settings › Looks. It keeps all your settings, the wallpaper and the widgets. It does not change which apps are hidden.
+
+If your setup isn't saved when another app switches looks, it is kept as a look called **Before**. The next time replaces it, unless you give it another name.
 
 ## Modes and Routines
 Looks and **Next wallpaper** are shortcuts of the app Cautley. Choose one as the action of a routine.
@@ -24,6 +26,8 @@ Turn on Settings › Looks › **Let other apps change Cautley**. Then send a br
 | `seconds` | `None`, `Punched`, `Full`, `Level`, `Woven`, `Tape`, `Travel`, `Perched`, `Rise`, `Weight`, `Shadow` |
 | `day` | `None`, `Line`, `Between`, `Row`, `Week` |
 | `behind`, `events`, `alarm`, `counts` | `on`, `off` |
+| `hides` | 0 to 1, for how much of the clock may be behind something: 0.5 is the usual |
+| `blur` | 0 to 4, for what is behind the clock |
 
 ```
 adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper next --es face Dial

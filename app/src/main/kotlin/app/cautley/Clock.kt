@@ -23,10 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -138,8 +138,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     // These can be seen through already. What the seconds fill them with cannot.
     val hollow = style == Fill.Outline || style == Fill.Glass
     val brush = remember(picture) { Brushes(picture) }
-    // Each line goes behind the subject, or comes back, by itself.
-    val behind = List(LINES) { animateFloatAsState(if (it in depth.lines) 1f else 0f, spring(1f, 300f)) }
+    // Each figure goes behind the subject, or comes back, by itself.
+    val behind = List(figures.size) { animateFloatAsState(if (it in depth.behind) 1f else 0f, spring(1f, 300f)) }
     val window = choices.window(picture)
     val out = shown(depth.out)
     val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
@@ -153,7 +153,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     LaunchedEffect(wish.cut.type, seconds) { if (seconds == Seconds.Weight) withContext(Dispatchers.Default) { for (i in 0..WEIGHTS) Cut.of(context, wish.cut.type, wish.cut.type.at(i)) } }
     // The number is punched into the biggest figure there is, the last of them if there are more.
     val target = form.places.filter { it.slot < 4 }.maxWithOrNull(compareBy({ it.size }, { it.slot }))
-    val over = picture?.subject?.takeIf { target?.line in depth.lines }
+    val over = picture?.front?.shape?.takeIf { target?.slot in depth.behind }
     // On a disc it has its place, unless something is in front of that.
     val spot = remember(target, seconds, over, now.takeIf { face == Face.Dial && over != null }) {
         if (target == null || seconds != Seconds.Punched || form.rest.disc != null || face.round && over == null) null else roomiest(
@@ -161,8 +161,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             // What is behind the dock is no place for it.
             ((-40 * stage.dp - target.at.y) / target.size).coerceAtMost(0f),
             small,
-            over?.shape,
-            over?.on(stage.size.width, stage.size.height, picture.sharp!!.run { Size(width.toFloat(), height.toFloat()) })?.let {
+            over,
+            over?.let { stage.size.under(picture.sharp!!.asAndroidBitmap()) }?.let {
                 it.offset(-stage.size.width / 2 - target.at.x, -stage.dockY + 8 * stage.dp - target.at.y)
                 RectF(it.left / target.size, it.top / target.size, it.right / target.size, it.bottom / target.size)
             },
@@ -171,6 +171,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     Canvas(Modifier.fillMaxSize()) {
         if (stage.size.height == 0f) return@Canvas
         val dp = stage.dp
+        brush.out = out.value
         val colours = palette()
         val second = if (seconds == Seconds.None) 0 else beat.now
         val part = if (seconds == Seconds.None) 0f else beat.part
@@ -182,7 +183,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
 
         fun draw(back: Boolean) = figures.forEachIndexed { i, figure ->
             val place = (if (figure.started) figure.now else places[i]) ?: return@forEachIndexed
-            val under = behind[place.line].value
+            val under = behind[place.slot].value
             val much = if (!back) 1 - under else if (under > 0) 1f else 0f
             if (much <= 0) return@forEachIndexed
             val says = when (place.says) {
@@ -251,8 +252,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         change.before?.picture?.let { haze(it, high * (1 - come)) }
         picture?.let { haze(it, high * come) }
         draw(back = true)
-        change.before?.subject(this, stage, front * (1 - come))
-        brush.subject(this, stage, front * come)
+        change.before?.front(this, stage, front * (1 - come))
+        brush.front(this, stage, front * come)
         draw(back = false)
 
         withTransform({
@@ -271,10 +272,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
 
 /** From nothing to all of it, or back. */
 @Composable
-private fun shown(on: Boolean) = animateFloatAsState(if (on) 1f else 0f, spring(1f, 400f))
-
-/** How many lines there can be. See [Mark.line]. */
-private const val LINES = 10
+fun shown(on: Boolean) = animateFloatAsState(if (on) 1f else 0f, spring(1f, 400f))
 
 /** How heavy it is after so many of the [WEIGHTS] steps that a minute takes. */
 private const val WEIGHTS = 16
@@ -350,7 +348,7 @@ private class Figure {
             val was = from ?: return to
             val t = moved.value
             if (t == 1f) return to
-            return Mark(to.says, lerp(was.at, to.at, t), lerp(was.size, to.size, t), to.lower, to.slot, to.line, to.hue, lerp(was.turn, to.turn, t), to.shape)
+            return Mark(to.says, lerp(was.at, to.at, t), lerp(was.size, to.size, t), to.lower, to.slot, to.hue, lerp(was.turn, to.turn, t), to.shape)
         }
 
     suspend fun become(next: Mark?, animate: Boolean, after: Long) {

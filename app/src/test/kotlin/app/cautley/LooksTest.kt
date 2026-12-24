@@ -5,13 +5,16 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.os.Bundle
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -62,8 +65,33 @@ class LooksTest : Rig() {
         // What a routine does.
         val act = Robolectric.buildActivity(Act::class.java, shortcuts.single().intent!!).create().get()
         assertEquals(true, act.isFinishing)
-        until { pictures.wall(false) == Wall.Fuji && choices.face == Face.Dial }
+        until { pictures.wall(false) == Wall.Fuji && choices.face == Face.Dial && shortcuts.size == 2 }
         assertEquals(false, choices.counts)
+        // Nobody could be asked, so what was here is kept.
+        assertEquals(listOf("Night", "Before"), names())
+        val first = app.cautley.looks.all.last()
+        rule.onNode(hasText("Looks")).performScrollTo().performClick()
+        settle()
+        shot("before a routine")
+        tap("Back")
+        choices.others = true
+        ask("look" to "before")
+        until { pictures.wall(false) == Wall.Silk && choices.face == Face.Words && choices.counts }
+        assertEquals("both were saved", listOf("Night", "Before"), names())
+        // The next one takes its place, unless it was given a name to stay.
+        choices.face = Face.Line
+        ask("look" to "Night")
+        until { choices.face == Face.Dial && !first.folder.exists() }
+        assertEquals(listOf("Night", "Before"), names())
+        app.cautley.looks.all.last().let { it.name = "Mine"; app.cautley.looks.name(it) }
+        choices.face = Face.Sun
+        ask("look" to "Night")
+        until { choices.face == Face.Dial && names().size == 3 }
+        assertEquals(listOf("Night", "Mine", "Before"), names())
+        choices.others = false
+        // As it was before all that.
+        rule.runOnUiThread { app.cautley.looks.run { (all - all.first()).forEach { remove(it).finish() } } }
+        until { shortcuts.size == 1 }
 
         choices.face = Face.Words
         restart()
@@ -71,6 +99,8 @@ class LooksTest : Rig() {
         looks()
         shot("again")
         tap("Night")
+        until { rule.onAllNodes(hasText("Discard")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("Discard")).performClick()
         until { choices.face == Face.Dial }
         rule.mainClock.advanceTimeBy(2500)
         settle()
@@ -86,6 +116,24 @@ class LooksTest : Rig() {
         looks()
         tap("Remove Night")
         until { shortcuts.isEmpty() }
+    }
+
+    private fun names() = app.cautley.looks.all.map(Look::name)
+
+    @Test
+    fun `there is room for one more`() {
+        start()
+        hang(Wall.Fuji)
+        looks()
+        look()
+        repeat(12) { runBlocking { app.cautley.looks.save(null) } }
+        settle()
+        shot("many looks")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Save this look"))
+        settle()
+        shot("many looks, below")
+        rule.onNode(hasText("Save this look")).performClick()
+        until { app.cautley.looks.all.size == 13 }
     }
 
     @Test

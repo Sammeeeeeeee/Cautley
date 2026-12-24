@@ -24,10 +24,10 @@ class Wish(
 
 /**
  * One thing the clock says. [at] is the middle of its foot, seen from the middle of the clock's foot.
- * What is on one [line] goes behind something together, and what has the same [slot] turns from one into the other.
+ * What has the same [slot] turns from one into the other.
  */
 class Mark(
-    val says: String, val at: Offset, val size: Float, val lower: Boolean, val slot: Int, val line: Int,
+    val says: String, val at: Offset, val size: Float, val lower: Boolean, val slot: Int,
     val hue: Int = min(slot, 3), val turn: Float = 0f, val shape: Path? = null,
 )
 
@@ -113,7 +113,7 @@ private fun Wish.set(room: Float, whole: Float, high: Float, dp: Float, text: Fl
     val lean = if (face == Face.Loose) .06f * cut.cap else 0f
     val pair = (2 * cut.wide + .05f + 4 * lean) * size
     fun perch(right: Float, foot: Float) = listOf(TENS, ONES).forEachIndexed { i, it ->
-        marks += Mark(it, Offset(right - pair + (lean + cut.wide / 2 + i * (cut.wide + .05f + 2 * lean)) * size, foot), size, false, 4 + i, 7, 3, if (lean > 0) 14f * i - 7 else 0f)
+        marks += Mark(it, Offset(right - pair + (lean + cut.wide / 2 + i * (cut.wide + .05f + 2 * lean)) * size, foot), size, false, 4 + i, 3, if (lean > 0) 14f * i - 7 else 0f)
     }
     if (perched && corner) perch(box.right + 10 * dp + pair, box.top + cut.cap * size)
     else if (perched && said[0] == MOON) perch(middle.x + box.width * .2f + pair / 2 + 4 * dp, box.bottom - box.height * .62f + cut.cap * size / 2)
@@ -133,7 +133,7 @@ private fun Wish.set(room: Float, whole: Float, high: Float, dp: Float, text: Fl
         val glyph = small.spread(date, across / letters)
         val tall = glyph.high * letters
         val y = parting?.plus(tall / 2) ?: next(14 * dp, tall)
-        marks += Mark(date, Offset(if (left) box.left + 4 * dp + across / 2 else middle.x, y), letters, false, 7, 8, 0, shape = Path(glyph.path).apply { offset(-glyph.middle, 0f) })
+        marks += Mark(date, Offset(if (left) box.left + 4 * dp + across / 2 else middle.x, y), letters, false, 7, 0, shape = Path(glyph.path).apply { offset(-glyph.middle, 0f) })
     }
 
     // Nothing that moves gets close to the dock.
@@ -159,13 +159,13 @@ private fun Wish.set(room: Float, whole: Float, high: Float, dp: Float, text: Fl
         val glyph = cut[date]
         val size = min(box.width / glyph.wide, if (left) block.size else 150 * dp)
         val foot = next(if (face == Face.Words) .12f * size else max(cut.type.below * block.size, 14 * dp), max(glyph.high, cut.cap) * size)
-        marks += Mark(date, Offset(if (left) box.left + glyph.wide * size / 2 else middle.x, foot), size, false, DATE, 9, 0)
+        marks += Mark(date, Offset(if (left) box.left + glyph.wide * size / 2 else middle.x, foot), size, false, DATE, 0)
     }
     val tape = if (seconds == Seconds.Tape) strip() else null
     val week = if (day == Day.Week) strip() else null
 
     // Next to the small minutes there is room for the line about what comes next.
-    val minutes = marks.filter { face == Face.Hour && it.line == 1 }.minByOrNull { it.at.x }?.let { Offset(it.at.x - cut.wide / 2 * it.size - 16 * dp, it.at.y) }?.takeIf { it.x - box.left > 12 * text }
+    val minutes = marks.find { face == Face.Hour && it.slot == 2 }?.let { Offset(it.at.x - cut.wide / 2 * it.size - 16 * dp, it.at.y) }?.takeIf { it.x - box.left > 12 * text }
     val row = if (perched && !corner && !face.round) next(14 * dp, max(text, (cut.cap + lean) * size)).also { perch(box.right, it) } else null
     val stands = minutes?.y ?: row ?: next(14 * dp, text)
     val end = if (row != null) box.right - pair - 12 * dp else if (lane > 0 && !corner) box.right else room / 2
@@ -176,7 +176,7 @@ private fun Wish.set(room: Float, whole: Float, high: Float, dp: Float, text: Fl
     ))
 }
 
-private fun Mark.moved(by: Offset) = Mark(says, at + by, size, lower, slot, line, hue, turn, shape)
+private fun Mark.moved(by: Offset) = Mark(says, at + by, size, lower, slot, hue, turn, shape)
 
 /** Those that stand behind the dock with their feet. */
 private val Face.sinks get() = this == Face.Stacked || this == Face.Hour || this == Face.Loose
@@ -201,7 +201,7 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             val step = (cap + below) * size
             fun foot(line: Int) = if (line > 0) (line - lines + 1) * step else (2 - lines) * step - cap * size - apart
             val half = (wide + beside / 2) * size
-            Block(digits.mapIndexed { i, it -> Mark(it, Offset((i % 2 - .5f) * (wide + beside) * size, foot(i / 2)), size, i > 1, i, i / 2) }, Rect(-half, foot(0) - cap * size, half, 0f), size, foot(0) + apart / 2)
+            Block(digits.mapIndexed { i, it -> Mark(it, Offset((i % 2 - .5f) * (wide + beside) * size, foot(i / 2)), size, i > 1, i) }, Rect(-half, foot(0) - cap * size, half, 0f), size, foot(0) + apart / 2)
         }
         Face.Line, Face.Corner -> {
             val pairs = digits.size / 2
@@ -211,7 +211,7 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             else min(61 * dp / cap, if (seconds == Seconds.Perched) (room - 10 * dp) / (spread + .42f * (2 * wide + .05f)) else room / spread)
             val foot = if (face == Face.Line) -clear else 26 * dp - whole + cap * size
             val from = if (face == Face.Line) -spread / 2 * size else -room / 2
-            Block(digits.mapIndexed { i, it -> Mark(it, Offset(from + (wide / 2 + i * (wide + CLOSE) + i / 2 * (APART - CLOSE)) * size, foot), size, face == Face.Line, i, 0) }, Rect(from, foot - cap * size, from + spread * size, foot), size)
+            Block(digits.mapIndexed { i, it -> Mark(it, Offset(from + (wide / 2 + i * (wide + CLOSE) + i / 2 * (APART - CLOSE)) * size, foot), size, face == Face.Line, i) }, Rect(from, foot - cap * size, from + spread * size, foot), size)
         }
         Face.Hour -> {
             val size = minOf(room / (2 * wide + beside), (high - 16 * dp) / ((1.02f + SMALL) * cap), (high - gap) / ((1 + SMALL) * cap + ROUND))
@@ -222,8 +222,8 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             val right = step / 2 + wide / 2 * size
             val last = digits.lastIndex
             Block(digits.mapIndexed { i, it ->
-                if (i < 2) Mark(it, Offset((i - .5f) * step, 0f), size, true, i, 0)
-                else Mark(it, Offset(right - (wide / 2 + (last - i) * (wide + beside) + (last / 2 - i / 2) * APART) * small, -up), small, false, i, 1)
+                if (i < 2) Mark(it, Offset((i - .5f) * step, 0f), size, true, i)
+                else Mark(it, Offset(right - (wide / 2 + (last - i) * (wide + beside) + (last / 2 - i / 2) * APART) * small, -up), small, false, i)
             }, Rect(-right, -up - cap * small, right, 0f), size, apart / 2 - up)
         }
         Face.Words -> {
@@ -244,9 +244,9 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             val under = if (full) clear + last * .22f else max(clear, lift(cut[said.last()].high * size, dp))
             val above = if (full) air * size + (tall - .22f) * last else 0f
             fun foot(line: Int): Float = if (line == said.lastIndex) -under - above else foot(line + 1) - steps[line] * size - if (line == 0) more else 0f
-            val marks = said.mapIndexed { i, it -> Mark(it, Offset(cut[it].wide / 2 * size - room / 2, foot(i)), size, i > 0, i, i, min(i * 2, 3)) }
+            val marks = said.mapIndexed { i, it -> Mark(it, Offset(cut[it].wide / 2 * size - room / 2, foot(i)), size, i > 0, i, min(i * 2, 3)) }
             Block(
-                if (full) marks + Mark(SPELT, Offset(-room / 2, -under), last, true, 4, said.size) else marks,
+                if (full) marks + Mark(SPELT, Offset(-room / 2, -under), last, true, 4) else marks,
                 Rect(-room / 2, foot(0) - rise * size, room / 2, if (full) -under else foot(said.lastIndex)), size,
                 if (parted) foot(0) + cut[said[0]].low * size + gap / 2 else null,
             )
@@ -263,7 +263,7 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             val top = corners.minOf { it.y }
             val size = min(room / (to - from), high / -top)
             Block(
-                digits.mapIndexed { i, it -> Mark(it, (foot(i) - Offset((from + to) / 2, 0f)) * size, size, i > 1, i, i / 2, turn = TURNED[i]) },
+                digits.mapIndexed { i, it -> Mark(it, (foot(i) - Offset((from + to) / 2, 0f)) * size, size, i > 1, i, turn = TURNED[i]) },
                 Rect(-(to - from) / 2 * size, top * size, (to - from) / 2 * size, 0f), size,
             )
         }
@@ -271,7 +271,7 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             // What goes round it has to pass over the dock.
             val foot = if (seconds == Seconds.Travel) -(38 + 2 * DISC) * dp else 0f
             val size = min(room, high + foot)
-            Block(listOf(Mark(said[0], Offset(0f, foot), size, true, 0, 0)), Rect(-size / 2, foot - size, size / 2, foot), size)
+            Block(listOf(Mark(said[0], Offset(0f, foot), size, true, 0)), Rect(-size / 2, foot - size, size / 2, foot), size)
         }
         Face.Sun -> {
             val most = minOf(256 * dp, room, high)
@@ -281,7 +281,7 @@ private fun Wish.figures(room: Float, whole: Float, high: Float, gap: Float, dp:
             val up = sin(PI.toFloat() * through)
             val low = (if (moon) .16f - .17f * up else .725f - .55f * up) * most
             val x = (through - .5f) * min(106 * dp, room - most + 40 * dp)
-            Block(listOf(Mark(said[0], Offset(x, low), size, true, 0, 0)), Rect(x - size / 2, low - size, x + size / 2, low), size)
+            Block(listOf(Mark(said[0], Offset(x, low), size, true, 0)), Rect(x - size / 2, low - size, x + size / 2, low), size)
         }
     }
 }
