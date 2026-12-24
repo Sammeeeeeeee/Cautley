@@ -56,7 +56,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The same for work: on the way home it turns back into the apps in the dock. */
     val worked get() = motion.worked * smooth(.4f, 1f, motion.open)
     /** How much of the bar the way to work takes up. */
-    var door: () -> Float = { 0f }
+    var door by mutableStateOf({ 0f })
 
     /** Where the dock is now. It comes up as the home screen arrives, and leaves when the alphabet takes its place. */
     val dock get() = lifted(motion.arrived)

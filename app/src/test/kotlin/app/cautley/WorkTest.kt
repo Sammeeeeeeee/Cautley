@@ -166,6 +166,21 @@ class WorkTest : Rig() {
     }
 
     @Test
+    fun `search takes the place of the button once work is gone`() {
+        start()
+        swipe(up = true)
+        tap("Show work apps")
+        tap("Show personal apps")
+        fun search() = find("Search").fetchSemanticsNode().boundsInRoot.center.x
+        val before = search()
+        second = null
+        app.sendBroadcast(Intent(Intent.ACTION_MANAGED_PROFILE_REMOVED))
+        rule.waitUntil(20_000) { settle(); apps.work.isEmpty() }
+        settle()
+        assertTrue("still at $before", search() > before + 100)
+    }
+
+    @Test
     fun `nothing is left of work once it is gone`() {
         start()
         swipe(up = true)

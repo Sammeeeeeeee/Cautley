@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -197,8 +196,10 @@ fun Door(stage: Stage, palette: Palette, shown: Boolean, news: Boolean) {
     val dot = animateFloatAsState(if (news && !motion.atWork) 1f else 0f, spring(.6f, 420f))
     fun back() = smooth(0f, .5f, stage.worked)
     fun wide() = lerp(work.size.width.toFloat(), own.size.width.toFloat(), back()) + 32 * stage.dp
-    DisposableEffect(stage) { onDispose { stage.door = { 0f } } }
-    SideEffect { stage.door = { here.value.coerceAtLeast(0f) * (wide() + 6 * stage.dp) } }
+    DisposableEffect(stage, work, own) {
+        stage.door = { here.value.coerceAtLeast(0f) * (wide() + 6 * stage.dp) }
+        onDispose { stage.door = { 0f } }
+    }
     if (!motion.listOpen && motion.open < .01f || !shown && here.value < .01f) return
     Spacer(
         Modifier

@@ -35,10 +35,12 @@ stays() {
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
-# Taps whatever says this, and swipes up until it is on the screen.
+# Taps whatever says this until it no longer does, and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
 press() {
-  for i in 1 2 3 4 5 6; do
-    adb shell uiautomator dump /sdcard/screen.xml > /dev/null 2>&1; adb shell cat /sdcard/screen.xml > screen.xml
+  was=; tapped=
+  for i in $(seq 1 14); do
+    adb shell "rm -f /sdcard/screen.xml; uiautomator dump /sdcard/screen.xml > /dev/null 2>&1; cat /sdcard/screen.xml 2> /dev/null" > screen.xml
+    [ -s screen.xml ] || { sleep 1; continue; }
     at=$(python3 - "$1" <<'P'
 import re, sys
 for it in re.findall(r'<node [^>]*>', open('screen.xml', encoding='utf-8').read()):
@@ -48,10 +50,15 @@ for it in re.findall(r'<node [^>]*>', open('screen.xml', encoding='utf-8').read(
         break
 P
 )
-    [ -n "$at" ] && { echo "== $1: at $at"; adb shell input tap $at; sleep 3; return; }
-    adb shell input swipe 540 1200 540 400 500; sleep 2
+    if [ -z "$at" ]; then
+      [ -n "$tapped" ] && { echo "== $1: pressed at $tapped"; return; }
+      adb shell input swipe 540 1200 540 400 500
+    elif [ "$at" = "$was" ]; then
+      adb shell input tap $at; tapped=$at; sleep 2
+    fi
+    was=$at; sleep 1
   done
-  echo "== $1: NOWHERE"; bad=1
+  [ -n "$tapped" ] && echo "== $1: DOES NOTHING at $tapped" || echo "== $1: NOWHERE"; bad=1
 }
 
 adb root; sleep 3; adb wait-for-device
