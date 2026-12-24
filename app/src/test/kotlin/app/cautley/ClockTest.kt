@@ -42,6 +42,9 @@ class ClockTest : Rig() {
     private fun list() = rule.onNode(home).performCustomAccessibilityActionWithLabel("App list")
     private fun back() = rule.runOnUiThread { visit.calls++ }
 
+    /** Only the cursor of the search field may be another, which blinks. */
+    private fun assertSame(at: String, one: IntArray, other: IntArray) = differ(one, other).let { assertTrue("$at: $it", it < 100) }
+
     /** Only the clock, and by hand from here on. */
     private fun begin() {
         choices.events = false
@@ -58,10 +61,9 @@ class ClockTest : Rig() {
         list()
         pass(2000)
         val still = pixels()
-        // All that changes is the cursor.
         fun look(at: String) = repeat(40) {
             pass(48)
-            assertTrue("$at, ${it * 48} ms", differ(still, pixels()) < 100)
+            assertSame("$at, ${it * 48} ms", still, pixels())
         }
         says(10, 30)
         look("a new minute")
@@ -79,7 +81,7 @@ class ClockTest : Rig() {
             pass(700)
             return List(20) { pass(48); pixels() }
         }
-        opening(0).zip(opening(1)).forEachIndexed { i, (one, other) -> assertTrue("a minute from just before, ${i * 48} ms", differ(one, other) < 100) }
+        opening(0).zip(opening(1)).forEachIndexed { i, (one, other) -> assertSame("a minute from just before, ${i * 48} ms", one, other) }
     }
 
     /** The sun stands lower than any digit, and in summer until late. */
@@ -115,7 +117,7 @@ class ClockTest : Rig() {
         }
         fun same(away: () -> Unit, home: () -> Unit) {
             val (usual, new) = listOf(0, -1).map { film(it, away, home) }
-            usual.zip(new).forEachIndexed { i, (one, other) -> assertEquals("${i * 48} ms", 0, differ(one, other)) }
+            usual.zip(new).forEachIndexed { i, (one, other) -> assertSame("${i * 48} ms", one, other) }
         }
         same({ list(); pass(2000) }, ::back)
         val app = rule.activityRule.scenario
