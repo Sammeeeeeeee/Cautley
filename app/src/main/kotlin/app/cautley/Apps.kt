@@ -69,7 +69,7 @@ class App(val info: LauncherActivityInfo) {
     val installed = if (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0) info.firstInstallTime else null
     /** Focus mode or a time limit holds it back. Android says which when it is tapped. */
     var paused by mutableStateOf(false)
-    private val owner = Notices.owner(packageName, info.user)
+    val owner = Notices.owner(packageName, info.user)
     val waiting get() = Notices.waiting[owner] ?: 0
     /** How much of it is here, while a store updates it or brings it back. */
     val coming get() = Apps.coming[owner]
@@ -113,6 +113,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         private set
     /** Every app that Android can lock, and whether it has. */
     var locks by mutableStateOf(emptyMap<String, Boolean>())
+        private set
+    /** Whether it is known yet which apps are hidden and which are locked. */
+    var sure by mutableStateOf(false)
         private set
     var usageAllowed by mutableStateOf(true)
         private set
@@ -340,6 +343,7 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     suspend fun seeLocks() {
         locks = withContext(Dispatchers.IO) { named.mapNotNull { app -> locked(app)?.let { app.id to it } }.toMap() }
+        sure = named.isNotEmpty()
     }
 
     /** Android asks for a fingerprint or the PIN first, and does the rest. */

@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
@@ -52,13 +54,17 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-class Event(val id: Long, val title: String, val begin: Long, val end: Long)
+/** Something to be at or to do: when, if it has an hour, and up to when it matters. */
+class Next(val title: String, val at: Long?, val by: Long, val open: Intent, val task: Boolean = false)
 
 fun Context.may(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-/** The next two things in the calendar, up to a day ahead. */
-private fun Context.nextEvents(now: Long): List<Event> = runCatching {
-    val from = now - TimeUnit.MINUTES.toMillis(15)
+/** How long something is still next after it has begun. */
+private val GRACE = TimeUnit.MINUTES.toMillis(15)
+
+/** What is in the calendar, up to a day ahead. */
+private fun Context.events(now: Long): List<Next> = runCatching {
+    val from = now - GRACE
     val span = CalendarContract.Instances.CONTENT_URI.buildUpon()
         .also { ContentUris.appendId(it, from) }
         .also { ContentUris.appendId(it, now + TimeUnit.DAYS.toMillis(1)) }
@@ -74,65 +80,53 @@ private fun Context.nextEvents(now: Long): List<Event> = runCatching {
             CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
         null, CalendarContract.Instances.BEGIN,
     )?.use { row ->
-        buildList<Event> {
-            while (size < 2 && row.moveToNext()) {
+        buildList {
+            while (row.moveToNext()) {
                 val title = row.getString(1)?.trim().orEmpty()
-                // The same thing often sits in two calendars.
-                if (title.isNotEmpty() && none { it.title == title && it.begin == row.getLong(2) })
-                    add(Event(row.getLong(0), title, row.getLong(2), row.getLong(3)))
+                val begin = row.getLong(2)
+                if (title.isNotEmpty()) add(Next(title, begin, begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3))))
             }
         }
     }
 }.getOrNull().orEmpty()
 
-/** One small line that goes with the clock: the date, the next alarm, and the next things in the calendar. */
+/** The next two things in the calendar or on a list, up to a day ahead. The same thing often sits in two places. */
+private fun Context.next(now: Long, choices: Choices) = listOf(
+    if (choices.events && may(Manifest.permission.READ_CALENDAR)) events(now) else emptyList(),
+    if (choices.tasks) Tasks.near(this, now) else emptyList(),
+).flatten().filter { it.by - now in -GRACE..TimeUnit.DAYS.toMillis(1) }.sortedBy(Next::by).distinctBy { it.title to it.at }.take(2)
+
+/** One small line that goes with the clock: the date, what is going on, the next alarm, and the next things to be at or to do. */
 @Composable
-fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -> Palette) {
+fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, palette: () -> Palette) {
     val context = LocalContext.current
-    var events by remember { mutableStateOf(emptyList<Event>()) }
+    val now = visit.now
+    var next by remember { mutableStateOf(emptyList<Next>()) }
     var alarm by remember { mutableStateOf<AlarmManager.AlarmClockInfo?>(null) }
-    LaunchedEffect(now, visits, choices.events, choices.alarm) {
+    // Whatever lay over the home screen may have changed any of it.
+    LaunchedEffect(now, visit.arrivals, visit.covered, choices.events, choices.tasks, choices.alarm) {
         alarm = if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
-        events = if (choices.events && context.may(Manifest.permission.READ_CALENDAR)) withContext(Dispatchers.IO) { context.nextEvents(now) } else emptyList()
+        next = withContext(Dispatchers.IO) { context.next(now, choices) }
     }
     val date = if (choices.day == Day.Line) context.date(now, "EEEdMMM") else null
-    if (events.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return
-    val halo by remember { derivedStateOf { palette().halo } }
-    val plain = Label.copy(shadow = Shadow(halo, blurRadius = HALO * stage.dp))
-    val strong = plain.copy(fontWeight = FontWeight.SemiBold)
-    fun Modifier.own() = graphicsLayer { alpha = if (stage.posing) 0f else 1f }
-    fun Modifier.leads(to: Intent) = clickable(null, null) { context.go(to) }.padding(vertical = 8.dp)
+    if (next.isEmpty() && lives.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return
+    val own = Modifier.graphicsLayer { alpha = if (stage.posing) 0f else 1f }
     Layout(
         {
-            date?.let {
-                BasicText(it, Modifier.leads(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)), strong, softWrap = false, maxLines = 1, color = { palette().text })
+            if (date != null) Part(date, null, stage, palette) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
+            for (it in lives.take(2)) key(it.key) {
+                val image = rememberSign(it.sign, it)
+                Part(it.first(context, now), it.title, stage, palette, own, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
             }
             alarm?.let {
-                val time = context.at(it.triggerTime)
-                Row(
-                    Modifier.own().semantics { contentDescription = "Alarm" }.leads(Intent(AlarmClock.ACTION_SHOW_ALARMS)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Canvas(Modifier.size(15.dp)) {
-                        bell(halo.copy(alpha = .3f), 3 * density)
-                        bell(palette().text)
-                    }
-                    BasicText(time, Modifier.padding(start = 6.dp), strong, softWrap = false, maxLines = 1, color = { palette().text })
-                }
+                Part(context.at(it.triggerTime), null, stage, palette, own.semantics { contentDescription = "Alarm" }, sign = DrawScope::bell) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
             }
-            events.forEachIndexed { i, event ->
-                BasicText(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(context.at(event.begin)) }
-                        append("  ${event.title}")
-                    },
-                    Modifier.own().leads(
-                        Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
-                            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
-                            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),
-                    ),
-                    plain, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, color = { palette().run { if (i == 0) text else quiet } },
-                )
+            next.forEachIndexed { i, it ->
+                Part(
+                    it.at?.let(context::at), it.title, stage, palette, if (it.task) own.semantics { contentDescription = "Task" } else own,
+                    quiet = i > 0, sign = if (it.task) DrawScope::ring else null,
+                ) { context.go(it.open) }
             }
         },
         Modifier.graphicsLayer { stage.withClock(this) },
@@ -162,7 +156,41 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
     }
 }
 
-private fun DrawScope.bell(colour: Color, more: Float = 0f) {
+/** One thing on the line: [first] what matters most, then what it is [about], with a [sign] in front. */
+@Composable
+private fun Part(
+    first: String?, about: String?, stage: Stage, palette: () -> Palette, modifier: Modifier = Modifier, quiet: Boolean = false,
+    sign: (DrawScope.(Color, Float) -> Unit)? = null, act: () -> Unit,
+) {
+    val halo by remember { derivedStateOf { palette().halo } }
+    fun colour() = palette().run { if (quiet) this.quiet else text }
+    Row(modifier.clickable(null, null, onClick = act).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (sign != null) Canvas(Modifier.padding(end = 6.dp).size(15.dp)) {
+            sign(halo.copy(alpha = .3f), 3 * density)
+            sign(colour(), 0f)
+        }
+        BasicText(
+            buildAnnotatedString {
+                if (first != null) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(first) }
+                if (first != null && about != null) append("  ")
+                if (about != null) append(about)
+            },
+            style = Label.copy(shadow = Shadow(halo, blurRadius = HALO * stage.dp)), overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, color = ::colour,
+        )
+    }
+}
+
+/** Something still to be ticked off. */
+private fun DrawScope.ring(colour: Color, more: Float) = drawCircle(colour, size.width * .38f, style = Stroke(size.width * .1f + more))
+
+/** Another app's own sign. What goes round it is the same once more on every side. */
+private fun DrawScope.badge(image: ImageBitmap, colour: Color, more: Float) {
+    val side = size.width * 1.15f
+    if (more == 0f) return sign(image, side, colour)
+    for (x in listOf(-1, 1)) for (y in listOf(-1, 1)) sign(image, side, colour.copy(alpha = colour.alpha / 2), center + Offset(x * more / 3, y * more / 3))
+}
+
+private fun DrawScope.bell(colour: Color, more: Float) {
     val wide = size.width
     val line = wide * .1f + more
     fun at(x: Float, y: Float) = Offset(x * wide, y * wide)
@@ -172,7 +200,7 @@ private fun DrawScope.bell(colour: Color, more: Float = 0f) {
     drawLine(colour, at(.94f, .2f), at(.78f, .07f), line, StrokeCap.Round)
 }
 
-private fun Context.at(time: Long): String {
+fun Context.at(time: Long): String {
     val clock = DateFormat.getTimeFormat(this).format(time)
     return if (DateUtils.isToday(time)) clock else DateFormat.format("EEE ", time).toString() + clock
 }

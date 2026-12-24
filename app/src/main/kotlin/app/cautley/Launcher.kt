@@ -19,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -210,11 +211,13 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val grown = remember { Animatable(0f) }
     val ids = choices.widgets.keys.toList()
     val pager = rememberPagerState { choices.widgets.size + 2 }
+    val extras = if (choices.extras) music.extras else emptyList()
+    val much = animateFloatAsState(if (extras.isEmpty()) 0f else 1f, spring(.8f, 380f))
     SideEffect {
         stage.upper = {
-            val from = widgets.floor(pager.currentPage, ids, motion.edit)
+            val from = widgets.floor(pager.currentPage, ids, motion.edit, much.value)
             val away = pager.currentPageOffsetFraction
-            val to = widgets.floor(pager.currentPage + if (away < 0) -1 else 1, ids, motion.edit)
+            val to = widgets.floor(pager.currentPage + if (away < 0) -1 else 1, ids, motion.edit, much.value)
             lerp(from, to, abs(away)) * stage.dp
         }
     }
@@ -298,6 +301,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             else choices.hides = .5f
         }
     }
+    fun follow() {
+        pictures.follow(forNight)
+        choices.hides = .5f
+    }
+    val offered = rememberLauncherForActivityResult(StartActivityForResult()) { if (Muzei.hangs(context)) follow() }
     val files = rememberLookFiles(::tell)
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
@@ -339,6 +347,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         motion.moveSettings(true)
     }
     LaunchedEffect(visit.arrivals, night) { pictures.look(night) }
+    LaunchedEffect(pictures.muzei, night) { if (pictures.muzei) Muzei.turns(context).collect { pictures.look(night) } }
+    LaunchedEffect(choices.live) { Notices.again() }
+    val lives by remember { derivedStateOf { apps.lives } }
     LaunchedEffect(visit.covered) { if (visit.covered) motion.sink() else motion.rise() }
     LaunchedEffect(stage) {
         // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
@@ -665,7 +676,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     }
                     if (lesson == null) Ask(apps, visit.isHome, stage, colours.high) else Upper("Skip guide", stage, colours.high) { teach(null) }
                 }
-                Events(now, visit.arrivals, choices, stage, clockPalette)
+                Events(visit, lives, choices, stage, clockPalette)
                 LetterApps(groups, stage, page, taps)
                 if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
             }
@@ -679,7 +690,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             SearchTarget(stage, feel)
             if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
             Floor(
-                pager, music, widgets, ids, stage, palette,
+                pager, music, widgets, ids, extras, stage, palette,
                 open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
                 add = { chosen = Page(widgets = true); motion.moveSettings(true) },
                 tell = { told = it },
@@ -688,7 +699,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
             val hung = hanging
             if (changing && hung != null) Walls(
-                hung, pictures, stage, palette, night, ::tell,
+                hung, pictures, (apps.all + apps.hidden).find { it.packageName == Muzei.APP }, stage, palette, night, ::tell,
                 choose = {
                     painting?.cancel()
                     painting = scope.launch {
@@ -702,6 +713,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 own = {
                     forNight = hung
                     own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                },
+                follow = {
+                    painting?.cancel()
+                    forNight = hung
+                    if (Muzei.hangs(context)) follow() else runCatching { offered.launch(Muzei.offer(context)!!) }.onFailure { tell("Muzei can’t be opened") }
                 },
             ) { hanging = null }
             else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }

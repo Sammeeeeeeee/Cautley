@@ -3,6 +3,7 @@ package app.cautley
 import android.app.SearchManager
 import android.content.Intent
 import android.content.IntentFilter
+import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
@@ -28,6 +29,8 @@ class ElsewhereTest : Rig() {
         install("ChatGPT", 0xFF111111.toInt(), "com.openai.chatgpt", words())
         install("Chrome", 0xFF4285F4.toInt(), "com.android.chrome", web())
         install("Plain", 0xFF00AA88.toInt(), "org.plain", page())
+        install("Spotify", 0xFF1DB954.toInt(), "com.spotify.music", IntentFilter(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH))
+        install("Obsidian", 0xFF7C3AED.toInt(), "md.obsidian", IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme("obsidian") })
         // Known, but this one does not take words. And one that does, but nobody knows what for.
         install("Perplexity", 0xFF20808D.toInt(), "ai.perplexity.app.android")
         install("Notes", 0xFFAA8800.toInt(), "org.notes", words())
@@ -93,5 +96,20 @@ class ElsewhereTest : Rig() {
         sent().run { assertEquals(listOf(Intent.ACTION_WEB_SEARCH, "com.android.chrome"), listOf(action, `package`)) }
         tap("Search with Plain")
         sent().run { assertEquals("org.plain" to "https://www.google.com/search?q=why%20is%20the%20sky%20blue", `package` to dataString) }
+    }
+
+    @Test
+    fun `music and notes are searched where they are`() {
+        start()
+        rule.runOnUiThread { choices.elsewhere = listOf("com.spotify.music", "md.obsidian") }
+        type("rock & roll")
+        shot("places")
+        tap("Search with Spotify")
+        sent().run {
+            assertEquals(listOf(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, "com.spotify.music", "rock & roll"), listOf(action, `package`, getStringExtra(SearchManager.QUERY)))
+            assertEquals("vnd.android.cursor.item/*", getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS))
+        }
+        tap("Search with Obsidian")
+        sent().run { assertEquals("md.obsidian" to "obsidian://search?query=rock%20%26%20roll", `package` to dataString) }
     }
 }

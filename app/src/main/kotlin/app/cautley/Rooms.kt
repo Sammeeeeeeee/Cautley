@@ -169,7 +169,10 @@ private fun Either(first: String, second: String, other: Boolean, palette: Palet
 fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, tell: (Note) -> Unit, add: () -> Unit) = Hall("Widgets", palette, back) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         item("music") {
-            Switch("Open player when music starts", choices.music, grants.notices, palette, Modifier.animateItem().padding(bottom = 12.dp).fillMaxWidth(), DrawScope::bars) { choices.music = it }
+            Column(Modifier.animateItem().padding(bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
+                Switch("Open player when music starts", choices.music, grants.notices, palette, Modifier.fillMaxWidth(), DrawScope::bars) { choices.music = it }
+                Switch("Extra player buttons", choices.extras, grants.notices, palette, Modifier.fillMaxWidth(), DrawScope::heart) { choices.extras = it }
+            }
         }
         items(choices.widgets.keys.toList(), key = { it }) { id ->
             val name = remember(id) { widgets.info(id)?.let(widgets::label) ?: "Widget" }

@@ -69,6 +69,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 import android.graphics.Picture as Recording
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import kotlinx.coroutines.launch
 
 enum class Style { Subjects, Photos, Space, Art, Abstract, Colour, Minimal }
 
@@ -139,16 +142,16 @@ fun middle(source: ImageDecoder.Source, width: Int, height: Int) = ImageDecoder.
 }
 
 /** Changes the wallpaper, or with [dark] the one for dark mode, in the same place where the clock is changed. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Walls(
-    dark: Boolean, pictures: Pictures, stage: Stage, palette: Palette, night: Boolean,
-    tell: (String) -> Unit, choose: (Wall) -> Unit, own: () -> Unit, clock: () -> Unit,
+    dark: Boolean, pictures: Pictures, muzei: App?, stage: Stage, palette: Palette, night: Boolean,
+    tell: (String) -> Unit, choose: (Wall) -> Unit, own: () -> Unit, follow: () -> Unit, clock: () -> Unit,
 ) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
     var kind by remember(dark) { mutableStateOf(pictures.wall(dark)?.kind ?: Style.Subjects) }
+    val scope = rememberCoroutineScope()
     val small by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { ImageBitmap.imageResource(context.resources, R.drawable.walls) } }
 
     Shelf(stage) {
@@ -171,20 +174,15 @@ fun Walls(
                     drawLine(palette.text, at - Offset(arm, 0f), at + Offset(arm, 0f), 2 * density, StrokeCap.Round)
                     drawLine(palette.text, at - Offset(0f, arm), at + Offset(0f, arm), 2 * density, StrokeCap.Round)
                 }
+                if (muzei != null) Tile(
+                    muzei.name, pictures.muzei(dark), palette, Modifier.arrive(1),
+                    { scope.launch { withContext(Dispatchers.IO) { Muzei.work(context) }?.let { tell(listOf(it.title, it.by).filter(String::isNotBlank).joinToString()) } } }, follow,
+                ) { at, side -> muzei.list?.draw(this, at.x, at.y, side, palette) }
+                val before = if (muzei == null) 1 else 2
                 Wall.entries.filter { it.kind == kind }.forEachIndexed { i, wall ->
-                    val on by animateFloatAsState(if (pictures.wall(dark) == wall) 1f else 0f, spring(.6f, 600f))
-                    Canvas(
-                        Modifier.arrive(i + 1)
-                            .semantics { contentDescription = wall.says; selected = pictures.wall(dark) == wall }
-                            .combinedClickable(null, null, role = Role.RadioButton, onLongClick = { tell("${wall.says}, ${wall.by}") }) {
-                                feel.press()
-                                choose(wall)
-                            },
-                    ) {
-                        val at = center + Offset(0f, 1.5f * density)
-                        val side = (42 - 4 * on) * density
+                    Tile(wall.says, pictures.wall(dark) == wall, palette, Modifier.arrive(i + before), { tell("${wall.says}, ${wall.by}") }, { choose(wall) }) { at, side ->
                         val from = at - Offset(side / 2, side / 2)
-                        val image = small ?: return@Canvas
+                        val image = small ?: return@Tile
                         // The drawn ones for the dark come after all the others.
                         val tile = if ((dark || night) && wall.photo == 0) wall.ordinal + Wall.entries.count { it.photo == 0 } else wall.ordinal
                         clipPath(Path().apply { addRoundRect(RoundRect(from.x, from.y, from.x + side, from.y + side, CornerRadius(side * .31f))) }) {
@@ -192,10 +190,6 @@ fun Walls(
                                 image, IntOffset(tile * image.height, 0), IntSize(image.height, image.height),
                                 IntOffset(from.x.roundToInt(), from.y.roundToInt()), IntSize(side.roundToInt(), side.roundToInt()), filterQuality = FilterQuality.Medium,
                             )
-                        }
-                        if (on > .01f) {
-                            val ring = 47 * density
-                            drawRoundRect(palette.text, at - Offset(ring / 2, ring / 2), Size(ring, ring), CornerRadius(ring * .32f), Stroke(2 * density), alpha = on.coerceIn(0f, 1f))
                         }
                     }
                 }
@@ -242,6 +236,26 @@ fun Walls(
         clock()
     }) { clock(palette.quiet) }
     Finish(stage, palette)
+}
+
+/** A wallpaper to choose, drawn at a place and a size. The one that hangs is smaller, with a ring round it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Tile(says: String, hangs: Boolean, palette: Palette, modifier: Modifier, hold: () -> Unit, tap: () -> Unit, draw: DrawScope.(Offset, Float) -> Unit) {
+    val feel = LocalFeel.current
+    val on by animateFloatAsState(if (hangs) 1f else 0f, spring(.6f, 600f))
+    Canvas(
+        modifier.semantics { contentDescription = says; selected = hangs }.combinedClickable(null, null, role = Role.RadioButton, onLongClick = hold) {
+            feel.press()
+            tap()
+        },
+    ) {
+        val at = center + Offset(0f, 1.5f * density)
+        draw(at, (42 - 4 * on) * density)
+        if (on <= .01f) return@Canvas
+        val ring = 47 * density
+        drawRoundRect(palette.text, at - Offset(ring / 2, ring / 2), Size(ring, ring), CornerRadius(ring * .32f), Stroke(2 * density), alpha = on.coerceIn(0f, 1f))
+    }
 }
 
 private const val HIGHSMITH = "Carol M. Highsmith, Library of Congress"
