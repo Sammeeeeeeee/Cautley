@@ -201,6 +201,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         if (style in STYLES) icons.art(app.info, style) else runCatching { icons.sample(style) }.getOrNull()
     }
 
+    /** One app the way it would be drawn in any style, a pack's included. */
+    suspend fun worn(app: App, style: String) = withContext(Dispatchers.Default) { icons.art(app.info, style, choices.icons[app.id]) }
+
     /** Gives [app] another icon, or its own back. */
     suspend fun dress(app: App, icon: Chosen?) {
         choices.icons = if (icon == null) choices.icons - app.id else choices.icons + (app.id to icon)

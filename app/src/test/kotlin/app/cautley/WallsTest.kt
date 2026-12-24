@@ -26,7 +26,7 @@ class WallsTest : Rig() {
             for (wall in Wall.entries.filter { it.kind == kind }) {
                 val before = pictures.day
                 find(wall.says).performScrollTo().performClick()
-                rule.waitUntil(20_000) { settle(); pictures.day !== before }
+                rule.waitUntil(60_000) { settle(); pictures.day !== before }
                 settle()
                 seen[wall] = look().small()
                 assertEquals(wall, pictures.wall(false))

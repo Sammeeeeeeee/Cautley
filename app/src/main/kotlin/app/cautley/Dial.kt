@@ -13,7 +13,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** What a typeface makes of the dial, the sun and the moon: a disc with an [edge] of its own, and hands to go with its letters. */
-private class Disc(val hour: Hand, val minute: Hand, edge: (much: (Float) -> Float) -> Path) {
+private class Disc(val hour: Pointer, val minute: Pointer, edge: (much: (Float) -> Float) -> Path) {
     val sun by lazy { edge { 1f } }
     /** Its edge gets plain towards the horns. */
     val moon by lazy {
@@ -22,7 +22,7 @@ private class Disc(val hour: Hand, val minute: Hand, edge: (much: (Float) -> Flo
     }
 }
 
-private class Hand(val long: Float, val wide: Float, val shape: Path.(Float, Float) -> Unit = Path::round)
+private class Pointer(val long: Float, val wide: Float, val shape: Path.(Float, Float) -> Unit = Path::round)
 
 private fun Path.round(long: Float, wide: Float) = addRoundRect(-wide / 2, -long - wide / 2, wide / 2, wide / 2, wide / 2, wide / 2, Path.Direction.CW)
 private fun Path.straight(long: Float, wide: Float) {
@@ -47,18 +47,18 @@ private fun Path.dotted(long: Float, wide: Float) {
 }
 
 private val discs = mapOf(
-    Type.Familjen to Disc(Hand(.21f, .083f), Hand(.38f, .044f)) { waves(0, 0f, it) { 1f } },
-    Type.Hairline to Disc(Hand(.24f, .016f), Hand(.4f, .016f)) { waves(48, .022f, it, ::soft) },
-    Type.Condensed to Disc(Hand(.24f, .1f, Path::pointed), Hand(.37f, .07f, Path::pointed)) { waves(16, .07f, it) { abs(2 * it - 1) } },
-    Type.Serif to Disc(Hand(.22f, .1f, Path::leaf), Hand(.37f, .075f, Path::leaf)) { waves(12, .05f, it, ::soft) },
-    Type.Wide to Disc(Hand(.16f, .12f), Hand(.31f, .085f)) { waves(4, .055f, it, ::soft) },
-    Type.Tall to Disc(Hand(.23f, .055f, Path::straight), Hand(.38f, .055f, Path::straight)) { waves(16, .06f, it) { smooth(.38f, .56f, abs(2 * it - 1)) } },
-    Type.Dots to Disc(Hand(.21f, .06f, Path::dotted), Hand(.33f, .045f, Path::dotted)) { much ->
+    Type.Familjen to Disc(Pointer(.21f, .083f), Pointer(.38f, .044f)) { waves(0, 0f, it) { 1f } },
+    Type.Hairline to Disc(Pointer(.24f, .016f), Pointer(.4f, .016f)) { waves(48, .022f, it, ::soft) },
+    Type.Condensed to Disc(Pointer(.24f, .1f, Path::pointed), Pointer(.37f, .07f, Path::pointed)) { waves(16, .07f, it) { abs(2 * it - 1) } },
+    Type.Serif to Disc(Pointer(.22f, .1f, Path::leaf), Pointer(.37f, .075f, Path::leaf)) { waves(12, .05f, it, ::soft) },
+    Type.Wide to Disc(Pointer(.16f, .12f), Pointer(.31f, .085f)) { waves(4, .055f, it, ::soft) },
+    Type.Tall to Disc(Pointer(.23f, .055f, Path::straight), Pointer(.38f, .055f, Path::straight)) { waves(16, .06f, it) { smooth(.38f, .56f, abs(2 * it - 1)) } },
+    Type.Dots to Disc(Pointer(.21f, .06f, Path::dotted), Pointer(.33f, .045f, Path::dotted)) { much ->
         waves(0, .1f, much) { 0f }.apply {
             for (i in 0 until 30) (i * PI.toFloat() / 15).let { if (much(it) > .4f) addCircle(.468f * sin(it), -.5f - .468f * cos(it), .032f * much(it), Path.Direction.CW) }
         }
     },
-    Type.Bubble to Disc(Hand(.13f, .15f), Hand(.27f, .11f)) { waves(8, .07f, it) { sin(it * PI.toFloat()) } },
+    Type.Bubble to Disc(Pointer(.13f, .15f), Pointer(.27f, .11f)) { waves(8, .07f, it) { sin(it * PI.toFloat()) } },
 )
 
 private fun soft(part: Float) = (1 + cos(part * 2 * PI.toFloat())) / 2
@@ -113,11 +113,11 @@ class Hands(now: Long) {
     /** One hand after the other: for the hours, the minutes and, if they are to be seen, the seconds. */
     fun each(type: Type, seconds: Float? = null, fat: Float? = null): List<Path> {
         val disc = discs.getValue(type)
-        fun hand(it: Hand, turns: Float) = Path().apply {
+        fun hand(it: Pointer, turns: Float) = Path().apply {
             it.shape(this, it.long, if (fat == null) it.wide else lerp(it.wide * .3f, it.wide + .055f, fat))
             transform(Matrix().apply { setRotate(turns * 360); postTranslate(0f, -.5f) })
         }
-        return listOfNotNull(hand(disc.hour, at / 720), hand(disc.minute, at / 60), seconds?.let { hand(Hand(disc.minute.long + .03f, .014f), it) })
+        return listOfNotNull(hand(disc.hour, at / 720), hand(disc.minute, at / 60), seconds?.let { hand(Pointer(disc.minute.long + .03f, .014f), it) })
     }
 
     /** A disc with the hands cut out of it. */

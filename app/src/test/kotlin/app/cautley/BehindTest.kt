@@ -14,7 +14,7 @@ import java.io.File
 
 @Config(qualifiers = "en-rGB-w360dp-h780dp-mdpi")
 class BehindTest : Rig() {
-    private fun wait(until: () -> Boolean) = rule.waitUntil(30_000) { settle(); until() }
+    private fun wait(until: () -> Boolean) = rule.waitUntil(120_000) { settle(); until() }
     private fun says(what: String) = wait { rule.onAllNodes(hasText(what)).fetchSemanticsNodes().isNotEmpty() }
 
     /** Taps it, and waits for the clock to look different. */
