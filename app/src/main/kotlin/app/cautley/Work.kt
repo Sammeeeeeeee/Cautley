@@ -67,9 +67,10 @@ class Employer(context: Context) {
         // To Android, Samsung's Secure Folder was one more employer before One UI 8.
         if (Build.MANUFACTURER == "samsung" && user.hashCode() == SECURE) return@runCatching false
         if (Build.VERSION.SDK_INT >= 35) return@runCatching launcher.getLauncherUserInfo(user)?.userType == UserManager.USER_TYPE_PROFILE_MANAGED
-        // Before that, Android only tells by what it calls the apps: "Work Mail" there, "Clone Mail" in a second copy.
-        val name = Resources.getSystem().getIdentifier("managed_profile_label_badge", "string", "android")
-        name == 0 || "${packages.getUserBadgedLabel("", user)}" == Resources.getSystem().getString(name, "")
+        // Before that, Android only tells by what it calls the apps: "Work Mail", or "2nd Work Mail" where a Secure Folder came first.
+        val label = "${packages.getUserBadgedLabel("", user)}"
+        val system = Resources.getSystem()
+        listOf("", "_2", "_3").map { system.getIdentifier("managed_profile_label_badge$it", "string", "android") }.any { it != 0 && system.getString(it, "") == label }
     }.getOrDefault(false)
 
     fun isPaused(user: UserHandle) = user != Process.myUserHandle() && runCatching { users.isQuietModeEnabled(user) }.getOrDefault(false)

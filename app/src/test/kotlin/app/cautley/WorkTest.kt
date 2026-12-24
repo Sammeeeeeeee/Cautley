@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.content.Intent
+import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
@@ -23,9 +24,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowUserManager
+import org.robolectric.util.ReflectionHelpers
 
 /** Work apps have a list of their own, one tap away from the other. */
 class WorkTest : Rig() {
@@ -208,5 +216,41 @@ class NoWorkTest : Rig() {
         comes()
         list()
         assertEquals(1, apps.all.count { it.name == "Files" })
+    }
+}
+
+/** Android 13 and 14 only tell who works by what they call the apps. */
+@RunWith(RobolectricTestRunner::class)
+@Config(shadows = [EmployerTest.Names::class])
+class EmployerTest {
+    @Implements(UserManager::class)
+    class Names : ShadowUserManager() {
+        @Implementation
+        fun getBadgedLabelForUser(label: CharSequence, user: UserHandle): CharSequence = "$before$label"
+    }
+
+    private fun works(called: String, maker: String = "Google", user: Int = 10): Boolean {
+        before = called
+        ShadowBuild.setManufacturer(maker)
+        return Employer(RuntimeEnvironment.getApplication()).has(UserHandle.getUserHandleForUid(user * 100_000))
+    }
+
+    @Test
+    fun `an older Android tells work from the rest`() {
+        val now = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 34)
+        try {
+            for (it in listOf("Work ", "2nd Work ", "3rd Work ")) assertTrue(it, works(it))
+            // A second copy has no name of its own on 13, and is a clone on 14.
+            for (it in listOf("", "Clone ")) assertFalse(it, works(it))
+            assertFalse("Secure Folder", works("Work ", "samsung", 150))
+            assertTrue("work beside a Secure Folder", works("2nd Work ", "samsung"))
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", now)
+        }
+    }
+
+    companion object {
+        private var before = ""
     }
 }
