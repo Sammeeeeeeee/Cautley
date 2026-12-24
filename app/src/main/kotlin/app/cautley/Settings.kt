@@ -69,15 +69,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
-import java.text.NumberFormat
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room(val says: String) {
-    Icons("Icons"), Widgets("Widgets"), Shelves("Add a widget"), Hidden("Hidden apps"), Gestures("Gestures"), Access("Permissions"),
-    About("About"), Source("Open source"), Licence("Licence"), Credits("Wallpapers"),
-}
+enum class Room { Icons, Widgets, Shelves, Hidden, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @Composable
@@ -121,7 +117,7 @@ fun Settings(
                 .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp),
         ) {
             Row(Modifier.fillMaxWidth().rising(stage, 0), verticalAlignment = Alignment.CenterVertically) {
-                BasicText("Cautley", Modifier.weight(1f), Title.copy(color = palette.text))
+                BasicText("Settings", Modifier.weight(1f), Title.copy(color = palette.text))
                 Daylight(choices.shade, palette) {
                     choices.shade = it
                     it.fall(context)
@@ -139,13 +135,12 @@ fun Settings(
             Switches(choices, grants, palette, Modifier.rising(stage, 1))
             Spacer(Modifier.height(8.dp))
             Column(Modifier.rising(stage, 2)) {
-                fun count(n: Int) = if (n == 0) "" else NumberFormat.getInstance().format(n)
-                Line("Widgets", count(choices.widgets.size), palette) { path += Room.Widgets }
-                Line("Hidden apps", count(apps.hidden.size), palette) { path += Room.Hidden }
-                Line("App lock", if (appLock == null) "Coming soon" else "", palette, go = appLock?.let { { context.go(it) } })
-                Line("Gestures", "", palette) { path += Room.Gestures }
-                Line("Permissions", grants.all.run { "${count { it.given }} of $size" }, palette) { path += Room.Access }
-                Line("About", "", palette) { path += Room.About }
+                Line("Widgets", palette) { path += Room.Widgets }
+                Line("Hidden apps", palette) { path += Room.Hidden }
+                Line("App lock", palette, if (appLock == null) "Coming soon" else "", go = appLock?.let { { context.go(it) } })
+                Line("Gestures", palette) { path += Room.Gestures }
+                Line("Permissions", palette) { path += Room.Access }
+                Line("About", palette) { path += Room.About }
             }
         }
         AnimatedContent(
@@ -204,8 +199,8 @@ fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable 
 
 /** A line that leads somewhere, and how things stand there. As long as there is nowhere to [go], it is grey. */
 @Composable
-fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
-    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
+fun Line(name: String, palette: Palette, says: String = "", go: (() -> Unit)?) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
     verticalAlignment = Alignment.CenterVertically,
 ) {
     BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = if (go == null) palette.quiet else palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
@@ -213,7 +208,7 @@ fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modi
 }
 
 /** Something Android only lets the person allow. */
-class Grant(val name: String, val why: String, val given: Boolean, val ask: () -> Unit)
+class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
 
 class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
     val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
@@ -236,18 +231,18 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
     // Only a wallpaper set in Android needs this. One chosen here is ours to read.
     val foreign = pictures.of(isSystemInDarkTheme())?.let { it.sharp == null || pictures.day == null } == true
     return Grants(
-        Grant("Home app", "Makes this your home screen", isHome) {
+        Grant("Home app", isHome) {
             if (isHome) context.go(Intent(Settings.ACTION_HOME_SETTINGS)) else role.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
         },
-        Grant("Usage access", "Puts the apps you use most first", apps.usageAllowed) {
+        Grant("Most used apps", apps.usageAllowed) {
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
-        Grant("Notifications", "Counts them, and shows what is playing", music.allowed, context::askForNotices),
-        Grant("Calendar", "Shows what is next", mayRead) {
+        Grant("Notifications", music.allowed, context::askForNotices),
+        Grant("Calendar events", mayRead) {
             if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
-        Grant("Accessibility", "Locks the phone when you double tap", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        if (!foreign) null else Grant("All files", "Lets the glass bend a wallpaper set in Android", pictures.readable) {
+        Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         },
     )
@@ -262,9 +257,9 @@ private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifie
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale < 1.3f) 2 else 1,
 ) {
     val each = Modifier.weight(1f)
-    Switch("Next events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
-    Switch("Notification counts", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
+    Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
 }
 

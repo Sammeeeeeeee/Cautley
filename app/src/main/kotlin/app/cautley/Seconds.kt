@@ -55,7 +55,7 @@ enum class Seconds(val says: String) {
 
 /** Where the date goes. */
 enum class Day(val says: String) {
-    None("No date"), Line("Date before what is next"), Between("Date between the lines"), Row("Date as a line of the clock"), Week("The week")
+    None("No date"), Line("Date with events"), Between("Date between lines"), Row("Date in the clock"), Week("Week")
 }
 
 /** Counts the seconds while somebody can see them. It never goes back to 0, so whatever turns with it keeps turning. */

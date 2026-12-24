@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 
-private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "Its own colour", TILE to "Soft tile")
+private val SAID = mapOf(ONE to "Single colour", REAL to "Original", OWN to "App colour", TILE to "Pastel")
 
 @Composable
 fun rememberStyleName(style: String): String = LocalContext.current.let { context -> remember(style) { SAID[style] ?: Pack.label(context, style) } }
@@ -69,7 +69,7 @@ fun IconRoom(apps: Apps, choices: Choices, visits: Int, palette: Palette, back: 
     val packs = remember(visits) { Pack.installed(context) }
     val models = remember(apps.dock, apps.used) { (apps.dock + apps.used).distinctBy(App::id).take(5) }
     val chosen = if (list) choices.listIcons else choices.homeIcons
-    Either("Home screen", "List", list, palette, Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp)) { list = it }
+    Either("Home screen", "App list", list, palette, Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp)) { list = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(STYLES + packs, key = { it }) { style ->
             val name = rememberStyleName(style)
@@ -94,7 +94,7 @@ fun IconRoom(apps: Apps, choices: Choices, visits: Int, palette: Palette, back: 
                 BasicText(name, Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp), Label.copy(color = palette.text, textAlign = TextAlign.Center), overflow = TextOverflow.Ellipsis, maxLines = 1)
             }
         }
-        item { Line("Get an icon pack", "", palette) { context.go(Intent(Intent.ACTION_VIEW, "market://search?q=icon pack&c=apps".toUri())) } }
+        item { Line("Get icon packs", palette) { context.go(Intent(Intent.ACTION_VIEW, "market://search?q=icon pack&c=apps".toUri())) } }
     }
 }
 
@@ -125,7 +125,7 @@ private fun Either(first: String, second: String, other: Boolean, palette: Palet
 fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Palette, back: () -> Unit, add: () -> Unit) = Hall("Widgets", palette, back) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         item("music") {
-            Switch("Music opens itself", choices.music, grants.notices, palette, Modifier.animateItem().padding(bottom = 12.dp).fillMaxWidth(), DrawScope::bars) { choices.music = it }
+            Switch("Open player when music starts", choices.music, grants.notices, palette, Modifier.animateItem().padding(bottom = 12.dp).fillMaxWidth(), DrawScope::bars) { choices.music = it }
         }
         items(choices.widgets.keys.toList(), key = { it }) { id ->
             val name = remember(id) { widgets.info(id)?.let(widgets::label) ?: "Widget" }
@@ -134,21 +134,21 @@ fun WidgetRoom(widgets: Widgets, choices: Choices, grants: Grants, palette: Pale
                 Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove $name" }.clickable(null, null) { widgets.remove(id) }) { cross(palette.quiet) }
             }
         }
-        item("add") { BasicText("Add a widget", Modifier.animateItem().fillMaxWidth().clickable(null, null, role = Role.Button, onClick = add).padding(vertical = 18.dp), Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold)) }
+        item("add") { BasicText("Add widget", Modifier.animateItem().fillMaxWidth().clickable(null, null, role = Role.Button, onClick = add).padding(vertical = 18.dp), Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold)) }
     }
 }
 
 @Composable
 fun HiddenRoom(apps: Apps, palette: Palette, back: () -> Unit, open: (App) -> Unit) = Hall("Hidden apps", palette, back) {
     val scope = rememberCoroutineScope()
-    if (apps.hidden.isEmpty()) return@Hall BasicText("None. To hide an app, hold it and choose Hide.", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
+    if (apps.hidden.isEmpty()) return@Hall BasicText("To hide an app, hold it and tap Hide.", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         items(apps.hidden, key = { it.id }) { app ->
             Row(Modifier.animateItem().fillMaxWidth().height(68.dp).clickable(null, null) { open(app) }, verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(ICON.dp)) { app.list?.draw(this, center.x, center.y, size.width, palette) }
                 BasicText(app.name, Modifier.weight(1f).padding(start = GAP.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
                 Canvas(
-                    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = "Show ${app.name} again" }
+                    Modifier.offset(x = 13.dp).size(48.dp).semantics { contentDescription = "Show ${app.name}" }
                         .clickable(null, null) { scope.launch { apps.hide(app, false) } }.padding(13.dp),
                 ) { eye(palette.text, shut = true) }
             }
@@ -156,26 +156,22 @@ fun HiddenRoom(apps: Apps, palette: Palette, back: () -> Unit, open: (App) -> Un
     }
 }
 
-/** What Android lets Cautley do, and what for. */
+/** What works only if Android allows it. */
 @Composable
 fun AccessRoom(grants: Grants, palette: Palette, back: () -> Unit) = Hall("Permissions", palette, back) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         items(grants.all, key = { it.name }) { grant ->
             val on by animateFloatAsState(if (grant.given) 1f else 0f, spring(1f, 500f))
             Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.clickable(null, null, role = Role.Button, onClick = grant.ask).padding(vertical = 12.dp),
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.clickable(null, null, role = Role.Button, onClick = grant.ask).heightIn(min = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                    BasicText(grant.name, style = Body.copy(color = palette.text))
-                    BasicText(grant.why, style = Label.copy(color = palette.quiet))
-                }
+                BasicText(grant.name, Modifier.weight(1f).padding(end = 16.dp), Body.copy(color = palette.text))
                 if (grant.given) Canvas(Modifier.size(28.dp).semantics { contentDescription = "Allowed" }) {
                     drawCircle(palette.ink, 14 * density * on)
                     tick(palette.over, on)
                 } else BasicText("Allow", style = Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
             }
         }
-        item { BasicText("Cautley has no internet permission.", Modifier.padding(vertical = 16.dp), Body.copy(color = palette.text)) }
     }
 }

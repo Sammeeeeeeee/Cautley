@@ -100,7 +100,7 @@ fun Wardrobe(app: App, apps: Apps, choices: Choices, palette: Palette, done: () 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Seek("Search icons", query, palette) { app.list?.draw(this, center.x, center.y, size.width, palette) }
         if (all?.isEmpty() == true) return@Column BasicText(
-            "Get an icon pack",
+            "Get icon packs",
             Modifier.fillMaxWidth().clickable(null, null) { context.go(Intent(Intent.ACTION_VIEW, "market://search?q=icon pack&c=apps".toUri())) }
                 .padding(horizontal = MARGIN.dp, vertical = 20.dp),
             Body.copy(color = palette.ink),
@@ -116,7 +116,7 @@ fun Wardrobe(app: App, apps: Apps, choices: Choices, palette: Palette, done: () 
         ) {
             if (typed.isBlank() && worn != null) item("own") {
                 val own by produceState<Art?>(null) { value = apps.sample(app, REAL) }
-                Hanger("Its own icon", false, palette, { wear(null) }) { own?.draw(this, center.x, center.y, 48 * density, palette) }
+                Hanger("Original", false, palette, { wear(null) }) { own?.draw(this, center.x, center.y, 48 * density, palette) }
             }
             shown.orEmpty().forEach { rack ->
                 val some = shown.orEmpty().size > 1

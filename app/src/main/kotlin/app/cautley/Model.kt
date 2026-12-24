@@ -143,7 +143,7 @@ fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?
             if (spot.part.remove != null) Canvas(
                 Modifier.align(Alignment.TopEnd).offset { IntOffset((14 * dp).roundToInt(), (spot.y - 24 * dp).roundToInt()) }.size(48.dp)
                     .graphicsLayer { alpha = drawn(i, stage) }
-                    .semantics { contentDescription = "Remove the dark wallpaper" }.clickable(null, null, onClick = spot.part.remove),
+                    .semantics { contentDescription = "Remove dark wallpaper" }.clickable(null, null, onClick = spot.part.remove),
             ) { cross(palette.quiet) }
         }
         Canvas(
