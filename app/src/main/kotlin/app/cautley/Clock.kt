@@ -138,8 +138,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     // These can be seen through already. What the seconds fill them with cannot.
     val hollow = style == Fill.Outline || style == Fill.Glass
     val brush = remember(picture) { Brushes(picture) }
-    // Each line goes behind the subject, or comes back, by itself.
-    val behind = List(LINES) { animateFloatAsState(if (it in depth.lines) 1f else 0f, spring(1f, 300f)) }
+    // Each figure goes behind the subject, or comes back, by itself.
+    val behind = List(figures.size) { animateFloatAsState(if (it in depth.behind) 1f else 0f, spring(1f, 300f)) }
     val window = choices.window(picture)
     val out = shown(depth.out)
     val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
@@ -153,7 +153,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     LaunchedEffect(wish.cut.type, seconds) { if (seconds == Seconds.Weight) withContext(Dispatchers.Default) { for (i in 0..WEIGHTS) Cut.of(context, wish.cut.type, wish.cut.type.at(i)) } }
     // The number is punched into the biggest figure there is, the last of them if there are more.
     val target = form.places.filter { it.slot < 4 }.maxWithOrNull(compareBy({ it.size }, { it.slot }))
-    val over = picture?.subject?.takeIf { target?.line in depth.lines }
+    val over = picture?.front?.takeIf { target?.slot in depth.behind }
     // On a disc it has its place, unless something is in front of that.
     val spot = remember(target, seconds, over, now.takeIf { face == Face.Dial && over != null }) {
         if (target == null || seconds != Seconds.Punched || form.rest.disc != null || face.round && over == null) null else roomiest(
@@ -182,7 +182,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
 
         fun draw(back: Boolean) = figures.forEachIndexed { i, figure ->
             val place = (if (figure.started) figure.now else places[i]) ?: return@forEachIndexed
-            val under = behind[place.line].value
+            val under = behind[place.slot].value
             val much = if (!back) 1 - under else if (under > 0) 1f else 0f
             if (much <= 0) return@forEachIndexed
             val says = when (place.says) {
@@ -273,9 +273,6 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
 @Composable
 private fun shown(on: Boolean) = animateFloatAsState(if (on) 1f else 0f, spring(1f, 400f))
 
-/** How many lines there can be. See [Mark.line]. */
-private const val LINES = 10
-
 /** How heavy it is after so many of the [WEIGHTS] steps that a minute takes. */
 private const val WEIGHTS = 16
 private fun Type.at(step: Int) = 100 + (heaviest - 100) * step / WEIGHTS
@@ -350,7 +347,7 @@ private class Figure {
             val was = from ?: return to
             val t = moved.value
             if (t == 1f) return to
-            return Mark(to.says, lerp(was.at, to.at, t), lerp(was.size, to.size, t), to.lower, to.slot, to.line, to.hue, lerp(was.turn, to.turn, t), to.shape)
+            return Mark(to.says, lerp(was.at, to.at, t), lerp(was.size, to.size, t), to.lower, to.slot, to.hue, lerp(was.turn, to.turn, t), to.shape)
         }
 
     suspend fun become(next: Mark?, animate: Boolean, after: Long) {

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.geometry.Size
@@ -11,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
 import androidx.core.graphics.createBitmap
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
@@ -49,17 +51,41 @@ class BehindTest : Rig() {
     }
 
     @Test
-    fun `it goes behind what a photo of your own shows`() {
+    fun `it goes behind what a photo of your own shows, be it a thing or only the ground`() {
         start()
         edit()
-        val photo = File(app.cacheDir, "horse.jpg")
-        photo.outputStream().use { Wall.Horse.paint(app, false, 720, 1560).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        tap("Wallpaper")
-        pick(photo)
-        wait { pictures.day?.search == Search.Found }
-        tap("Clock")
-        tap("Fill")
-        changes()
+        for (wall in listOf(Wall.Horse, Wall.Redwoods, Wall.Dune, Wall.Cities)) {
+            val photo = File(app.cacheDir, "${wall.name}.jpg")
+            photo.outputStream().use { wall.paint(app, false, 720, 1560).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            val before = pictures.day
+            tap("Wallpaper")
+            pick(photo)
+            wait { pictures.day !== before && pictures.day?.search == Search.Found }
+            tap("Clock")
+            tap("Fill")
+            changes()
+            changes()
+        }
+    }
+
+    @Test
+    fun `it goes behind them whatever the clock looks like`() {
+        start()
+        fun all() = look().run { IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) } }
+        val none = mutableListOf<String>()
+        for (wall in Wall.entries.filter { it.shaped && it.photo != 0 }) {
+            hang(wall)
+            for (face in Face.entries - Face.Corner) {
+                choices.behind = false
+                choices.face = face
+                settle()
+                val before = all()
+                choices.behind = true
+                runCatching { rule.waitUntil(10_000) { settle(); differ(before, all()) > 100 } }.onFailure { none += "${wall.name} ${face.name}" }
+            }
+        }
+        // There is only the night around it.
+        assertEquals(listOf("Moon Line"), none)
     }
 
     @Test
@@ -91,8 +117,9 @@ class BehindTest : Rig() {
         start()
         choices.fill = Fill.Glass
         hang(Wall.Redwoods)
+        val plain = clock()
         choices.behind = true
-        settle()
+        wait { differ(plain, clock()) > 100 }
         val first = clock()
         choices.behind = false
         hang(Wall.Horse)
@@ -128,10 +155,19 @@ class BehindTest : Rig() {
         choices.face = Face.Corner
         tap("Fill")
         grey("The subject is not near the clock")
-        hang(Wall.Redwoods)
-        grey("No clear subject in this photo")
-        hang(Wall.Sierra)
+        hang(Wall.Dusk)
         choices.face = Face.Line
+        grey("No clear subject in this photo")
+        // A ball as wide as the screen.
+        val ball = File(app.cacheDir, "ball.png")
+        createBitmap(720, 1560).apply { eraseColor(Color.LTGRAY); Canvas(this).drawCircle(360f, 1120f, 440f, Paint().apply { color = Color.BLACK }) }.compress(Bitmap.CompressFormat.PNG, 100, ball.outputStream())
+        val before = pictures.day
+        tap("Wallpaper")
+        pick(ball)
+        wait { pictures.day !== before }
+        tap("Clock")
+        choices.face = Face.Dial
+        tap("Fill")
         grey("The subject would hide the clock")
         hang(Wall.Horse)
         choices.face = Face.Stacked

@@ -114,7 +114,7 @@ private fun Mark() {
 class Work(val name: String, val by: String, val terms: Terms, val link: String, @FontRes val font: Int = 0, val weight: Int? = null)
 
 /** What is in the public domain has no licence to read, only a page of its own. */
-enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Free }
+enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Mit(R.raw.mit), Free }
 
 /** The names and years are those written in the fonts themselves. */
 private val FONTS = listOf(
@@ -137,6 +137,7 @@ private val CODE = listOf(
     Work("JSpecify", "The JSpecify Authors", Terms.Apache, "https://github.com/jspecify/jspecify"),
     Work("U²-Net", "Xuebin Qin and others", Terms.Apache, "https://github.com/xuebinqin/U-2-Net"),
     Work("MediaPipe Selfie Segmentation", "Google", Terms.Apache, "https://github.com/google-ai-edge/mediapipe"),
+    Work("MiDaS", "2019 Intel ISL (Intel Intelligent Systems Lab)", Terms.Mit, "https://github.com/isl-org/MiDaS"),
     Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
     Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )
@@ -161,7 +162,7 @@ fun SourceRoom(palette: Palette, back: () -> Unit, read: (Work) -> Unit) = Hall(
 
 private fun Work.face() = FontFamily(if (weight == null) Font(font) else Font(font, variationSettings = FontVariation.Settings(FontVariation.weight(weight))))
 
-/** The licence word for word, as both of them ask. */
+/** The licence word for word, as all of them ask. */
 @Composable
 fun LicenceRoom(work: Work, palette: Palette, back: () -> Unit) = Hall(work.name, palette, back) {
     val context = LocalContext.current

@@ -60,10 +60,10 @@ class Brushes(val picture: Picture?) {
         return true
     }
 
-    /** Draws only what stands out from the photo, over whatever is there. */
+    /** Draws only what of the photo is in front of the clock, over whatever is there. */
     fun subject(scope: DrawScope, stage: Stage, alpha: Float) {
         if (alpha <= 0) return
-        val subject = picture?.subject ?: return
+        val subject = picture?.front ?: return
         val image = picture.sharp ?: return
         val photo = sharp ?: return
         if (cut?.first !== subject) {

@@ -30,10 +30,10 @@ inline fun sheet(many: Int, wide: Int, tall: Int, crossinline of: (i: Int, x: In
     }
 }
 
-/** The same pictures at another size, with everything in between filled in. */
-fun Sheet.sized(wide: Int, tall: Int) = sheet(many, wide, tall) { i, x, y ->
-    val u = ((x + .5f) * this.wide / wide - .5f).coerceIn(0f, this.wide - 1f)
-    val v = ((y + .5f) * this.tall / tall - .5f).coerceIn(0f, this.tall - 1f)
+/** The same pictures at another size, with everything in between filled in. Either their edges meet, or the middles of their [corners]. */
+fun Sheet.sized(wide: Int, tall: Int, corners: Boolean = false) = sheet(many, wide, tall) { i, x, y ->
+    val u = if (corners) x * (this.wide - 1f) / (wide - 1) else ((x + .5f) * this.wide / wide - .5f).coerceIn(0f, this.wide - 1f)
+    val v = if (corners) y * (this.tall - 1f) / (tall - 1) else ((y + .5f) * this.tall / tall - .5f).coerceIn(0f, this.tall - 1f)
     val left = u.toInt()
     val top = v.toInt()
     val right = if (left < this.wide - 1) left + 1 else left
@@ -81,7 +81,10 @@ private class Step(from: ByteBuffer) {
             }
             // The second is a single pixel, for all of the first.
             4 -> sheet(a.many, a.wide, a.tall) { i, x, y -> a[i, x, y] * b[i, 0, 0] }
-            else -> sheet(a.many, a.wide, a.tall) { i, x, y -> a[i, x, y] + b[i, x, y] }
+            5 -> sheet(a.many, a.wide, a.tall) { i, x, y -> a[i, x, y] + b[i, x, y] }
+            6 -> a.sized(a.wide * 2, a.tall * 2, true)
+            7 -> a.sized(a.wide * 2, a.tall * 2)
+            else -> sheet(a.many, a.wide, a.tall) { i, x, y -> max(a[i, x, y], 0f) }
         }
     }
 }
@@ -96,10 +99,14 @@ private class Lens(from: ByteBuffer) {
     /** Whether each picture it makes comes from one picture, not from all. */
     private val alone = from.get().toInt() == 1
     private val bend = from.get().toInt()
+    /** How many bytes each weight takes. There are millions, so they stay where they were read. */
+    private val size = from.get().toInt()
     private val each = from.short * side * side
     private val scale = FloatArray(many) { from.float }
     private val base = FloatArray(many) { from.float }
-    private val weights = FloatArray(many * each) { from.short * scale[it / each] }
+    private val weights = from.array()
+    private val first = from.position().also { from.position(it + many * each * size) }
+    private fun weight(i: Int) = if (size == 1) weights[first + i].toInt() else weights[first + 2 * i].toInt() shl 8 or (weights[first + 2 * i + 1].toInt() and 255)
 
     fun run(sheets: List<Sheet>): Sheet {
         val wide = sheets[0].wide
@@ -115,7 +122,7 @@ private class Lens(from: ByteBuffer) {
                     var n = 0
                     for (picture in if (alone) i..i else 0 until sheet.many) for (dy in 0 until side) for (dx in 0 until side) {
                         spots[n] = sheet.start(picture, y * stride + dy * spread - before) + dx * spread - before
-                        by[n++] = weights[weight++]
+                        by[n++] = weight(weight++) * scale[i]
                         if (n == 8) {
                             add(line, sheet.at, spots, by)
                             n = 0
@@ -147,6 +154,7 @@ private class Lens(from: ByteBuffer) {
         1 -> max(x, 0f)
         2 -> x * (x / 6 + .5f).coerceIn(0f, 1f)
         3 -> 1 / (1 + exp(-x))
+        4 -> x.coerceIn(0f, 6f)
         else -> x
     }
 }

@@ -63,8 +63,10 @@ class Picture(
     /** How much dark it takes for light words to be clear on it. */
     val shade: Float = .72f,
 ) {
-    /** What stands out from it, once somebody wants to know. */
+    /** What stands out from it and how near everything is, once somebody wants to know, and what of all that is in front of the clock. */
     var subject by mutableStateOf<Subject?>(null)
+    var near by mutableStateOf<Subject?>(null)
+    var front by mutableStateOf<Subject?>(null)
     var search by mutableStateOf(Search.Looking)
 }
 
@@ -154,12 +156,8 @@ class Pictures(private val context: Context) {
         ensureActive()
         came(dark, wall)
         runCatching {
-            for ((name, it) in made) hang(name, it.first) { search = if (it.second == null) Search.Nothing else Search.Found; subject = it.second }
+            for ((name, it) in made) hang(name, it.first) { subject = it.second }
             if (!dark && "late" !in names) forget("late")
-            for ((name, it) in made) {
-                finder.keep(it.second, kept(name))
-                prefs.edit { putString(kept(name).name, "${file(name).lastModified()}") }
-            }
         }.isSuccess
     } }
 
@@ -195,12 +193,12 @@ class Pictures(private val context: Context) {
         prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
     }
 
-    /** Finds out what stands out from the wallpaper, for the clock to go behind. */
+    /** Finds out what of the wallpaper the clock can go behind. */
     suspend fun seek(dark: Boolean) {
         val picture = of(dark) ?: return
         val sharp = picture.sharp ?: return
-        if (picture.search != Search.Looking) return
-        withContext(Dispatchers.Default) {
+        seeking.withLock { withContext(Dispatchers.Default) {
+            if (picture.search != Search.Looking) return@withContext
             val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else "day"
             val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
             val kept = kept(name)
@@ -209,12 +207,22 @@ class Pictures(private val context: Context) {
                 kept.delete()
                 prefs.edit { putString(kept.name, of) }
             }
-            // Half a file, or no memory left: there will be another time.
-            picture.subject = runCatching { finder.find(sharp.asAndroidBitmap(), kept) }.onFailure { kept.delete() }.getOrNull()
-            picture.search = if (picture.subject == null) Search.Nothing else Search.Found
-        }
+            // Of ours it is known what stands out.
+            val wall = if (picture === phone) null else wall(name == "night")
+            runCatching { finder.find(sharp.asAndroidBitmap(), kept) { picture.subject ?: wall?.takeIf(Wall::shaped)?.paint(context, name != "day", sharp.width, sharp.height)?.second } }.onSuccess {
+                picture.subject = it.subject
+                picture.near = it.near
+                picture.search = Search.Found
+            }.onFailure {
+                // No memory left: there will be another time.
+                kept.delete()
+                picture.search = Search.Nothing
+            }
+        } }
     }
     private val finder by lazy { Finder(context) }
+    /** One at a time: each takes all cores, and a lot of memory. */
+    private val seeking = Mutex()
 
     /** Puts a copy of the wallpaper in [folder], with all that is known about it. */
     suspend fun save(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
