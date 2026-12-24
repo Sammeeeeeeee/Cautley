@@ -199,17 +199,20 @@ class Pictures(private val context: Context) {
         val sharp = picture.sharp ?: return
         seeking.withLock { withContext(Dispatchers.Default) {
             if (picture.search != Search.Looking) return@withContext
-            val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else "day"
-            val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
-            val kept = kept(name)
-            // What was found in the photo before this one is of no use.
-            if (prefs.getString(kept.name, null) != of) {
-                kept.delete()
-                prefs.edit { putString(kept.name, of) }
+            // Whoever hangs a photo says last which it is.
+            val (name, kept, wall) = turn.withLock {
+                val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
+                val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
+                val kept = kept(name)
+                // What was found in the photo before this one is of no use.
+                if (prefs.getString(kept.name, null) != of) {
+                    kept.delete()
+                    prefs.edit { putString(kept.name, of) }
+                }
+                Triple(name, kept, if (picture === phone) null else wall(name == "night")?.takeIf(Wall::shaped))
             }
             // Of ours it is known what stands out.
-            val wall = if (picture === phone) null else wall(name == "night")
-            runCatching { finder.find(sharp.asAndroidBitmap(), kept) { picture.subject ?: wall?.takeIf(Wall::shaped)?.paint(context, name != "day", sharp.width, sharp.height)?.second } }.onSuccess {
+            runCatching { finder.find(sharp.asAndroidBitmap(), kept) { picture.subject ?: wall?.paint(context, name != "day", sharp.width, sharp.height)?.second } }.onSuccess {
                 picture.subject = it.subject
                 picture.near = it.near
                 picture.search = Search.Found

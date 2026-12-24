@@ -12,7 +12,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
 import androidx.core.graphics.createBitmap
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
@@ -128,6 +131,30 @@ class BehindTest : Rig() {
         wait { differ(before, clock()) > 100 }
         hang(Wall.Redwoods)
         wait { clock().contentEquals(first) }
+    }
+
+    @Test
+    fun `a look brings its own photo, even if an older one wrote down what is in it`() {
+        start()
+        choices.behind = true
+        val photo = File(app.cacheDir, "photo.jpg")
+        photo.outputStream().use { Wall.Dune.paint(app, false, 1080, 2340).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        runBlocking { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
+        wait { pictures.day!!.search == Search.Found }
+        val near = pictures.day!!.near!!.shape
+        val look = File(app.cacheDir, "look").apply { mkdirs() }
+        runBlocking { pictures.save(look) }
+        for (old in listOf(null, "", "0.1 0.2 0.8 0.9\nPNG")) {
+            if (old != null) File(look, "day.subject").writeText(old)
+            hang(Wall.Horse)
+            wait { pictures.day!!.search == Search.Found }
+            assertNotNull(pictures.day!!.subject)
+            runBlocking { pictures.wear(look) }
+            wait { pictures.day!!.search == Search.Found }
+            // Not the horse.
+            assertNull(pictures.day!!.subject)
+            assertTrue(near.sameAs(pictures.day!!.near!!.shape))
+        }
     }
 
     /** It is grey, and a tap says why. */
