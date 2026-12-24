@@ -110,7 +110,7 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
-    // Android's own, on the phones that have it.
+    // Android's own. Not every phone has it yet.
     val appLock = remember(visits) { Intent("android.settings.APP_LOCK_SETTINGS").takeIf { it.resolveActivity(context.packageManager) != null } }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
@@ -128,7 +128,7 @@ fun Settings(
                 }
             }
             Model(
-                stage, palette, home, pictures.of(night), night, if (appLock == null) .36f else .315f, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
+                stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
                 Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
@@ -142,7 +142,7 @@ fun Settings(
                 fun count(n: Int) = if (n == 0) "" else NumberFormat.getInstance().format(n)
                 Line("Widgets", count(choices.widgets.size), palette) { path += Room.Widgets }
                 Line("Hidden apps", count(apps.hidden.size), palette) { path += Room.Hidden }
-                if (appLock != null) Line("App lock", "", palette) { context.go(appLock) }
+                Line("App lock", if (appLock == null) "Coming soon" else "", palette, go = appLock?.let { { context.go(it) } })
                 Line("Gestures", "", palette) { path += Room.Gestures }
                 Line("Permissions", grants.all.run { "${count { it.given }} of $size" }, palette) { path += Room.Access }
                 Line("About", "", palette) { path += Room.About }
@@ -202,13 +202,13 @@ fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable 
     content()
 }
 
-/** A line that leads somewhere, and how things stand there. */
+/** A line that leads somewhere, and how things stand there. As long as there is nowhere to [go], it is grey. */
 @Composable
-fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modifier, go: () -> Unit) = Row(
-    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, role = Role.Button, onClick = go),
+fun Line(name: String, says: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
+    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+    BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = if (go == null) palette.quiet else palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
     if (says.isNotEmpty()) BasicText(says, style = Body.copy(color = palette.quiet), maxLines = 1)
 }
 

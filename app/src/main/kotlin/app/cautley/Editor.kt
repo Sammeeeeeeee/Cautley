@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
@@ -75,8 +76,8 @@ import kotlin.math.roundToInt
 
 private enum class Tab(val says: String) { Layout("Layout"), Letters("Typeface"), Filling("Fill"), Colour("Colour"), Ticking("Seconds"), Date("Date") }
 
-/** Something to choose on the dock's upper floor. */
-private class Option(val says: String, val on: Boolean, val choose: () -> Unit, val draw: DrawScope.() -> Unit)
+/** Something to choose on the dock's upper floor. If there is a reason [why] it cannot work, it is grey. */
+private class Option(val says: String, val on: Boolean, val why: String? = null, val choose: () -> Unit, val draw: DrawScope.() -> Unit)
 
 /** Changes the clock while it stands there: the dock grows a floor with everything it can be, and its own icons make way. */
 @Composable
@@ -92,7 +93,6 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         if (!asked || depth.why == null && depth.lines.isEmpty()) return@LaunchedEffect
         asked = false
         depth.why?.let(tell)
-        if (depth.why == Depth.NO_PHOTO) wallpaper()
     }
 
     val cut = Cut.of(context, choices.type)
@@ -110,18 +110,12 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             Option(type.says, type == choices.type, choose = { choices.type = type }) { if (choices.face.round) round(choices.face, type, now, palette.text) }
         }
         Tab.Filling -> {
-            val behind = Option("Behind the subject", choices.behind, {
-                choices.behind = !choices.behind
-                asked = choices.behind
+            val behind = Option("Behind the subject", choices.behind && depth.why == null, depth.why, {
+                choices.behind = !choices.behind || depth.why != null
+                asked = choices.behind && depth.why == null
             }) { behind(digit, palette) }
             listOf(behind) + Fill.entries.map { fill ->
-                Option(fill.says, fill == choices.fill, {
-                    choices.fill = fill
-                    if (fill == Fill.Window && picture?.sharp == null) {
-                        tell(Depth.NO_PHOTO)
-                        wallpaper()
-                    }
-                }) { filled(digit, fill, palette) }
+                Option(fill.says, fill == choices.fill, Depth.NO_PHOTO.takeIf { fill == Fill.Window && picture?.sharp == null }, { choices.fill = fill }) { filled(digit, fill, palette) }
             }
         }
         Tab.Colour -> Tint.entries.map { tint ->
@@ -152,6 +146,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             ) {
                 for ((i, it) in (if (slide) options.takeLast(1) else options).withIndex()) {
                     val on by animateFloatAsState(if (it.on) 1f else 0f, spring(.6f, 600f))
+                    val able = animateFloatAsState(if (it.why == null) 1f else .32f)
                     val type = if (tab == Tab.Letters && !choices.face.round) Type.entries[i] else null
                     val letter by produceState<Cut?>(null, type) { value = type?.let { withContext(Dispatchers.Default) { Cut.of(context, it) } } }
                     Canvas(
@@ -160,15 +155,18 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                             .graphicsLayer {
                                 val t = (come.value * (1 + i * .12f) - i * .12f).coerceAtLeast(0f)
                                 translationX = (1 - t) * 40 * dp
-                                alpha = t.coerceAtMost(1f)
+                                alpha = t.coerceAtMost(1f) * able.value
                             }
                             .semantics {
                                 contentDescription = it.says
                                 selected = it.on
+                                it.why?.let { why -> stateDescription = why }
                             }
                             .clickable(null, null, role = Role.RadioButton) {
-                                feel.press()
-                                it.choose()
+                                if (it.why == null) feel.press() else tell(it.why)
+                                // The wallpaper it still needs is chosen next.
+                                if (it.why == null || it.why == Depth.NO_PHOTO) it.choose()
+                                if (it.why == Depth.NO_PHOTO) wallpaper()
                             },
                     ) {
                         drawContext.transform.translate(0f, 1.5f * density)

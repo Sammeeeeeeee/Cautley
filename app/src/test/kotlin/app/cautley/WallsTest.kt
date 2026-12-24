@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
@@ -41,6 +42,12 @@ class WallsTest : Rig() {
         assertEquals(Wall.entries.size, seen.size)
         for ((one, a) in seen) for ((other, b) in seen) if (one < other) assertTrue("$one and $other", a.indices.count { abs((a[it] and 255) - (b[it] and 255)) > 12 } > 60)
     }
+
+    @Test
+    fun `every photo is in 4K`() = assertEquals(emptyList<Wall>(), Wall.entries.filter { wall ->
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        wall.photo != 0 && run { BitmapFactory.decodeResource(app.resources, wall.photo, size); size.outHeight < 3840 }
+    })
 
     @Test
     fun `each has a colour of its own and another that is clearly not the same, and the smallest clock can be read on it`() {

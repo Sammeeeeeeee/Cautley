@@ -83,16 +83,16 @@ class Part(val name: String, val remove: (() -> Unit)? = null, val go: () -> Uni
 
 /**
  * The home screen itself, only smaller: what changes there changes here. It starts as big as the screen and steps back to its place.
- * Lines lead from its parts to their names. It gets this [share] of the height.
+ * Lines lead from its parts to their names.
  */
 @Composable
-fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, share: Float, modifier: Modifier, wallpaper: Part, clock: Part, icons: Part) {
+fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?, night: Boolean, modifier: Modifier, wallpaper: Part, clock: Part, icons: Part) {
     val motion = stage.motion
     val feel = LocalFeel.current
     val whole = stage.size
     if (whole.height == 0f) return
     val dp = stage.dp
-    val tall = min(whole.height * share, 340 * dp)
+    val tall = min(whole.height * .315f, 340 * dp)
     val small = tall / whole.height
     val corner = LocalView.current.let { view ->
         remember(view) { view.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f }

@@ -50,9 +50,11 @@ private const val MOST = .65f
 fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
     val context = LocalContext.current
     val subject = picture?.subject
-    val hidden by produceState<Map<Int, Hidden>?>(null, choices.behind, picture, subject) {
+    // Whoever is about to choose wants to know whether it works.
+    val wanted = choices.behind || stage.motion.lookOpen
+    val hidden by produceState<Map<Int, Hidden>?>(null, wanted, picture, subject) {
         val photo = picture?.sharp?.run { Size(width.toFloat(), height.toFloat()) }
-        if (!choices.behind) value = null
+        if (!wanted) value = null
         else if (photo != null && subject != null) snapshotFlow { Triple(stage.form, stage.size, stage.settled()) to choices.cut(context) }.collectLatest { (at, cut) ->
             val (form, screen, foot) = at
             if (form.places.isNotEmpty()) value = withContext(Dispatchers.Default) { hidden(subject.shape, subject.on(screen.width, screen.height, photo), form, cut, screen, foot.first, foot.second) }
@@ -64,7 +66,7 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
         subject != null && hidden?.isEmpty() == true && !choices.bare(picture) -> Depth.APART
         else -> null
     }
-    return remember(hidden, why) { Depth(hidden ?: emptyMap(), why) }
+    return remember(hidden, why, choices.behind) { Depth(hidden.takeIf { choices.behind } ?: emptyMap(), why) }
 }
 
 /** Each line by the digit that loses most, whichever may stand there, so that nothing changes with the time. */

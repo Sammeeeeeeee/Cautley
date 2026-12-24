@@ -4,8 +4,9 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
@@ -57,13 +58,19 @@ class BehindTest : Rig() {
         changes()
     }
 
+    /** It is grey, and a tap says why. */
+    private fun grey(why: String) {
+        wait { find("Behind the subject").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription) == why }
+        choose("Behind the subject")
+        says(why)
+    }
+
     @Test
     fun `it says why there is nothing to see`() {
         start()
         edit()
         tap("Fill")
-        choose("Behind the subject")
-        says("Choose a wallpaper first")
+        grey("Choose a wallpaper first")
         val broken = File(app.cacheDir, "broken.jpg").apply { writeText("This is no photo") }
         pick(broken)
         says("This photo can’t be opened")
@@ -75,13 +82,11 @@ class BehindTest : Rig() {
         tap("Clock")
         choices.face = Face.Corner
         tap("Fill")
-        choose("Behind the subject")
-        assertFalse(choices.behind)
-        choose("Behind the subject")
-        says("The subject is not near the clock")
+        grey("The subject is not near the clock")
         hang(Wall.Redwoods)
-        choose("Behind the subject")
-        choose("Behind the subject")
-        says("No clear subject in this photo")
+        grey("No clear subject in this photo")
+        hang(Wall.Horse)
+        choices.face = Face.Stacked
+        wait { find("Behind the subject").fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.StateDescription) == null && this[SemanticsProperties.Selected] } }
     }
 }

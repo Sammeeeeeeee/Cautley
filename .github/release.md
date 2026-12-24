@@ -2,10 +2,10 @@
 - **Settings** starts from your own home screen, in small. Lines lead from its wallpaper, clock and icons to where you change them
 - **Light, Auto or Dark** for Cautley alone
 - **Gestures**, **Permissions** and **About** have pages of their own
-- **App lock**: a line in Settings leads to Android's own, on phones that have it
+- **App lock** is coming soon. Where Android already has its own, the line in Settings opens it
 
 **Better**
-- **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it says so
+- **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it is grey, and a tap says why
 - **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts
 - **Two colours** are always two colours, and **Window** always stands out from its ground
 - **Glass** can be read on light photos too
