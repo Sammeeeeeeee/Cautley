@@ -32,17 +32,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /** What a finger can do on the home screen. Each is played once, one after another, and again when it is tapped. */
 @Composable
-fun GestureRoom(palette: Palette, back: () -> Unit) = Hall("Gestures", palette, back) {
+fun GestureRoom(palette: Palette, back: () -> Unit, guide: () -> Unit) = Hall("Gestures", palette, back) {
     val feel = LocalFeel.current
     var playing by remember { mutableIntStateOf(0) }
     var times by remember { mutableIntStateOf(0) }
@@ -76,11 +79,17 @@ fun GestureRoom(palette: Palette, back: () -> Unit) = Hall("Gestures", palette, 
                 BasicText(show.says, Modifier.padding(top = 10.dp), Label.copy(color = palette.text, textAlign = TextAlign.Center))
             }
         }
+        item {
+            Column(Modifier.clickable(null, null, role = Role.Button, onClick = guide), horizontalAlignment = Alignment.CenterHorizontally) {
+                Canvas(Modifier.fillMaxWidth().aspectRatio(.72f)) { Hand(this, palette, REST).phone { start() } }
+                BasicText("Start guide", Modifier.padding(top = 10.dp), Label.copy(color = palette.ink, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+            }
+        }
     }
 }
 
 /** Standing still, each one shows how it ends, with the finger still there. */
-private const val REST = .66f
+const val REST = .66f
 
 private class Show(val says: String, val play: Hand.() -> Unit)
 
@@ -186,6 +195,18 @@ private class Hand(scope: DrawScope, private val palette: Palette, val t: Float)
         for (i in 0..3) dot(.2f + i * .2f, .905f - if (i == 0) .02f * lifted else 0f, .052f * (1 + if (i == 0) lifted * .6f else 0f), if (i == 0 && lifted > 0) ink else soft, alpha)
     }
 
+    fun start() {
+        val r = .15f * screen.width
+        val mark = Path().apply {
+            moveTo(center.x - r * .8f, center.y - r)
+            lineTo(center.x + r, center.y)
+            lineTo(center.x - r * .8f, center.y + r)
+            close()
+        }
+        drawPath(mark, ink)
+        drawPath(mark, ink, style = Stroke(r * .5f, join = StrokeJoin.Round))
+    }
+
     fun rows(shown: Float, count: Int = 6, from: Float = .12f) {
         for (i in 0 until count) {
             val top = from + i * .13f + (1 - shown) * (.3f + i * .06f)
@@ -195,16 +216,19 @@ private class Hand(scope: DrawScope, private val palette: Palette, val t: Float)
     }
 
     /** Goes [to] there from where it comes down. With nowhere to go it stays, and presses. */
-    fun finger(from: Pair<Float, Float>, to: Pair<Float, Float>? = null) {
-        val here = smooth(.02f, .12f, t) * back
-        if (here <= 0) return
-        val start = Offset(x(from.first), y(from.second))
-        val end = to?.let { Offset(x(it.first), y(it.second)) } ?: start
-        val at = start + (end - start) * go
-        val r = screen.width * .085f
-        if (to != null) drawLine(palette.text, start, at, r * 1.5f, StrokeCap.Round, alpha = .16f * here)
-        else drawCircle(palette.text, r * (1 + 1.1f * smooth(.1f, .5f, t)), at, alpha = .5f * here * (1 - smooth(.3f, 1f, go) * .55f), style = Stroke(1.6f * density))
-        drawCircle(palette.ground, r + 1.6f * density, at, alpha = here)
-        drawCircle(palette.text, r * (1.25f - .25f * here), at, alpha = here)
-    }
+    fun finger(from: Pair<Float, Float>, to: Pair<Float, Float>? = null) =
+        finger(t, Offset(x(from.first), y(from.second)), to?.let { Offset(x(it.first), y(it.second)) }, screen.width * .085f, palette.text, palette.ground)
+}
+
+/** A finger comes down at [start] and goes to [end], or stays there and presses. It is all over when [t] is 1. */
+fun DrawScope.finger(t: Float, start: Offset, end: Offset?, r: Float, colour: Color, edge: Color, trail: Float = .16f, seen: Float = 1f) {
+    val back = 1 - smooth(REST + .02f, 1f, t)
+    val go = smooth(.16f, .56f, t)
+    val here = smooth(.02f, .12f, t) * back * seen
+    if (here <= 0) return
+    val at = start + ((end ?: start) - start) * go
+    if (end != null) drawLine(colour, start, at, r * 1.5f, StrokeCap.Round, alpha = trail * here)
+    else drawCircle(colour, r * (1 + 1.1f * smooth(.1f, .5f, t)), at, alpha = .5f * here * (1 - smooth(.3f, 1f, go * back) * .55f), style = Stroke(1.6f * density))
+    drawCircle(edge, r + .8f * density, at, alpha = here, style = Stroke(1.6f * density))
+    drawCircle(colour, r * (1.25f - .25f * here), at, alpha = here)
 }
