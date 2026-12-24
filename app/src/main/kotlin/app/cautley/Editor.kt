@@ -54,11 +54,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
@@ -66,7 +68,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -75,33 +76,30 @@ import kotlin.math.roundToInt
 
 private enum class Tab(val says: String) { Layout("Layout"), Letters("Typeface"), Filling("Fill"), Colour("Colour"), Ticking("Seconds"), Date("Date") }
 
-/** Something to choose on the dock's upper floor. */
-private class Option(val says: String, val on: Boolean, val able: Boolean = true, val choose: () -> Unit, val draw: DrawScope.() -> Unit)
+/** Something to choose on the dock's upper floor. If there is a reason [why] it cannot work, it is grey. */
+private class Option(val says: String, val on: Boolean, val why: String? = null, val choose: () -> Unit, val draw: DrawScope.() -> Unit)
 
 /** Changes the clock while it stands there: the dock grows a floor with everything it can be, and its own icons make way. */
 @Composable
-fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, wallpaper: () -> Unit) {
+fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, tell: (String) -> Unit, wallpaper: () -> Unit) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
     var tab by remember { mutableStateOf(Tab.Layout) }
     var sliding by remember { mutableStateOf(false) }
-    var told by remember { mutableStateOf("" to 0) }
-    fun tell(why: String) {
-        feel.turn(false)
-        told = why to told.second + 1
+    /** What was just switched on may have nothing to show, as soon as that is known. */
+    var asked by remember { mutableStateOf(false) }
+    LaunchedEffect(asked, depth.why, depth.out) {
+        if (!asked || depth.why == null && !depth.out) return@LaunchedEffect
+        asked = false
+        depth.why?.let(tell)
     }
 
     val cut = Cut.of(context, choices.type)
     val digit = remember(cut) { cut["2"] }
     val digits = Cut.of(context, Type.Familjen)
     val small = Cut.small(context)
-    val here = night to (picture ?: Unit)
-    val second = if (picture == null) true else picture.second != null
-    val inks = remember(palette, here, second) {
-        fun of(tint: Tint) = colours(picture, night, choices.copyOf(tint), context)
-        Tint.entries.associateWith { of(it) }
-    }
+    val inks = remember(palette, picture, night, choices.fill) { Tint.entries.associateWith { choices.colours(context, picture, night, it).home } }
     val rainbow = remember(palette.dark, palette.photo) { List(37) { palette(oklch(.6f, .15f, it * 10f), palette.dark, palette.photo).ink } }
 
     val options = when (tab) {
@@ -109,24 +107,18 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             Option(face.says, face == choices.face, choose = { choices.face = face }) { layout(face, cut, now, context, palette.text) }
         }
         Tab.Letters -> Type.entries.map { type ->
-            Option(type.says, type == choices.type && choices.seconds != Seconds.Weight || type == Type.Hairline && choices.seconds == Seconds.Weight, choose = {
-                choices.type = type
-                if (choices.seconds == Seconds.Weight) choices.seconds = Seconds.None
-            }) {}
+            Option(type.says, type == choices.type, choose = { choices.type = type }) { if (choices.face.round) round(choices.face, type, now, palette.text) }
         }
         Tab.Filling -> {
-            val why = depth.why
-            val behind = Option("Behind the subject", choices.behind && why == null, why == null, {
-                if (why == null) choices.behind = !choices.behind else tell(why)
+            val behind = Option("Behind the subject", choices.behind && depth.why == null, depth.why, {
+                choices.behind = !choices.behind || depth.why != null
+                asked = choices.behind && depth.why == null
             }) { behind(digit, palette) }
             listOf(behind) + Fill.entries.map { fill ->
-                val able = fill != Fill.Window || picture?.sharp != null && choices.tint != Tint.Block
-                Option(fill.says, fill == choices.fill, able, {
-                    if (able) choices.fill = fill else tell((if (picture?.sharp == null) Depth.NoPhoto else Depth.Unseen).why!!)
-                }) { filled(digit, fill, palette) }
+                Option(fill.says, fill == choices.fill, Depth.NO_PHOTO.takeIf { fill == Fill.Window && picture?.sharp == null }, { choices.fill = fill }) { filled(digit, fill, palette) }
             }
         }
-        Tab.Colour -> Tint.entries.filter { second || it != Tint.Second && it != Tint.Two }.map { tint ->
+        Tab.Colour -> Tint.entries.map { tint ->
             Option(tint.says, tint == choices.tint, choose = {
                 if (tint == Tint.Hue) sliding = !sliding || choices.tint != Tint.Hue
                 choices.tint = tint
@@ -135,14 +127,10 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             }
         }
         Tab.Ticking -> Seconds.entries.map { seconds ->
-            val why = seconds.why(choices.face, cut, choices.day)
-            Option(seconds.says, seconds == choices.seconds && why == null, why == null, { if (why == null) choices.seconds = seconds else tell(why) }) {
-                ticking(seconds, digits, small, palette)
-            }
+            Option(seconds.says, seconds == choices.seconds, choose = { choices.seconds = seconds }) { ticking(seconds, digits, small, palette) }
         }
         Tab.Date -> Day.entries.map { day ->
-            val why = day.why(choices.face)
-            Option(day.says, day == choices.day && why == null, why == null, { if (why == null) choices.day = day else tell(why) }) { dated(day, palette) }
+            Option(day.says, day == choices.day, choose = { choices.day = day }) { dated(day, palette) }
         }
     }
 
@@ -158,7 +146,8 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             ) {
                 for ((i, it) in (if (slide) options.takeLast(1) else options).withIndex()) {
                     val on by animateFloatAsState(if (it.on) 1f else 0f, spring(.6f, 600f))
-                    val type = if (tab == Tab.Letters) Type.entries[i] else null
+                    val able = animateFloatAsState(if (it.why == null) 1f else .32f)
+                    val type = if (tab == Tab.Letters && !choices.face.round) Type.entries[i] else null
                     val letter by produceState<Cut?>(null, type) { value = type?.let { withContext(Dispatchers.Default) { Cut.of(context, it) } } }
                     Canvas(
                         Modifier
@@ -166,15 +155,18 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                             .graphicsLayer {
                                 val t = (come.value * (1 + i * .12f) - i * .12f).coerceAtLeast(0f)
                                 translationX = (1 - t) * 40 * dp
-                                alpha = t.coerceAtMost(1f) * if (it.able) 1f else .32f
+                                alpha = t.coerceAtMost(1f) * able.value
                             }
                             .semantics {
                                 contentDescription = it.says
                                 selected = it.on
+                                it.why?.let { why -> stateDescription = why }
                             }
                             .clickable(null, null, role = Role.RadioButton) {
-                                if (it.able) feel.press()
-                                it.choose()
+                                if (it.why == null) feel.press() else tell(it.why)
+                                // The wallpaper it still needs is chosen next.
+                                if (it.why == null || it.why == Depth.NO_PHOTO) it.choose()
+                                if (it.why == Depth.NO_PHOTO) wallpaper()
                             },
                     ) {
                         drawContext.transform.translate(0f, 1.5f * density)
@@ -197,16 +189,16 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
     // What there is to change. They come up as the dock's own icons go down.
     Tab.entries.forEachIndexed { i, it ->
         val on by animateFloatAsState(if (it == tab) 1f else 0f, spring(.6f, 600f))
-        val able = it != Tab.Letters || choices.face.written
         val measurer = rememberTextMeasurer()
-        val letters = remember { measurer.measure("Aa", TextStyle(fontFamily = Body.fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)) }
+        // It is an icon, and no bigger than the others when letters are.
+        val size = with(LocalDensity.current) { 19.dp.toSp() }
+        val letters = remember(size) { measurer.measure("Aa", TextStyle(fontFamily = Body.fontFamily, fontWeight = FontWeight.SemiBold, fontSize = size)) }
         Place(i, it.says, stage, Modifier.semantics { selected = it == tab }, {
-            if (!able) return@Place tell("This clock has no digits")
             feel.press()
             sliding = false
             tab = it
         }) {
-            val colour = lerp(palette.quiet, palette.ink, on.coerceIn(0f, 1f)).let { c -> if (able) c else c.copy(alpha = .2f) }
+            val colour = lerp(palette.quiet, palette.ink, on.coerceIn(0f, 1f))
             scale(1 + .12f * on) {
                 when (it) {
                     Tab.Layout -> clock(colour)
@@ -224,7 +216,6 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         wallpaper()
     }) { landscape(palette.quiet) }
     Finish(stage, palette)
-    Told(told.first, told.second, stage)
 }
 
 /** The upper floor of the dock, with what there is to choose from. */
@@ -263,15 +254,6 @@ const val CELL = 54
 /** The last place along the dock while something is being changed, which puts it all away. */
 const val PLACES = 7
 fun Stage.place(i: Int) = lerp(slot(0), slot(TOP), i / PLACES.toFloat())
-
-/** Settings made the way they would be with another tint, to show what it would look like. */
-private class Tinted(val tint: Tint, val hue: Float, val bare: Boolean)
-private fun Choices.copyOf(tint: Tint) = Tinted(tint, hue, tint == Tint.Block)
-private fun colours(picture: Picture?, night: Boolean, with: Tinted, context: android.content.Context): Palette {
-    val first = picture?.accent ?: Color(context.getColor(android.R.color.system_accent1_500))
-    val second = if (picture == null) Color(context.getColor(android.R.color.system_accent3_500)) else picture.second
-    return colours(first, second, picture, night, with.tint, with.hue, with.bare).home
-}
 
 /** What is chosen stands out from glass, in light and in dark. */
 private val Palette.chosen get() = lerp(if (dark) Color(0xFF333338) else Color.White, ink, if (dark) .3f else .26f)
@@ -386,19 +368,26 @@ private fun DrawScope.layout(face: Face, cut: Cut, now: Long, context: android.c
         return
     }
     val wide = if (face == Face.Line) 40 * density else 33 * density
-    val form = form(face, cut, if (face == Face.Words) listOf("ten", "past", "six") else context.said(now, face, true), wide, wide * 1.25f, wide / 350)
-    val seen = Rect(form.box.left, form.box.top, form.box.right, if (face == Face.Sun) 0f else form.places.maxOf { it.at.y })
+    val form = form(Wish(face, cut, cut, if (face == Face.Words) listOf("ten", "past", "six") else context.said(now, face, true)), wide, wide * 2, wide / 350)
+    val seen = form.rest.box.run { if (face == Face.Sun) copy(bottom = 0f) else this }
     val foot = Offset(center.x - seen.center.x, center.y - seen.center.y)
     val hands = Hands(now)
     val matrix = Matrix()
     val path = Path()
     clipRect(bottom = if (face == Face.Sun) foot.y else size.height) {
         for (mark in form.places) {
-            cut.lay(mark, mark.says, drawn(mark.says, hands), foot + mark.at, 1f, matrix, path)
+            cut.lay(mark, mark.says, drawn(mark.says, cut.type, hands), foot + mark.at, 1f, matrix, path)
             drawPath(path.asComposePath(), colour)
         }
     }
     if (face == Face.Sun) drawLine(colour, Offset(center.x - 17 * density, foot.y + 3.5f * density), Offset(center.x + 17 * density, foot.y + 3.5f * density), 2.4f * density, StrokeCap.Round)
+}
+
+/** What a typeface makes of the dial or the sun, small. */
+private fun DrawScope.round(face: Face, type: Type, now: Long, colour: Color) {
+    val path = Path()
+    drawn(if (face == Face.Sun) SUN else DIAL, type, Hands(now))!!.transform(Matrix().apply { setScale(32 * density, 32 * density); postTranslate(center.x, center.y + 16 * density) }, path)
+    drawPath(path.asComposePath(), colour)
 }
 
 private fun DrawScope.filled(digit: Glyph, fill: Fill, palette: Palette) {
@@ -497,7 +486,7 @@ private fun DrawScope.ticking(seconds: Seconds, cut: Cut, small: Cut, palette: P
         }
         Seconds.Perched -> {
             put(seven, tall * .86f, palette.text, at = center + Offset(-2 * dp, 4.5f * dp))
-            count(cut, 38, center + Offset(15 * dp, -9 * dp), 10.5f * dp, palette.ink, 1f)
+            count(cut, 38, center + Offset(9 * dp, -9 * dp), 10.5f * dp, palette.ink)
         }
         Seconds.Rise -> risen()
         Seconds.Weight -> {

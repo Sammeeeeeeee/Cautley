@@ -148,12 +148,12 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** How big what stands in the dock at [i] still is, while it makes way for changing the clock. */
     fun aside(i: Int) = 1 - smooth(i * .06f, .45f + i * .06f, motion.look)
 
-    /** The clock as it is set now. */
-    var face by mutableStateOf(Face.Stacked)
-    var form by mutableStateOf(Form(emptyList(), 0f, 0f))
-    /** How many strips of numbers or days go with it, and how much of the line above it is taken. */
-    var strips by mutableIntStateOf(0)
-    var beside by mutableFloatStateOf(0f)
+    /** The clock as it is set now, and what goes with its figures, on the way there. */
+    var form by mutableStateOf(Form())
+    var rest = { Rest() }
+    /** How high the words that go with it are, and how much of the top of the screen others need. */
+    val text = with(density) { 11.sp.toPx() }
+    var asking by mutableFloatStateOf(0f)
     /** 1 when it stands on the dock and moves with it, 0 when it is up in the corner. */
     var stands: () -> Float = { 1f }
 

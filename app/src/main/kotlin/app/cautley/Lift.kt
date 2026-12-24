@@ -1,38 +1,57 @@
 package app.cautley
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 
-/** An icon held long enough jumps off its place, and stays up until it is let go. */
+/** An icon held long enough jumps off its place, and wobbles there until it is let go. */
 class Lift(private val scope: CoroutineScope) {
     var app by mutableStateOf<App?>(null)
         private set
     private val up = Animatable(0f)
+    /** How far it leans to each side, in degrees, and how much of the way there and back is behind it. */
     private val lean = Animatable(0f)
+    private val swing = Animatable(0f)
+    private var swinging: Job? = null
 
     fun size(app: App) = if (app.id == this.app?.id) 1 + .2f * up.value else 1f
     /** How far above its place, as a part of its size. */
     fun hop(app: App) = if (app.id == this.app?.id) .12f * up.value else 0f
     /** In degrees. */
-    fun turn(app: App) = if (app.id == this.app?.id) lean.value else 0f
+    fun turn(app: App) = if (app.id == this.app?.id) lean.value * sin(swing.value * 2 * PI.toFloat()) else 0f
 
     fun pop(app: App) {
         this.app = app
         // From a little below its place, where the finger pressed it.
         scope.launch { up.snapTo(-.5f); up.animateTo(1f, spring(.3f, 520f), 9f) }
-        scope.launch { lean.animateTo(0f, spring(.16f, 900f), 190f) }
+        scope.launch { lean.snapTo(6.5f); lean.animateTo(2.4f, tween(700)) }
+        swinging?.cancel()
+        swinging = scope.launch {
+            swing.snapTo(0f)
+            swing.animateTo(1f, infiniteRepeatable(tween(230, easing = LinearEasing)))
+            // It only ends on a phone that wants nothing to move.
+            swing.snapTo(0f)
+        }
     }
 
     fun let() {
         val app = app ?: return
+        scope.launch { lean.animateTo(0f, spring(1f, 300f)) }
         scope.launch {
             up.animateTo(0f, spring(.42f, 480f))
-            if (this@Lift.app === app) this@Lift.app = null
+            if (this@Lift.app !== app) return@launch
+            this@Lift.app = null
+            swinging?.cancel()
         }
     }
 }

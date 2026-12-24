@@ -6,7 +6,7 @@ plugins {
 }
 
 /** The only number to change for a new release. */
-val appVersion = "0.4"
+val appVersion = "0.5"
 
 val signing = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
@@ -43,6 +43,11 @@ android {
 
     buildFeatures { compose = true }
 
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4) }
+    }
+
     packaging.resources.excludes += setOf("META-INF/androidx/**", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
 }
 
@@ -50,6 +55,8 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.1")
-    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

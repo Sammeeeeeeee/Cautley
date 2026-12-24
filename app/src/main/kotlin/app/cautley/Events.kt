@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,11 +29,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class Event(val id: Long, val title: String, val begin: Long, val end: Long)
 
@@ -81,9 +85,9 @@ private fun Context.nextEvents(now: Long): List<Event> = runCatching {
     }
 }.getOrNull().orEmpty()
 
-/** One small line standing on the clock: the next alarm, and the next things in the calendar. */
+/** One small line that goes with the clock: the date, the next alarm, and the next things in the calendar. */
 @Composable
-fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Palette) {
+fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -> Palette) {
     val context = LocalContext.current
     var events by remember { mutableStateOf(emptyList<Event>()) }
     var alarm by remember { mutableStateOf<AlarmManager.AlarmClockInfo?>(null) }
@@ -93,24 +97,26 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Pale
     }
     val date = if (choices.day == Day.Line) context.date(now, "EEEdMMM") else null
     if (events.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return
-    val style = Label.copy(color = palette.text)
+    val halo by remember { derivedStateOf { palette().halo } }
+    val plain = Label.copy(shadow = Shadow(halo, blurRadius = HALO * stage.dp))
+    val strong = plain.copy(fontWeight = FontWeight.SemiBold)
+    fun Modifier.leads(to: Intent) = clickable(null, null) { context.go(to) }.padding(vertical = 8.dp)
     Layout(
         {
             date?.let {
-                BasicText(
-                    it, Modifier.clickable(null, null) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }.padding(vertical = 8.dp),
-                    style.copy(fontWeight = FontWeight.SemiBold), softWrap = false, maxLines = 1,
-                )
+                BasicText(it, Modifier.leads(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)), strong, softWrap = false, maxLines = 1, color = { palette().text })
             }
             alarm?.let {
                 val time = context.at(it.triggerTime)
                 Row(
-                    Modifier.semantics { contentDescription = "Alarm" }
-                        .clickable(null, null) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }.padding(vertical = 8.dp),
+                    Modifier.semantics { contentDescription = "Alarm" }.leads(Intent(AlarmClock.ACTION_SHOW_ALARMS)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Canvas(Modifier.size(15.dp)) { bell(palette.text) }
-                    BasicText(time, Modifier.padding(start = 6.dp), style.copy(fontWeight = FontWeight.SemiBold), softWrap = false, maxLines = 1)
+                    Canvas(Modifier.size(15.dp)) {
+                        bell(halo.copy(alpha = .3f), 3 * density)
+                        bell(palette().text)
+                    }
+                    BasicText(time, Modifier.padding(start = 6.dp), strong, softWrap = false, maxLines = 1, color = { palette().text })
                 }
             }
             events.forEachIndexed { i, event ->
@@ -119,44 +125,45 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: Pale
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(context.at(event.begin)) }
                         append("  ${event.title}")
                     },
-                    Modifier
-                        .clickable(null, null) {
-                            context.go(
-                                Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
-                                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
-                                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),
-                            )
-                        }
-                        .padding(vertical = 8.dp),
-                    if (i == 0) style else style.copy(color = palette.quiet),
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false,
-                    maxLines = 1,
+                    Modifier.leads(
+                        Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event.id))
+                            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.begin)
+                            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.end),
+                    ),
+                    plain, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, color = { palette().run { if (i == 0) text else quiet } },
                 )
             }
         },
         Modifier.graphicsLayer { stage.withClock(this) },
     ) { parts, room ->
+        val rest = stage.rest()
+        val words = Rect(stage.spot(rest.words.topLeft), stage.spot(rest.words.bottomRight))
         val gap = (16 * stage.dp).toInt()
-        val along = if (stage.face.tall) stage.clock else Rect(MARGIN * stage.dp, 0f, stage.size.width - MARGIN * stage.dp, 0f)
-        var x = along.left.toInt()
-        val end = (along.right - stage.beside).toInt()
+        val piled = stage.form.rest.piled == 1f
+        var x = 0
         // Each takes what it needs. One that would be cut to nothing waits its turn.
-        val placed = parts.mapIndexedNotNull { i, part ->
-            if (i > 0 && end - x < 120 * stage.dp) return@mapIndexedNotNull null
-            val it = part.measure(Constraints(maxWidth = (end - x).coerceAtLeast(0)))
+        val placed = (if (piled) parts.take(3) else parts).mapIndexedNotNull { i, part ->
+            val left = words.width.toInt() - if (piled) 0 else x
+            if (!piled && i > 0 && left < 10.9f * stage.text) return@mapIndexedNotNull null
+            val it = part.measure(Constraints(maxWidth = left.coerceAtLeast(0)))
             (it to x).also { _ -> x += it.width + gap }
         }
-        layout(room.maxWidth, placed.maxOfOrNull { it.first.height } ?: 0) {
-            val under = stage.face == Face.Corner
-            placed.forEach { (it, x) -> it.place(x, (if (under) stage.clock.bottom + 8 * stage.dp else stage.perch - it.height).toInt()) }
+        // The whole screen, for a layer lets nothing be seen outside it that has to be cut off.
+        layout(room.maxWidth, room.maxHeight) {
+            val long = placed.maxOfOrNull { (it, x) -> x + it.width } ?: 0
+            val middle = (stage.spot(Offset(rest.middle, 0f)).x - long / 2).coerceIn(words.left, maxOf(words.left, words.right - long))
+            val from = lerp(words.left, middle, rest.round)
+            placed.forEachIndexed { i, (it, x) ->
+                val up = (placed.lastIndex - i) * 2.2f * stage.text * rest.piled
+                it.place((from + x * (1 - rest.piled)).roundToInt(), (words.top - it[FirstBaseline] - up).roundToInt())
+            }
         }
     }
 }
 
-private fun DrawScope.bell(colour: Color) {
+private fun DrawScope.bell(colour: Color, more: Float = 0f) {
     val wide = size.width
-    val line = wide * .1f
+    val line = wide * .1f + more
     fun at(x: Float, y: Float) = Offset(x * wide, y * wide)
     drawCircle(colour, wide * .36f, at(.5f, .55f), style = Stroke(line))
     drawPath(Path().apply { moveTo(wide * .5f, wide * .36f); lineTo(wide * .5f, wide * .56f); lineTo(wide * .62f, wide * .64f) }, colour, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))

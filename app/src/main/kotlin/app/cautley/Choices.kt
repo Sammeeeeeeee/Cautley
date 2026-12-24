@@ -20,6 +20,7 @@ class Choices(context: Context) {
     var music by flag("music")
     var counts by flag("counts")
     var lock by flag("lock")
+    var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)
     var fill by pick("fill", Fill.entries)

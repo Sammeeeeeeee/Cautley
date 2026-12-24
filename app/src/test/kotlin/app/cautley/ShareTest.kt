@@ -1,0 +1,70 @@
+package app.cautley
+
+import android.app.Application
+import android.app.WallpaperManager
+import android.graphics.Rect
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowWallpaperManager
+import java.io.InputStream
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+
+/** The phone gets the same wallpaper as the launcher, and one chosen on the phone afterwards takes the place of ours. */
+@RunWith(RobolectricTestRunner::class)
+@Config(shadows = [ShareTest.Phone::class])
+class ShareTest {
+    /** Like Android, it gives a wallpaper its number at once, and says which only when all of it is written. */
+    @Implements(WallpaperManager::class)
+    class Phone : ShadowWallpaperManager() {
+        @Implementation
+        override fun getWallpaperId(which: Int) = number
+
+        @Implementation
+        override fun setStream(photo: InputStream, seen: Rect?, backup: Boolean, which: Int): Int {
+            val mine = ++number
+            begun.release()
+            written.tryAcquire(10, TimeUnit.SECONDS)
+            return mine
+        }
+    }
+
+    private val pictures = Pictures(ApplicationProvider.getApplicationContext<Application>())
+    private suspend fun hang(wall: Wall) = pictures.choose(wall, false, 360, 780)
+    private suspend fun hangs(wall: Wall?) {
+        pictures.look(false)
+        assertEquals(wall, pictures.wall(false))
+    }
+
+    @Test
+    fun `whoever comes back before the phone is done finds their wallpaper`() = runBlocking {
+        ShadowEnvironment.addExternalDir("sdcard")
+        for (wall in listOf(Wall.Moon, Wall.Horse)) {
+            hang(wall)
+            val sharing = async(Dispatchers.IO) { pictures.share(false) }
+            begun.acquire()
+            hangs(wall)
+            written.release()
+            sharing.await()
+            hangs(wall)
+        }
+        number++
+        hangs(null)
+    }
+
+    private companion object {
+        @Volatile var number = 7
+        val begun = Semaphore(0)
+        val written = Semaphore(0)
+    }
+}

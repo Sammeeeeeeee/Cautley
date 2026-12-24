@@ -153,7 +153,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val page = colours.page
     val now = visit.now
     val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
-    val clockPalette = turning(palette)
+    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -163,6 +163,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
     val behind = rememberGraphicsLayer()
+    val home = rememberGraphicsLayer()
     val stretch = remember { Stretch() }
     val list = rememberLazyListState()
     val query = rememberTextFieldState()
@@ -183,6 +184,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val carry = remember(stage) { Carry(scope, stage, apps, lift, feel) }
     var held by remember { mutableStateOf<Held?>(null) }
     var chosen by remember { mutableStateOf(Page()) }
+    val away by remember { derivedStateOf { !chosen.sheet && motion.settings >= .001f } }
     var opening by remember { mutableStateOf<Opening?>(null) }
     val grown = remember { Animatable(0f) }
     val ids = choices.widgets.keys.toList()
@@ -203,6 +205,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
+        stage.asking = if (visit.isHome && apps.usageAllowed) 0f else 42 * stage.dp
         stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
@@ -241,14 +244,23 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val top = rememberTop(apps.dock, pressed, taps, stage)
 
-    val depth = depth(now, choices, picture, stage)
+    /** The last thing said over the dock, and how many there have been. */
+    var told by remember { mutableStateOf("" to 0) }
+    fun tell(what: String) {
+        feel.turn(false)
+        told = what to told.second + 1
+    }
+    val change = change(picture)
+    val depth = depth(choices, picture, stage)
     LaunchedEffect(picture, choices.behind || motion.lookOpen, visit.arrivals) {
         if (choices.behind || motion.lookOpen) pictures.seek(night)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }
     var forNight by rememberSaveable { mutableStateOf(false) }
-    val own = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) scope.launch { pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt()) } }
+    val own = rememberLauncherForActivityResult(PickVisualMedia()) {
+        if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
+    }
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -378,12 +390,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(music.headphones) {
         if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
     }
-    val dark = if (motion.listOpen || motion.lettersOpen || motion.settingsOpen) page.dark else palette.dark
-    LaunchedEffect(dark) {
+    val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen
+    val above = if (paged) page.dark else colours.high.dark
+    val below = if (paged) page.dark else palette.dark
+    LaunchedEffect(above, below) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            isAppearanceLightStatusBars = !above
+            isAppearanceLightNavigationBars = !below
         }
     }
     SideEffect {
@@ -475,7 +489,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val pull = remember(stage) { Pull(stage, stretch) { keyboard?.hide() } }
     val lock = {
         feel.press()
-        if (!Lock.now()) motion.moveSettings(true)
+        if (!Lock.now()) {
+            chosen = Page(room = Room.Access)
+            motion.moveSettings(true)
+        }
     }
 
     /** Only asked for while something moves. At rest the screen may slow down as it likes. */
@@ -573,82 +590,88 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 }
             },
     ) {
-        Box(
-            Modifier.fillMaxSize().seen(behind),
-        ) {
-            Backdrop(picture, clockPalette, bare::value, stage, page)
-            Clock(now, stage, clockPalette, picture, depth, choices)
-            Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
-                TopApps(top, false, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
-            }
-            // Above the list, which would otherwise take every touch while it is closed.
-            if (!motion.listOpen) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .combinedClickable(
-                            null,
-                            indication = null,
-                            onLongClickLabel = "Settings",
-                            onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
-                            onDoubleClick = lock.takeIf { choices.lock },
-                            onClick = motion::hideLetters,
-                        )
-                        .semantics {
-                            customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
-                        },
-                )
-                ClockTarget(now, stage, lock.takeIf { choices.lock }) {
-                    feel.lift()
-                    motion.moveLook(true)
+        Box(Modifier.fillMaxSize().modelled(home) { away }) {
+            Box(
+                Modifier.fillMaxSize().seen(behind),
+            ) {
+                Backdrop(picture, change, clockPalette, bare::value, stage, page)
+                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices)
+                Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
+                    AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
+                    TopApps(top, false, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
                 }
-                Ask(apps, visit.isHome, stage, palette)
+                // Above the list, which would otherwise take every touch while it is closed.
+                if (!motion.listOpen) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .combinedClickable(
+                                null,
+                                indication = null,
+                                onLongClickLabel = "Settings",
+                                onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
+                                onDoubleClick = lock.takeIf { choices.lock },
+                                onClick = motion::hideLetters,
+                            )
+                            .semantics {
+                                customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
+                            },
+                    )
+                    ClockTarget(now, stage, lock.takeIf { choices.lock }) {
+                        feel.lift()
+                        motion.moveLook(true)
+                    }
+                    Ask(apps, visit.isHome, stage, colours.high)
+                }
+                Events(now, visit.arrivals, choices, stage, clockPalette)
+                LetterApps(groups, stage, page, taps)
+                if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
             }
-            Events(now, visit.arrivals, choices, stage, palette)
-            LetterApps(groups, stage, page, taps)
-            if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
-        }
-        Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
-        TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
-        Letters(stage, page)
-        if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
-        Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null) {
-            found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
-        }
-        SearchTarget(stage, feel)
-        if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
-        Floor(
-            pager, music, widgets, ids, stage, palette,
-            open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
-            add = { chosen = Page(widgets = true); motion.moveSettings(true) },
-            closed = { dismissed = music.playing },
-        )
-        val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
-        val hung = hanging
-        if (changing && hung != null) Walls(
-            hung, choices, pictures, stage, palette, night,
-            choose = {
-                painting?.cancel()
-                painting = scope.launch { pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt()) }
-            },
-            own = {
-                forNight = hung
-                own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-            },
-        ) { hanging = null }
-        else if (changing) Editor(now, choices, picture, depth, stage, palette, night) { hanging = system && pictures.night != null }
-        if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
-            Modifier
-                .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
-                .size(Dp(stage.touch / stage.dp))
-                .semantics { contentDescription = "Widgets"; selected = motion.cardOpen }
-                .clickable(null, null) {
-                    feel.press()
-                    motion.moveCard(!motion.cardOpen)
-                    dismissed = !motion.cardOpen && music.playing
+            Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
+            TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
+            Letters(stage, page)
+            if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
+            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null) {
+                found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
+            }
+            SearchTarget(stage, feel)
+            if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
+            Floor(
+                pager, music, widgets, ids, stage, palette,
+                open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
+                add = { chosen = Page(widgets = true); motion.moveSettings(true) },
+                closed = { dismissed = music.playing },
+            )
+            val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
+            val hung = hanging
+            if (changing && hung != null) Walls(
+                hung, pictures, stage, palette, night, ::tell,
+                choose = {
+                    painting?.cancel()
+                    painting = scope.launch {
+                        if (!pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt())) tell("This wallpaper can’t be opened")
+                        else if (it.kind == Style.Subjects) choices.behind = true
+                    }
                 },
-        )
+                own = {
+                    forNight = hung
+                    own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                },
+            ) { hanging = null }
+            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }
+            Told(told.first, told.second, stage)
+            if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
+                Modifier
+                    .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
+                    .size(Dp(stage.touch / stage.dp))
+                    .semantics { contentDescription = "Widgets"; selected = motion.cardOpen }
+                    .clickable(null, null) {
+                        feel.press()
+                        motion.moveCard(!motion.cardOpen)
+                        dismissed = !motion.cardOpen && music.playing
+                    },
+            )
+        }
         Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
             motion.moveMenu(false)
             if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
@@ -656,7 +679,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(now, apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, {
             hanging = it
             motion.moveSettings(false)
             motion.moveLook(true)
@@ -812,7 +835,7 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
     BasicText(
         text,
         Modifier
-            .graphicsLayer { translationY = stage.statusBar + 28 * stage.dp - stage.motion.open * stage.travel }
+            .graphicsLayer { translationY = stage.statusBar - stage.motion.open * stage.travel }
             .clickable(null, null) {
                 if (!isHome) role.launch(context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME))
                 else if (!context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, "package:${context.packageName}".toUri())))

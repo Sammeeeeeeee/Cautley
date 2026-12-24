@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,7 +12,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -37,6 +39,8 @@ data class Palette(
 ) {
     val quiet get() = text.copy(alpha = .6f)
     val faint get() = text.copy(alpha = .16f)
+    /** What small words need round them to be read, whatever they stand on. */
+    val halo get() = (if (!photo) ground else if (dark) Color.Black else Color.White).copy(alpha = .75f)
 
     fun towards(other: Palette, t: Float) = when {
         t <= 0f || this == other -> this
@@ -63,8 +67,8 @@ fun turning(palette: Palette): () -> Palette {
     return { ends[0].towards(ends[1], turn.value) }
 }
 
-/** What stands on the wallpaper has to be clear of it. Everything on a page is as light or dark as the phone. */
-class Colours(val home: Palette, val page: Palette) {
+/** What stands on the wallpaper has to be clear of it, which [high] up may take other colours than below. Everything on a page is as light or dark as the phone. */
+class Colours(val home: Palette, val high: Palette, val page: Palette) {
     fun at(paged: Float) = home.towards(page, paged)
 }
 
@@ -72,57 +76,81 @@ class Colours(val home: Palette, val page: Palette) {
 @Composable
 fun colours(picture: Picture?, choices: Choices): Colours {
     val night = isSystemInDarkTheme()
-    val first = picture?.accent ?: colorResource(android.R.color.system_accent1_500)
-    val second = if (picture == null) colorResource(android.R.color.system_accent3_500) else picture.second
-    val tint = choices.tint
-    val hue = choices.hue
-    val bare = choices.bare(picture)
-    return remember(picture, first, second, night, tint, hue, bare) { colours(first, second, picture, night, tint, hue, bare) }
+    val context = LocalContext.current
+    // The phone's own colours change with its settings.
+    return remember(picture, night, choices.tint, choices.fill, choices.hue, choices.face, LocalConfiguration.current) { choices.colours(context, picture, night, choices.tint) }
 }
 
-/** Whether the wallpaper makes way for plain ground. */
-fun Choices.bare(picture: Picture?) = tint == Tint.Block || fill == Fill.Window && picture?.sharp != null
+/** Whether the wallpaper is only seen through the clock. */
+fun Choices.window(picture: Picture?) = fill == Fill.Window && picture?.sharp != null
 
-fun colours(first: Color, second: Color?, picture: Picture?, night: Boolean, tint: Tint, hue: Float, bare: Boolean): Colours {
+/** Whether it makes way for plain ground. */
+fun Choices.bare(picture: Picture?) = tint == Tint.Block || window(picture)
+
+/** What everything would look like with this [tint]. */
+fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: Tint): Colours {
+    val first = picture?.accent ?: Color(context.getColor(android.R.color.system_accent1_500))
+    val second = picture?.second ?: second(first, listOf(Color(context.getColor(android.R.color.system_accent3_500))), night, photo = false)
     val base = when (tint) {
-        Tint.Second -> second ?: first
+        Tint.Second -> second
         Tint.Hue -> oklch(.6f, .15f, hue)
         Tint.Plain -> Color.Gray
         else -> first
     }
-    val page = palette(base, night)
-    fun home(of: Color) = if (picture == null || bare) palette(of, night) else palette(of, picture.dark, photo = true)
-    val home = if (tint == Tint.Block) block(base, night) else home(base)
     val inks = when (tint) {
-        Tint.Two -> second?.let { listOf(home.ink, home.ink, home(it).ink, home(it).ink) }
-        Tint.Four -> FOUR.map { home(oklch(.6f, .15f, it)).ink }
-        else -> null
+        Tint.Two -> listOf(first, first, second, second)
+        Tint.Four -> FOUR
+        else -> emptyList()
     }
-    return Colours(home.copy(inks = inks ?: emptyList()), page)
+    val through = window(picture)
+    // What is seen through the clock has to stand out from the ground around it.
+    val ground = if (through) !(if (face == Face.Corner) picture!!.high else picture!!.dark) else night
+    fun on(dark: Boolean): Palette {
+        fun of(colour: Color) = when {
+            tint == Tint.Block -> block(colour, ground, night)
+            through -> paper(colour, ground, night)
+            else -> palette(colour, dark, photo = picture != null)
+        }
+        return of(base).copy(inks = inks.map { of(it).ink })
+    }
+    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night))
 }
 
-private val FOUR = listOf(263f, 330f, 20f, 200f)
+private val FOUR = listOf(263f, 330f, 20f, 200f).map { oklch(.6f, .15f, it) }
 
-/** Coloured ground with ink of the same colour. Deep orange is brown, so in the dark warm ground is red. */
-private fun block(accent: Color, dark: Boolean): Palette {
+/** A breath of the colour round a photo. */
+private fun paper(accent: Color, dark: Boolean, night: Boolean): Palette {
     val lab = Lab(accent.toArgb())
-    val most = if (lab.chroma > .02f) 1f else 0f
-    val hue = if (dark && lab.hue in 20f..95f) 22f else clean(lab.hue)
+    val most = lab.strength
+    val hue = warm(lab.hue, dark)
+    return if (dark) Palette(vivid(.25f, hue, .06f * most), vivid(.86f, hue, .1f * most), vivid(.96f, hue, .02f * most), true)
+    else Palette(vivid(if (night) .74f else .93f, hue, .05f * most), vivid(.38f, deep(hue), .19f * most), vivid(.22f, hue, .05f * most), false)
+}
+
+/** Deep orange is brown, so in the dark warm ground is red. */
+private fun warm(hue: Float, dark: Boolean) = if (dark && hue in 20f..95f) 22f else clean(hue)
+
+/** Coloured ground with ink of the same colour. */
+private fun block(accent: Color, dark: Boolean, night: Boolean): Palette {
+    val lab = Lab(accent.toArgb())
+    val most = lab.strength
+    val hue = warm(lab.hue, dark)
     return if (dark) Palette(vivid(.5f, hue, .2f * most), vivid(.9f, hue, .07f * most), vivid(.97f, hue, .02f * most), true)
-    else Palette(vivid(.82f, hue, .12f * most), vivid(.36f, deep(hue), .18f * most), vivid(.22f, hue, .05f * most), false)
+    else Palette(vivid(if (night) .74f else .82f, hue, .12f * most), vivid(.36f, deep(hue), .18f * most), vivid(.22f, hue, .05f * most), false)
 }
 
 fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
-    val lab = accent.convert(ColorSpaces.Oklab)
-    val colourful = hypot(lab.green, lab.blue) > .02f
-    val hue = clean(hue(lab.green, lab.blue))
+    val lab = Lab(accent.toArgb())
+    val strength = lab.strength
+    val colourful = strength > 0
+    val hue = clean(lab.hue)
     // Warm colours only stay clean if they are bright and their greys are plain. Teals need a little light too.
     val warmth = (1 - abs(hue - 38) / 40).coerceAtLeast(0f)
     val coolness = (1 - abs(hue - 185) / 50).coerceAtLeast(0f)
     val ink = when {
         // Over a photo the clock has to stand clear of any colour behind it.
-        photo && dark -> if (colourful) vivid(.86f, hue, .1f) else Color(0xFFF2F2F4)
-        photo -> if (colourful) vivid(.36f, deep(hue), .19f) else Color(0xFF151517)
+        photo && dark -> lerp(Color(0xFFF2F2F4), vivid(.86f, hue, .1f), strength)
+        photo -> lerp(Color(0xFF151517), vivid(.36f, deep(hue), .19f), strength)
         colourful -> vivid(if (dark) .68f + warmth * .04f else .52f + warmth * .15f + coolness * .08f, hue)
         dark -> Color(0xFFE8E8EA)
         else -> Color(0xFF151517)
@@ -132,14 +160,22 @@ fun palette(accent: Color, dark: Boolean, photo: Boolean = false): Palette {
     else Palette(grey(.968f, .006f), ink, grey(.2f, .04f), false, photo)
 }
 
-/** Between orange and green every deep colour is some kind of brown, so step round them. */
 /** Orange this deep is brown. Crimson is not. */
 private fun deep(hue: Float) = if (hue in 15f..95f) 15f else hue
 
+/** Between orange and green every deep colour is some kind of brown, so step round them. */
 private fun clean(hue: Float) = when (hue) {
     in 38f..95f -> 38f
     in 95f..145f -> 145f
     else -> hue
+}
+
+/** The first of [others] that can still be told from [first] once it is as light or [dark] as the clock, or else the colour opposite it. */
+fun second(first: Color, others: List<Color>, vararg dark: Boolean, photo: Boolean = true): Color {
+    fun seen(colour: Color) = dark.map { Lab(palette(colour, it, photo).ink.toArgb()) }
+    val mine = seen(first)
+    return others.find { other -> Lab(other.toArgb()).strength > .5f && seen(other).zip(mine).all { (a, b) -> a.far(b) > .11f } }
+        ?: Lab(first.toArgb()).run { oklch(.6f, .15f, if (strength < .5f) 25f else (hue + 180) % 360) }
 }
 
 /** The strongest colour of this lightness and hue that a screen can show, up to a limit. */
@@ -169,6 +205,9 @@ class Lab(argb: Int) {
     val b = lab.blue
     val chroma = hypot(a, b)
     val hue get() = hue(a, b)
+    /** From grey to a colour worth the name. */
+    val strength get() = smooth(.02f, .06f, chroma)
+    fun far(other: Lab) = hypot(hypot(a - other.a, b - other.b), lab.red - other.lab.red)
 }
 
 fun hue(a: Float, b: Float) = (atan2(b, a) * 180 / PI.toFloat() + 360) % 360
@@ -218,6 +257,8 @@ class Glyphs(private val measurer: TextMeasurer, private val style: TextStyle) {
 /** Everything on the ground starts this far in. Glass reaches out to [SIDE]. */
 const val MARGIN = 24
 const val SIDE = 16
+/** How far the halo of small words on a photo reaches. */
+const val HALO = 5
 /** An app, wherever it stands in a list, and the space from there to its name. */
 const val ICON = 48
 const val GAP = 16
