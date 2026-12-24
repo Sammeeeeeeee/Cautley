@@ -11,6 +11,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Environment
+import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas as Drawing
@@ -398,6 +399,9 @@ class Pictures(private val context: Context) {
         return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small), dark, high), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
+
+/** How wide and how tall a wallpaper has to be here, held upright. */
+fun Context.screen() = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.run { minOf(width(), height()) to maxOf(width(), height()) }
 
 /** The picture in [file], at one [part] of its size. Whoever made it, one that is much too big for any screen is not opened. */
 fun opened(file: File, part: Int = 1): Bitmap? {
