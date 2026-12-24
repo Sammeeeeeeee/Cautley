@@ -34,7 +34,7 @@ fun Modifier.seen(layer: GraphicsLayer) = graphicsLayer().drawWithContent {
  */
 @Composable
 fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) {
-    val shader = remember { RuntimeShader(GLASS) }
+    val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + GLASS) }
     val dock = rememberGraphicsLayer()
     val menu = rememberGraphicsLayer()
     val letters = rememberGraphicsLayer()
@@ -94,6 +94,10 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (list.dark) 1f else 0f, stage.paged) })
     setColorUniform("tint", palette.ink.toArgb())
 }
+
+/** How many times it looks at what is behind each pixel, and whether three times as often near an edge, where it splits the colours. */
+private const val LAVISH = "const int LOOKS = 32; const bool SPLITS = true;"
+private const val THRIFTY = "const int LOOKS = 16; const bool SPLITS = false;"
 
 private const val GLASS = """
 uniform shader content;
@@ -166,14 +170,14 @@ half4 main(float2 p) {
         // A different turn for every pixel hides the pattern of the samples, like ground glass.
         float turn = 6.2832 * fract(52.983 * fract(dot(p, float2(0.06711, 0.00584))));
         float2 way = float2(cos(turn), sin(turn));
-        for (int i = 0; i < 32; i++) {
-            float far = (float(i) + 0.5) / 32.0;
+        for (int i = 0; i < LOOKS; i++) {
+            float far = (float(i) + 0.5) / float(LOOKS);
             float2 u = q + way * sqrt(far) * spread;
             // On by the golden angle, without asking for a sine every time.
             way = float2(-0.7373667 * way.x - 0.6754927 * way.y, 0.6754927 * way.x - 0.7373667 * way.y);
             float weight = exp(-2.0 * far);
             half4 seen = at(u);
-            if (pull > 0.03) {
+            if (SPLITS && pull > 0.03) {
                 seen.r = at(u - split).r;
                 seen.b = at(u + split).b;
             }

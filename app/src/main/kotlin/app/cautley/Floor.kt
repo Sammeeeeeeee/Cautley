@@ -349,12 +349,12 @@ private fun Press(name: String, wide: Dp, act: () -> Unit, draw: DrawScope.() ->
     )
 }
 
-/** The part already played ripples while the music does. */
+/** The part already played ripples while the music does. To save the battery it only grows. */
 @Composable
 private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
     val height by animateFloatAsState(if (music.playing) 1f else 0f, spring(1f, 200f))
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(music.playing) {
+    LaunchedEffect(music.playing, Thrift.on) {
         // About thirty times a second, which is kinder to the battery. Out of sight there are no frames, so it waits.
         var last = 0L
         while (music.playing) {
@@ -362,7 +362,7 @@ private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
                 if (last != 0L) time += ((it - last) / 1e9f).coerceAtMost(.05f)
                 last = it
             }
-            delay(25)
+            delay(if (Thrift.on) 1000 else 25)
         }
     }
     val path = remember { Path() }

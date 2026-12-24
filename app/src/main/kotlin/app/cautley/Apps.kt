@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import android.os.UserHandle
 import android.provider.MediaStore
@@ -86,6 +87,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     private var changes = 0
     private var listed = -1
     private var profiles = emptyList<UserHandle>()
+    private var time = emptyMap<String, Long>()
+    private var timed = 0L
 
     /** Everything on the phone, by name and most used first. What is hidden is in no other list. */
     var named = emptyList<App>()
@@ -170,7 +173,7 @@ class Apps(private val context: Context, private val choices: Choices) {
             coming = withContext(Dispatchers.IO) { launcher.allPackageInstallerSessions }
                 .filter { it.isActive && it.sessionId !in over }
                 .mapNotNull { session -> session.appPackageName?.let { Notices.owner(it, session.user) to session.progress } }.toMap()
-            delay(100)
+            delay(if (Thrift.on) 2000 else 100)
         }
     }
 
@@ -182,7 +185,12 @@ class Apps(private val context: Context, private val choices: Choices) {
         listed = seen
         profiles = people
         named = found
-        val (time, allowed) = withContext(Dispatchers.IO) { time() to allowed() }
+        val allowed = withContext(Dispatchers.IO) { allowed() }
+        // An hour changes little about a fortnight.
+        if (!Thrift.on || time.isEmpty() || SystemClock.elapsedRealtime() - timed > 3_600_000) {
+            time = withContext(Dispatchers.IO) { time() }
+            timed = SystemClock.elapsedRealtime()
+        }
         ranked = found.sortedByDescending { if (it.info.user == Process.myUserHandle()) time[it.packageName] ?: 0 else 0 }
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
         opens.start(ranked.filter { (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))

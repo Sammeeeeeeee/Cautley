@@ -280,7 +280,7 @@ class Standing(held: Boolean, coming: Float?) {
         launch { paused.move(if (held) 1f else 0f) }
         if (coming != null) {
             if (ring.value == 0f) filled.snapTo(coming)
-            launch { filled.move(coming, 60f) }
+            launch { if (Thrift.on) filled.snapTo(coming) else filled.move(coming, 60f) }
             ring.move(1f)
         } else if (ring.value > 0) {
             // The last fifth is Android's own work, which it never says is done.

@@ -3,6 +3,7 @@ package app.cautley
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
@@ -14,7 +15,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** An icon held long enough jumps off its place, and wobbles there until it is let go. */
+/** An icon held long enough jumps off its place, and wobbles there until it is let go, or to save the battery only for a moment. */
 class Lift(private val scope: CoroutineScope) {
     var app by mutableStateOf<App?>(null)
         private set
@@ -34,12 +35,13 @@ class Lift(private val scope: CoroutineScope) {
         this.app = app
         // From a little below its place, where the finger pressed it.
         scope.launch { up.snapTo(-.5f); up.animateTo(1f, spring(.3f, 520f), 9f) }
-        scope.launch { lean.snapTo(6.5f); lean.animateTo(2.4f, tween(700)) }
+        scope.launch { lean.snapTo(6.5f); lean.animateTo(if (Thrift.on) 0f else 2.4f, tween(700)) }
         swinging?.cancel()
         swinging = scope.launch {
             swing.snapTo(0f)
-            swing.animateTo(1f, infiniteRepeatable(tween(230, easing = LinearEasing)))
-            // It only ends on a phone that wants nothing to move.
+            val wobble = tween<Float>(230, easing = LinearEasing)
+            // Otherwise it only ends on a phone that wants nothing to move.
+            swing.animateTo(1f, if (Thrift.on) repeatable(3, wobble) else infiniteRepeatable(wobble))
             swing.snapTo(0f)
         }
     }

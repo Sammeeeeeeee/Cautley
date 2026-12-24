@@ -125,7 +125,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val figures = remember { List(8) { Figure() } }
     val hands = remember { Hands(now) }
     val last = remember { longArrayOf(now) }
-    val lately = now - last[0] in 0..61_000
+    // To save the battery, a new minute is simply there.
+    val lately = now - last[0] in 0..if (Thrift.on) 0 else 61_000
     LaunchedEffect(now) { last[0] = now }
     LaunchedEffect(now) { hands.turn(now, lately) }
     LaunchedEffect(form) { if (form.places.isNotEmpty()) settling.become(form.rest, lately) }
@@ -142,7 +143,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val behind = List(figures.size) { animateFloatAsState(if (it in depth.behind) 1f else 0f, spring(1f, 300f)) }
     val window = choices.window(picture)
     val out = shown(depth.out)
-    val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
+    val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face) && !Thrift.on, if (Thrift.on && !seconds.read) 5 else 1)
     val week = remember(now) { Week(context, now) }
     val taped = shown(form.rest.tape != null)
     val weekly = shown(form.rest.week != null)
