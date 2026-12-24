@@ -48,13 +48,13 @@ fun Grow(opening: Opening?, grown: () -> Float, corner: Float, stage: Stage, pal
  * When a swipe closes an app, Android asks some launchers where its icon is, and shrinks the app into it.
  * The names are those of GestureNavContract in Android's own launcher.
  */
-fun answer(intent: Intent, where: (ComponentName) -> Rect?) = runCatching {
+fun answer(intent: Intent, where: (ComponentName, UserHandle) -> Rect?) = runCatching {
     val asked = intent.getBundleExtra("gesture_nav_contract_v1") ?: return@runCatching
     intent.removeExtra("gesture_nav_contract_v1")
     val app = asked.getParcelable(Intent.EXTRA_COMPONENT_NAME, ComponentName::class.java) ?: return@runCatching
-    asked.getParcelable(Intent.EXTRA_USER, UserHandle::class.java) ?: return@runCatching
+    val user = asked.getParcelable(Intent.EXTRA_USER, UserHandle::class.java) ?: return@runCatching
     val call = asked.getParcelable("android.intent.extra.REMOTE_CALLBACK", Message::class.java) ?: return@runCatching
-    val at = where(app) ?: return@runCatching
+    val at = where(app, user) ?: return@runCatching
     val reply = Message.obtain().apply {
         copyFrom(call)
         data = Bundle().apply { putParcelable("gesture_nav_contract_icon_position", RectF(at.left, at.top, at.right, at.bottom)) }

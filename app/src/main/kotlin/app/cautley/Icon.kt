@@ -55,18 +55,22 @@ data class Chosen(val pack: String, val picture: String)
 private val SIZE = max(160, (ICON * Resources.getSystem().displayMetrics.density).roundToInt())
 
 /** An app's icon in one style. A shape has colours to be drawn in; a picture is drawn as it is. */
-class Art(val image: ImageBitmap, private val style: String, private val tone: Tone, val plate: Tint) {
+class Art(val image: ImageBitmap, private val style: String, private val tone: Tone, val plate: Tint, private val work: Boolean = false) {
+    private fun one(palette: Palette) = if (work) palette.work.plate else palette.text
+    private fun own(palette: Palette) = if (work) palette.work.plate else tone.own(palette.dark)
+    private fun tile(palette: Palette) = if (work) palette.work.plate else tone.tile(palette.dark)
+
     fun draw(scope: DrawScope, x: Float, y: Float, size: Float, palette: Palette) = with(scope) {
         when (style) {
-            ONE -> put(x, y, size * .73f, palette.text)
+            ONE -> put(x, y, size * .73f, one(palette))
             THIN -> put(x, y, size, palette.text)
-            OWN -> put(x, y, size * .84f, tone.own(palette.dark))
+            OWN -> put(x, y, size * .84f, own(palette))
             TILE -> {
                 withTransform({
                     translate(x, y)
                     scale(size / 2, size / 2, Offset.Zero)
-                }) { drawPath(SHAPE, tone.tile(palette.dark)) }
-                put(x, y, size * .58f, tone.onTile(palette.dark))
+                }) { drawPath(SHAPE, tile(palette)) }
+                put(x, y, size * .58f, if (work) palette.work.sign else tone.onTile(palette.dark))
             }
             else -> put(x, y, size, null)
         }
@@ -76,7 +80,7 @@ class Art(val image: ImageBitmap, private val style: String, private val tone: T
     fun open(scope: DrawScope, at: androidx.compose.ui.geometry.Rect, corner: CornerRadius, icon: Float, t: Float, palette: Palette) = with(scope) {
         val bare = style == ONE || style == OWN || style == THIN
         val spread = if (bare) smooth(0f, .12f, t) else 1f
-        val colour = if (style == TILE) tone.tile(palette.dark) else plate
+        val colour = if (style == TILE) tile(palette) else plate
         drawRoundRect(
             colour,
             at.center - Offset(at.width, at.height) * (spread / 2),
@@ -87,7 +91,7 @@ class Art(val image: ImageBitmap, private val style: String, private val tone: T
         val y = at.center.y
         if (!bare) return@with draw(scope, x, y, icon, palette)
         val over = if (plate.luminance() > .45f) Tint(0xFF111114) else Tint.White
-        put(x, y, if (style == THIN) icon else icon * .73f, androidx.compose.ui.graphics.lerp(if (style == OWN) tone.own(palette.dark) else palette.text, over, smooth(0f, .25f, t)))
+        put(x, y, if (style == THIN) icon else icon * .73f, androidx.compose.ui.graphics.lerp(if (style == OWN) own(palette) else one(palette), over, smooth(0f, .25f, t)))
     }
 
     private fun DrawScope.put(x: Float, y: Float, size: Float, colour: Tint?) = withTransform({
@@ -136,15 +140,17 @@ class Icons(private val context: Context) {
     private fun asDrawn(icon: Drawable) =
         if (icon is AdaptiveIconDrawable) whole(icon) else draw { icon.apply { setBounds(0, 0, SIZE, SIZE) }.draw(this) }
 
-    fun art(info: LauncherActivityInfo, style: String, chosen: Chosen? = null): Art {
+    /** A [work] app is a sign in the colour of work, whatever the style. */
+    fun art(info: LauncherActivityInfo, wanted: String, chosen: Chosen? = null, work: Boolean = false): Art {
+        val style = if (work && wanted !in SHAPES) TILE else wanted
         val icon = info.getIcon(0)
         val whole = whole(icon)
         val tone = if (style == OWN || style == TILE) tone(whole) else Tone(0f, 0f)
         val plate = plate(whole)
         val own = chosen?.let { pack(it.pack)?.picture(it.picture) }
-        if (own != null) return if (style in SHAPES) Art(singleColour(own), style, tone(asDrawn(own)), plate) else packed(asDrawn(own), tone, plate)
+        if (own != null) return if (style in SHAPES) Art(singleColour(own), style, tone(asDrawn(own)), plate, work) else packed(asDrawn(own), tone, plate)
         return when (style) {
-            ONE, OWN, TILE -> Art(singleColour(icon), style, tone, plate)
+            ONE, OWN, TILE -> Art(singleColour(icon), style, tone, plate, work)
             REAL -> Art(whole.asImageBitmap(), style, tone, plate)
             else -> packed(pack(style)?.icon(info.componentName)?.let(::asDrawn) ?: whole, tone, plate)
         }

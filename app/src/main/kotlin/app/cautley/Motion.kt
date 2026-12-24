@@ -38,6 +38,7 @@ class Motion(private val scope: CoroutineScope) {
     private val page = Animatable(0f)
     private val looks = Animatable(0f)
     private val tools = Animatable(0f)
+    private val job = Animatable(0f)
 
     val open get() = list.value
     val out get() = edge.value
@@ -67,6 +68,8 @@ class Motion(private val scope: CoroutineScope) {
     val look get() = looks.value
     /** 1 while a widget is being changed. */
     val edit get() = tools.value
+    /** How far the list has gone over to the work apps. */
+    val worked get() = job.value
     /** When a finger was last on the dock's upper floor. */
     var touched = 0L
 
@@ -74,6 +77,8 @@ class Motion(private val scope: CoroutineScope) {
         private set
     /** True once the list has been scrolled, until search is wanted again. */
     var tucked by mutableStateOf(false)
+        private set
+    var atWork by mutableStateOf(false)
         private set
     var side by mutableIntStateOf(1)
     var letter by mutableStateOf<Char?>(null)
@@ -202,6 +207,7 @@ class Motion(private val scope: CoroutineScope) {
         } else {
             release()
             untuck()
+            turn(false)
         }
         scope.launch { order.animateTo(if (open) 0f else 1f, spring(1f, 800f)) }
         scope.launch {
@@ -227,6 +233,20 @@ class Motion(private val scope: CoroutineScope) {
         tucked = false
         scope.launch { shrunk.animateTo(0f, spring(.7f, 300f)) }
         scope.launch { under.animateTo(0f, spring(.8f, 380f)) }
+    }
+
+    /** From one side of the phone to the other. Search waits in its bubble meanwhile. */
+    fun goToWork(there: Boolean) {
+        turn(there)
+        release()
+        if (tucked) return
+        tucked = true
+        scope.launch { shrunk.animateTo(1f, spring(.9f, 420f)) }
+    }
+
+    private fun turn(there: Boolean) {
+        atWork = there
+        scope.launch { job.animateTo(if (there) 1f else 0f, spring(1f, 90f)) }
     }
 
     fun release() {
@@ -283,6 +303,8 @@ class Motion(private val scope: CoroutineScope) {
     suspend fun reset() {
         listOpen = false
         tucked = false
+        atWork = false
+        job.snapTo(0f)
         letter = null
         list.snapTo(0f)
         shrunk.snapTo(0f)

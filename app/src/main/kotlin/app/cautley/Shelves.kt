@@ -89,7 +89,7 @@ fun Shelves(widgets: Widgets, apps: Apps, palette: Palette) {
     val asked = Widgets.asked
     val all by produceState<List<Shelf>?>(null, apps.all, asked) {
         value = withContext(Dispatchers.Default) {
-            val known = apps.all.associateBy(App::packageName)
+            val known = apps.all.filter { !it.work }.associateBy(App::packageName)
             widgets.available().groupBy { it.provider.packageName }.map { (from, infos) ->
                 val name = known[from]?.name ?: runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(from, 0)).toString() } }.getOrDefault(from)
                 Shelf(name, { known[from]?.list }, infos.map { Kind(widgets.label(it), it) }.sortedBy(Kind::name))
