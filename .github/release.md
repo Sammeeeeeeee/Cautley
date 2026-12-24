@@ -3,6 +3,8 @@
 - **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file". If you share it, you can leave out your hidden apps
 - **Undo:** removed a look or a widget by mistake? Tap "Undo"
 - **Routines lose nothing:** when a routine switches looks and your setup isn't saved, it's kept as a look called "Before"
+- **Paused apps fade:** when Focus mode or an app timer pauses an app, its icon fades
+- **Watch updates arrive:** a ring fills round an app's icon while it updates or comes back from the archive
 
 **Better**
 - Backup is now part of Looks
