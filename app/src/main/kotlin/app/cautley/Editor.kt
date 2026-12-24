@@ -89,8 +89,8 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
     var sliding by remember { mutableStateOf(false) }
     /** What was just switched on may have nothing to show, as soon as that is known. */
     var asked by remember { mutableStateOf(false) }
-    LaunchedEffect(asked, depth.why, depth.lines.isEmpty()) {
-        if (!asked || depth.why == null && depth.lines.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(asked, depth.why, depth.out) {
+        if (!asked || depth.why == null && !depth.out) return@LaunchedEffect
         asked = false
         depth.why?.let(tell)
     }

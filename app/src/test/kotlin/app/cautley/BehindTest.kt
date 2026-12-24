@@ -3,10 +3,14 @@ package app.cautley
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.net.Uri
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
+import androidx.core.graphics.createBitmap
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
@@ -59,6 +63,30 @@ class BehindTest : Rig() {
     }
 
     @Test
+    fun `nothing of the clock is to be seen through the subject`() {
+        start()
+        hang(Wall.Horse)
+        val shape = pictures.day!!.subject!!
+        val mask = createBitmap(360, 780, Bitmap.Config.ALPHA_8)
+        val area = shape.on(360f, 780f, pictures.day!!.sharp!!.run { Size(width.toFloat(), height.toFloat()) })
+        Canvas(mask).drawBitmap(shape.shape, null, area, Paint(Paint.FILTER_BITMAP_FLAG))
+        // Its edge is soft, so not all the way to there.
+        val subject = (361 until 360 * 585).filter { at -> listOf(-1, 0, 1, -360, 360).all { mask.getColor((at + it) % 360, (at + it) / 360).alpha() == 1f } }
+        /** How much of the subject changes with the colour of the clock. */
+        fun seen(): Int {
+            val (one, other) = listOf(Tint.Plain, Tint.Four).map { choices.tint = it; settle(); clock() }
+            return subject.count { one[it] != other[it] }
+        }
+        for (fill in Fill.entries) {
+            choices.fill = fill
+            choices.behind = false
+            if (fill != Fill.Window) wait { seen() > 1000 }
+            choices.behind = true
+            wait { seen() == 0 }
+        }
+    }
+
+    @Test
     fun `it does not matter which photo was there before`() {
         start()
         choices.fill = Fill.Glass
@@ -102,6 +130,9 @@ class BehindTest : Rig() {
         grey("The subject is not near the clock")
         hang(Wall.Redwoods)
         grey("No clear subject in this photo")
+        hang(Wall.Sierra)
+        choices.face = Face.Line
+        grey("The subject would hide the clock")
         hang(Wall.Horse)
         choices.face = Face.Stacked
         wait { find("Behind the subject").fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.StateDescription) == null && this[SemanticsProperties.Selected] } }

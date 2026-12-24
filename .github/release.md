@@ -5,7 +5,7 @@
 - **App lock** is coming soon. Where Android already has its own, the line in Settings opens it
 
 **Better**
-- **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it is grey, and a tap says why
+- **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line, but a line that would be mostly hidden stays in front. Where it cannot work it is grey, and a tap says why
 - **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts. Large text, foldables and tablets too
 - **Two colours** are always two colours, and **Window** always stands out from its ground
 - **Glass** can be read on light photos too

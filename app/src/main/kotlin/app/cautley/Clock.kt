@@ -141,9 +141,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     // Each line goes behind the subject, or comes back, by itself.
     val behind = List(LINES) { animateFloatAsState(if (it in depth.lines) 1f else 0f, spring(1f, 300f)) }
     val window = choices.window(picture)
-    val through = animateFloatAsState(depth.through(window, solid = !hollow && seconds != Seconds.Woven), spring(1f, 300f))
-    // On plain ground it stands out wherever it is.
-    val out = shown(choices.behind && (depth.lines.isNotEmpty() || choices.bare(picture)))
+    val out = shown(depth.out)
     val beat = beat(seconds != Seconds.None && !motion.listOpen && !motion.settingsOpen, seconds.glides(face))
     val week = remember(now) { Week(context, now) }
     val taped = shown(form.rest.tape != null)
@@ -185,8 +183,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         fun draw(back: Boolean) = figures.forEachIndexed { i, figure ->
             val place = (if (figure.started) figure.now else places[i]) ?: return@forEachIndexed
             val under = behind[place.line].value
-            // Behind the subject it shines through as far as it has to, to be read. Through a window there is nothing to shine.
-            val much = if (back) (if (under > 0) 1f else 0f) else 1 - under * (1 - if (window) 0f else through.value)
+            val much = if (!back) 1 - under else if (under > 0) 1f else 0f
             if (much <= 0) return@forEachIndexed
             val says = when (place.says) {
                 TENS -> two(second).take(1)
@@ -228,13 +225,11 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                         }
                         else -> fill()
                     }
-                    // With colours to spare, the hands of the dial get some. Over the subject they need one, for there is nothing to see through them.
+                    // With colours to spare, the hands of the dial get some.
                     if (says == DIAL && colours.inks.isNotEmpty()) hands.each(wish.cut.type, fat = fat).forEachIndexed { hand, it ->
                         val paint = colours.ink(2 + hand)
                         val plain = window || style == Fill.Solid
                         fill(figure.lay(it), listOf(if (plain) colours.against(paint) else paint), if (plain) Fill.Solid else style, colours, stage, brush, 1f, place.size)
-                    } else if (says == DIAL && !back && under > 0 && !window && style != Fill.Outline) hands.each(wish.cut.type, if (seconds == Seconds.Full) beat.passed / 60 else null, fat).forEach {
-                        drawPath(figure.lay(it).asComposePath(), colours.ground, under)
                     }
                     if (seconds == Seconds.Full && sky) rays(figure.point(Offset(0f, -.5f)), place.size / 2, stage.shrunk, second, says == MOON, ink, dp)
                 }
@@ -251,7 +246,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             }
         }
         val come = change.come.value
-        val front = out.value * (1 - stage.quiet) * if (window) 1 - through.value else 1f
+        val front = out.value * (1 - stage.quiet)
         val high = (1 - stands.value).coerceIn(0f, 1f) * (1 - stage.quiet) * (1 - bare())
         change.before?.picture?.let { haze(it, high * (1 - come)) }
         picture?.let { haze(it, high * come) }
