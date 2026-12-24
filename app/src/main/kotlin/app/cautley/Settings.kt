@@ -196,7 +196,7 @@ fun version(): String = LocalContext.current.run { remember { packageManager.get
 
 /** The name of a room and the way out of it, over what is in it. */
 @Composable
-fun Hall(name: String, palette: Palette, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding()) {
+fun Hall(name: String, palette: Palette, back: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp).height(68.dp).padding(horizontal = MARGIN.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.offset(x = (-14).dp).size(48.dp).back(back)) { arrow(palette.text) }
         BasicText(name, Modifier.weight(1f), Title.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1, autoSize = TextAutoSize.StepBased(18.sp, Title.fontSize))
@@ -258,7 +258,7 @@ private fun Context.own(page: String) = Intent(page, "package:$packageName".toUr
 
 /** Large words need the whole width. */
 @Composable
-private fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
+fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 
 /** Everything that is simply there or not. The model above shows what it does. */
 @OptIn(ExperimentalLayoutApi::class)

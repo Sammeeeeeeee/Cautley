@@ -71,7 +71,8 @@ class LooksTest : Rig() {
         looks()
         shot("again")
         tap("Night")
-        rule.onNode(hasText("Switch without saving")).performClick()
+        until { rule.onAllNodes(hasText("Don’t save")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("Don’t save")).performClick()
         until { choices.face == Face.Dial }
         rule.mainClock.advanceTimeBy(2500)
         settle()

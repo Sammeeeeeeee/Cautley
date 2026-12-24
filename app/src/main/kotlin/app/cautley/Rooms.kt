@@ -4,13 +4,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,10 +26,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -34,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -71,8 +78,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -208,7 +217,7 @@ fun SearchRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit)
 @Composable
 fun LookRoom(
     looks: Looks, files: LookFiles, choices: Choices, widgets: Widgets, photo: () -> Bitmap, palette: Palette, back: () -> Unit, leave: () -> Unit,
-) = Hall("Looks", palette, back) {
+) {
     val scope = rememberCoroutineScope()
     val feel = LocalFeel.current
     var busy by remember { mutableStateOf(false) }
@@ -222,8 +231,8 @@ fun LookRoom(
             busy = false
         }
     }
-    /** The one to change to, once it is clear what becomes of what is here now. */
-    var asked by remember { mutableStateOf<Look?>(null) }
+    /** What is here now, and the look to change to once it is clear what becomes of that. */
+    var asked by remember { mutableStateOf<Pair<Bitmap?, Look>?>(null) }
     suspend fun wear(look: Look) {
         looks.wear(look)
         leave()
@@ -231,61 +240,120 @@ fun LookRoom(
         widgets.sweep()
     }
     LaunchedEffect(Unit) { files.said = "" }
-    asked?.let { look ->
-        Column(Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp)) {
-            BasicText("${look.name.ifBlank { "This look" }} replaces your current setup, which isn’t saved", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Body.copy(color = palette.quiet))
-            Line("Save it, then switch", palette) { once { if (looks.save(photo())) wear(look) else files.said = "Your setup can’t be saved" } }
-            Line("Switch without saving", palette) { once { wear(look) } }
+    Box(Modifier.fillMaxSize()) {
+        Hall("Looks", palette, back, if (asked == null) Modifier else Modifier.clearAndSetSemantics {}) {
+            if (files.said.isNotEmpty()) BasicText(files.said, Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, Body.copy(color = palette.quiet))
+            LazyVerticalGrid(
+                GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(looks.all, key = Look::id) { look ->
+                    val image by imageOf(look)
+                    Column(Modifier.animateItem()) {
+                        Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
+                            once { if (looks.saved()) wear(look) else asked = runCatching(photo).getOrNull() to look }
+                        }) { image?.let { cover(it, size) } }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Canvas(Modifier.offset(x = (-14).dp).size(48.dp).semantics { contentDescription = "Save ${look.name} to a file" }.clickable(null, null, !files.busy) { files.save(look) }.padding(14.dp)) { tray(palette.soft) }
+                            BasicTextField(
+                                look.name, { look.name = it }, Modifier.weight(1f).semantics { contentDescription = "Name" },
+                                textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
+                            )
+                            Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) {
+                                looks.remove(look)
+                                widgets.sweep()
+                            }) { cross(palette.soft) }
+                        }
+                        DisposableEffect(look) {
+                            val was = look.name
+                            onDispose { if (look.name != was) looks.name(look) }
+                        }
+                    }
+                }
+                if (looks.all.size < Looks.MOST) item("new") {
+                    Column(Modifier.animateItem().clickable(null, null, role = Role.Button) { once { looks.save(photo()) } }) {
+                        Phone(palette) {
+                            val arm = 9 * density
+                            drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
+                            drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
+                        }
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText("Save this look", style = Label.copy(color = palette.text)) }
+                    }
+                }
+                item("others", { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Line("Add from a file", palette, Modifier.padding(bottom = 14.dp), files.open.takeIf { !files.busy })
+                        if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
+                        Switch("Let other apps change Cautley", choices.others, null, palette, Modifier.fillMaxWidth(), DrawScope::exchange) { choices.others = it }
+                    }
+                }
+            }
+        }
+        First(asked, palette, { asked = null }) { (now, look), save ->
+            asked = null
+            once { if (!save || looks.save(now ?: photo())) wear(look) else files.said = "Your setup can’t be saved" }
         }
     }
-    if (files.said.isNotEmpty()) BasicText(files.said, Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, Body.copy(color = palette.quiet))
-    LazyVerticalGrid(
-        GridCells.Fixed(2), Modifier.fillMaxSize().imePadding(), contentPadding = ending(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        items(looks.all, key = Look::id) { look ->
-            val image by produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
-            Column(Modifier.animateItem()) {
-                Phone(palette, Modifier.semantics { contentDescription = look.name }.clickable(null, null, role = Role.Button) {
-                    once { if (looks.saved()) wear(look) else asked = look }
-                }) { image?.let { cover(it, size) } }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Canvas(Modifier.offset(x = (-14).dp).size(48.dp).semantics { contentDescription = "Save ${look.name} to a file" }.clickable(null, null, !files.busy) { files.save(look) }.padding(14.dp)) { tray(palette.quiet) }
-                    BasicTextField(
-                        look.name, { look.name = it }, Modifier.weight(1f).semantics { contentDescription = "Name" },
-                        textStyle = Label.copy(color = palette.text, textAlign = TextAlign.Center), singleLine = true, cursorBrush = SolidColor(palette.ink),
-                    )
-                    Canvas(Modifier.offset(x = 14.dp).size(48.dp).semantics { contentDescription = "Remove ${look.name}" }.clickable(null, null) {
-                        looks.remove(look)
-                        widgets.sweep()
-                        if (asked == look) asked = null
-                    }) { cross(palette.quiet) }
+}
+
+/** Asks whether to save what is here before a look takes its place. Anywhere else is a no to all of it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun First(asked: Pair<Bitmap?, Look>?, palette: Palette, close: () -> Unit, choose: (Pair<Bitmap?, Look>, Boolean) -> Unit) {
+    val up by animateFloatAsState(if (asked == null) 0f else 1f, spring(.86f, 420f))
+    var last by remember { mutableStateOf(asked) }
+    if (asked != null) last = asked
+    val (now, look) = last ?: return
+    if (asked == null && up < .01f) return
+    if (asked != null) BackHandler(onBack = close)
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .45f * up.coerceIn(0f, 1f)) }.clickable(null, null, asked != null, onClick = close), Alignment.BottomCenter) {
+        Column(
+            Modifier.graphicsLayer { translationY = (1 - up) * size.height * 1.1f }
+                .navigationBarsPadding().padding(8.dp).widthIn(max = 480.dp).fillMaxWidth()
+                .background(lerp(palette.ground, Color.White, if (palette.dark) .07f else .8f), RoundedCornerShape(36.dp))
+                .clickable(null, null) {}.semantics { paneTitle = "Save first" }
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText("Save your current setup first?", Modifier.padding(top = 6.dp, bottom = 22.dp), Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    val image = remember(now) { now?.asImageBitmap() }
+                    Phone(palette) { image?.let { cover(it, size) } }
+                    Under("Now", palette)
                 }
-                DisposableEffect(look) {
-                    val was = look.name
-                    onDispose { if (look.name != was) looks.name(look) }
+                Canvas(Modifier.padding(bottom = 40.dp).size(24.dp)) { rotate(180f) { arrow(palette.soft) } }
+                Column(Modifier.weight(1f)) {
+                    val image by imageOf(look)
+                    Phone(palette) { image?.let { cover(it, size) } }
+                    Under(look.name, palette)
                 }
             }
-        }
-        if (looks.all.size < Looks.MOST) item("new") {
-            Column(Modifier.animateItem().clickable(null, null, role = Role.Button) { once { looks.save(photo()) } }) {
-                Phone(palette) {
-                    val arm = 9 * density
-                    drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
-                    drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), Alignment.Center) { BasicText("Save this look", style = Label.copy(color = palette.text)) }
-            }
-        }
-        item("others", { GridItemSpan(maxLineSpan) }) {
-            Column {
-                Line("Add from a file", palette, Modifier.padding(bottom = 14.dp), files.open.takeIf { !files.busy })
-                if (Build.MANUFACTURER.equals("samsung", true)) BasicText("Modes and Routines can switch looks: choose an action of the app Cautley.", Modifier.padding(bottom = 14.dp), Label.copy(color = palette.quiet))
-                Switch("Let other apps change Cautley", choices.others, null, palette, Modifier.fillMaxWidth(), DrawScope::exchange) { choices.others = it }
+            FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
+                Press("Don’t save", false, palette, Modifier.weight(1f)) { choose(now to look, false) }
+                Press("Save", true, palette, Modifier.weight(1f)) { choose(now to look, true) }
             }
         }
     }
 }
+
+@Composable
+private fun Under(name: String, palette: Palette) =
+    BasicText(name, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), Label.copy(color = palette.text, textAlign = TextAlign.Center), overflow = TextOverflow.Ellipsis, maxLines = 1)
+
+/** Something to press, the [first] of them in colour. */
+@Composable
+private fun Press(name: String, first: Boolean, palette: Palette, modifier: Modifier, act: () -> Unit) = Box(
+    modifier.heightIn(min = 52.dp).background(if (first) palette.ink else palette.text.copy(alpha = .07f), RoundedCornerShape(26.dp)).clickable(null, null, role = Role.Button, onClick = act),
+    Alignment.Center,
+) { BasicText(name, style = Label.copy(color = if (first) palette.over else palette.text, fontWeight = FontWeight.SemiBold), maxLines = 1) }
+
+/** The picture of a look, once it has been read. */
+@Composable
+private fun imageOf(look: Look) = produceState<ImageBitmap?>(null, look) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(look.image.path)?.asImageBitmap() } }
+
+/** As quiet, but solid, for lines that cross. */
+private val Palette.soft get() = lerp(ground, text, .6f)
 
 /** Into a file. */
 private fun DrawScope.tray(colour: Color) {

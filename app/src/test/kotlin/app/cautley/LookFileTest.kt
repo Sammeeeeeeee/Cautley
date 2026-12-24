@@ -142,7 +142,8 @@ class LookFileTest : Rig() {
         assertTrue(choices.widgets.isEmpty())
         looks()
         tap("Night")
-        press("Switch without saving")
+        until { says("Don’t save") }
+        press("Don’t save")
         until { !says("Add from a file") }
         assertEquals(first, settingsAre())
         assertEquals(Wall.Fuji, pictures.wall(false))
@@ -167,7 +168,8 @@ class LookFileTest : Rig() {
         assertArrayEquals(image, added.image.readBytes())
         assertEquals("only added", Face.Words to Wall.Silk, choices.face to pictures.wall(false))
         tap("Night")
-        press("Switch without saving")
+        until { says("Don’t save") }
+        press("Don’t save")
         until { !says("Add from a file") }
         allow()
         assertEquals(first, settingsAre())
@@ -203,25 +205,34 @@ class LookFileTest : Rig() {
         tap("Look 1")
         until { !says("Add from a file") }
 
-        choices.face = Face.Words
+        choices.face = Face.Stacked
+        hang(Wall.Sierra)
         looks()
-        tap("Look 1")
-        shot("not saved")
-        assertEquals("only asks", Face.Words, choices.face)
         look()
-        press("Save it, then switch")
+        tap("Look 1")
+        until { says("Don’t save") }
+        shot("not saved")
+        assertEquals("only asks", Face.Stacked, choices.face)
+        // Back is a no to all of it.
+        back()
+        assertFalse(says("Don’t save"))
+        assertEquals(Face.Stacked to 1, choices.face to app.cautley.looks.all.size)
+        tap("Look 1")
+        until { says("Don’t save") }
+        press("Save")
         until { !says("Add from a file") }
         assertEquals(Face.Dial to 2, choices.face to app.cautley.looks.all.size)
         choices.hidden = setOf(CAMERA)
         looks()
         tap("Look 2")
         until { !says("Add from a file") }
-        assertEquals(Face.Words, choices.face)
+        assertEquals(Face.Stacked to Wall.Sierra, choices.face to pictures.wall(false))
 
         hang(Wall.Silk)
         looks()
         tap("Look 2")
-        assertTrue("another wallpaper is not in there", says("Switch without saving"))
+        // Another wallpaper is not in there.
+        until { says("Don’t save") }
     }
 
     @Test
@@ -240,13 +251,15 @@ class LookFileTest : Rig() {
         assertEquals(listOf("Dawn", "Look 1"), app.cautley.looks.all.map(Look::name))
         shot("from before")
         tap("Dawn")
-        press("Switch without saving")
+        until { says("Don’t save") }
+        press("Don’t save")
         until { choices.face == Face.Words }
         assertEquals("it says nothing about widgets", here, choices.widgets)
         until { !says("Add from a file") }
         looks()
         tap("Look 1")
-        press("Switch without saving")
+        until { says("Don’t save") }
+        press("Don’t save")
         until { choices.face == Face.Dial }
         assertEquals(listOf(CLAUDE) to false, choices.elsewhere to choices.others)
     }
