@@ -110,13 +110,15 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
+    // Android's own, on the phones that have it.
+    val appLock = remember(visits) { Intent("android.settings.APP_LOCK_SETTINGS").takeIf { it.resolveActivity(context.packageManager) != null } }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
             Modifier.fillMaxSize()
                 .graphicsLayer { translationX = -inner * motion.settings * size.width * .3f }
                 .then(if (path.isEmpty()) Modifier else Modifier.clearAndSetSemantics {})
                 .verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
-                .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp),
         ) {
             Row(Modifier.fillMaxWidth().rising(stage, 0), verticalAlignment = Alignment.CenterVertically) {
                 BasicText("Cautley", Modifier.weight(1f), Title.copy(color = palette.text))
@@ -126,7 +128,7 @@ fun Settings(
                 }
             }
             Model(
-                stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 20.dp).zIndex(1f),
+                stage, palette, home, pictures.of(night), night, if (appLock == null) .36f else .315f, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
                 Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
@@ -140,6 +142,7 @@ fun Settings(
                 fun count(n: Int) = if (n == 0) "" else NumberFormat.getInstance().format(n)
                 Line("Widgets", count(choices.widgets.size), palette) { path += Room.Widgets }
                 Line("Hidden apps", count(apps.hidden.size), palette) { path += Room.Hidden }
+                if (appLock != null) Line("App lock", "", palette) { context.go(appLock) }
                 Line("Gestures", "", palette) { path += Room.Gestures }
                 Line("Permissions", grants.all.run { "${count { it.given }} of $size" }, palette) { path += Room.Access }
                 Line("About", "", palette) { path += Room.About }
