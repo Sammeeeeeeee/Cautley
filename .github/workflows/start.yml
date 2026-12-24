@@ -6,11 +6,6 @@ jobs:
   start:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.app != 'new' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [v0.7, new]
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/.android/avd
@@ -36,17 +31,14 @@ jobs:
           echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7
           nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.txt 2>&1 &
           sleep 8
-          adb=$ANDROID_HOME/platform-tools/adb
           pgrep -f 'avd phone' > /dev/null || { cat emulator.txt; exit 1; }
-          $adb start-server
 
       - name: Apps
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          gh release download v0.6 -p '*.apk' -O last.apk
-          if [ "${{ matrix.app }}" != new ]; then gh release download "${{ matrix.app }}" -p '*.apk' -O new.apk; exit 0; fi
+          gh release download -p '*.apk' -O last.apk
           base64 -di <<< "$KEYSTORE" > cautley.jks
           printf 'file=cautley.jks\nalias=cautley\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
           ./gradlew assembleRelease --console=plain -q
@@ -60,5 +52,5 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: pictures-${{ matrix.app }}
+          name: pictures
           path: "*.png"
