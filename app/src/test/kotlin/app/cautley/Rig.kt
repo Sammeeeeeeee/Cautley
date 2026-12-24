@@ -19,14 +19,20 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Insets
+import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.WindowInsets
@@ -56,21 +62,42 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAppWidgetHost
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowLauncherApps
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.util.TimeZone
+import java.util.concurrent.Executor
 import kotlin.math.abs
 
 /** A phone with the launcher on it, for a test to tap and to look at. It is instrumented so that its time is the phone's. */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "en-rGB-w360dp-h780dp-xxhdpi", instrumentedPackages = ["app.cautley"], shadows = [Rig.Host::class])
+@Config(qualifiers = "en-rGB-w360dp-h780dp-xxhdpi", instrumentedPackages = ["app.cautley"], shadows = [Rig.Host::class, Rig.Home::class])
 abstract class Rig {
     /** Says which widgets Android has [placed]. The same for every test: Robolectric only looks once what stands in for a host of our own kind. */
     @Implements(AppWidgetHost::class)
     class Host : ShadowAppWidgetHost() {
         @Implementation
         fun getAppWidgetIds() = placed
+    }
+
+    /** Opens apps and says what stores are bringing in, which Robolectric cannot do yet. */
+    @Implements(LauncherApps::class)
+    class Home : ShadowLauncherApps() {
+        private val app get() = ApplicationProvider.getApplicationContext<Application>()
+        private val installer get() = app.packageManager.packageInstaller
+
+        @Implementation
+        fun startMainActivity(name: ComponentName, user: UserHandle, from: Rect?, options: Bundle?) = app.startActivity(Intent().setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+        @Implementation
+        public override fun registerPackageInstallerSessionCallback(executor: Executor, callback: PackageInstaller.SessionCallback) = installer.registerSessionCallback(callback, Handler(Looper.getMainLooper()))
+
+        @Implementation
+        public override fun unregisterPackageInstallerSessionCallback(callback: PackageInstaller.SessionCallback) = installer.unregisterSessionCallback(callback)
+
+        @Implementation
+        public override fun getAllPackageInstallerSessions(): List<PackageInstaller.SessionInfo> = installer.allSessions
     }
 
     protected val app: Application get() = ApplicationProvider.getApplicationContext()

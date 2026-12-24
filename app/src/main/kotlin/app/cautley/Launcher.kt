@@ -242,8 +242,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         fun open(app: App, art: Art?, from: Rect) {
             if (!apps.open(app, from.pixels(), view.opening(from))) return
             visit.gone = true
-            // Android only asks whether to bring it back.
-            if (app.archived) return
+            // Android only asks whether to bring it back, or says why it is paused.
+            if (app.archived || app.paused) return
             opening = Opening(art, from)
             scope.launch {
                 grown.snapTo(0f)

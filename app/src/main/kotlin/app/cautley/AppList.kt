@@ -1,6 +1,7 @@
 package app.cautley
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,13 +42,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -57,6 +62,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -66,6 +72,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -195,6 +204,7 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
         modifier
             .fillMaxWidth()
             .height(Dp(stage.row / stage.dp))
+            .semantics { app.state?.let { stateDescription = it } }
             .combinedClickable(
                 source,
                 indication = null,
@@ -214,6 +224,7 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
         val art = app.list
         val drawn = remember { Animatable(if (art != null) 1f else 0f) }
         LaunchedEffect(art != null) { if (art != null) drawn.animateTo(1f, spring(.7f, 500f)) }
+        val standing = rememberStanding(app)
         val count = rememberCount(app, taps.counting)
         Canvas(
             Modifier.size(ICON.dp).onGloballyPositioned { place.at = it }.graphicsLayer {
@@ -223,7 +234,7 @@ fun AppRow(app: App, palette: Palette, colour: Color, modifier: Modifier, stage:
                 rotationZ = lift.turn(app)
             },
         ) {
-            art?.draw(this, center.x, center.y, size.width * drawn.value, palette)
+            stand(standing, center.x, center.y, size.width, palette) { art?.draw(this, center.x, center.y, it * drawn.value, palette) }
             count.text()?.let { bubble(it, center.x + size.width * .36f, center.y - size.width * .34f, count.grown(), palette) }
         }
         BasicText(
@@ -242,7 +253,7 @@ class Place {
 }
 
 /** The four most used apps: a row of icons in the dock, and the first rows of the list. */
-class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float, val count: Counted)
+class Top(val app: App, val name: TextLayoutResult, val scale: () -> Float, val count: Counted, val standing: Standing)
 
 /** The number in an app's bubble. The last one stays while the bubble goes. */
 class Counted(val text: () -> TextLayoutResult?, val grown: () -> Float)
@@ -259,6 +270,55 @@ private fun rememberCount(app: App?, counting: () -> Boolean): Counted {
     return remember { Counted({ last.value }, { grown.value }) }
 }
 
+/** How an app stands, as its icon shows it: faded while it is paused, and in a ring that fills while a store brings it in. */
+class Standing(held: Boolean, coming: Float?) {
+    val paused = Animatable(if (held) 1f else 0f)
+    val ring = Animatable(if (coming != null) 1f else 0f)
+    val filled = Animatable(coming ?: 0f)
+
+    suspend fun move(held: Boolean, coming: Float?) = coroutineScope {
+        launch { paused.move(if (held) 1f else 0f) }
+        if (coming != null) {
+            if (ring.value == 0f) filled.snapTo(coming)
+            launch { filled.move(coming, 60f) }
+            ring.move(1f)
+        } else if (ring.value > 0) {
+            // The last fifth is Android's own work, which it never says is done.
+            if (filled.value > .79f) launch { filled.move(1f, 60f) }
+            // A store may stop for a moment between two files.
+            delay(800)
+            ring.move(0f)
+        }
+    }
+
+    private suspend fun Animatable<Float, AnimationVector1D>.move(to: Float, stiffness: Float = 300f) {
+        if (value != to) animateTo(to, spring(1f, stiffness))
+    }
+}
+
+@Composable
+private fun rememberStanding(app: App?): Standing {
+    val held = app?.paused == true
+    val coming by remember(app) { derivedStateOf { app?.coming } }
+    val standing = remember(app?.id) { Standing(held, coming) }
+    LaunchedEffect(standing, held, coming) { standing.move(held, coming) }
+    return standing
+}
+
+/** Draws an [icon], of which it says the size, the way its app is [standing]. */
+private inline fun DrawScope.stand(standing: Standing, x: Float, y: Float, size: Float, palette: Palette, icon: (Float) -> Unit) {
+    val ring = standing.ring.value
+    val paused = standing.paused.value
+    val within = size * lerp(1f, .74f, ring)
+    if (paused == 0f) icon(within)
+    else drawContext.canvas.withSaveLayer(Rect(Offset(x, y), size * .6f), Paint().apply { alpha = lerp(1f, .35f, paused) }) { icon(within) }
+    if (ring == 0f) return
+    val line = Stroke(size * .055f, cap = StrokeCap.Round)
+    val half = size * .52f
+    drawCircle(palette.faint, half, Offset(x, y), ring, line)
+    drawArc(palette.ink, -90f, 360 * standing.filled.value, false, Offset(x - half, y - half), Size(2 * half, 2 * half), ring, line)
+}
+
 @Composable
 fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: Taps, stage: Stage): List<Top> {
     val measurer = rememberTextMeasurer()
@@ -267,6 +327,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: 
         animateFloatAsState(if (down && taps.lift.app !== apps.getOrNull(i)) .86f else 1f, spring(.5f, 900f))
     }
     val counts = List(TOP) { rememberCount(apps.getOrNull(it), taps.counting) }
+    val standings = List(TOP) { rememberStanding(apps.getOrNull(it)) }
     val width = ((stage.size.width - stage.words - MARGIN * stage.dp).roundToInt()).coerceAtLeast(0)
     return remember(apps, stage, width) {
         apps.mapIndexed { i, app ->
@@ -274,7 +335,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: 
                 app.name, Body, TextOverflow.Ellipsis, maxLines = 1,
                 constraints = Constraints(maxWidth = width),
             )
-            Top(app, name, { scales[i].value }, counts[i])
+            Top(app, name, { scales[i].value }, counts[i], standings[i])
         }
     }
 }
@@ -305,7 +366,8 @@ fun TopApps(
         val y = still - lift.hop(it.app) * icon
         if (y < -stage.row) continue
         val turn = lift.turn(it.app)
-        fun icon() = if (turn == 0f) icon(it.app.home, it.app.list, open, x, y, icon, palette) else rotate(turn, Offset(x, y)) { icon(it.app.home, it.app.list, open, x, y, icon, palette) }
+        fun draw() = stand(it.standing, x, y, icon, palette) { size -> icon(it.app.home, it.app.list, open, x, y, size, palette) }
+        fun icon() = if (turn == 0f) draw() else rotate(turn, Offset(x, y)) { draw() }
         fun count(shown: Float) = it.count.text()?.let { text -> bubble(text, x + icon * .36f, y - icon * .34f, it.count.grown() * shown * stage.landed(i), palette) }
         val inDock = open < .45f
         if (onGlass) {
@@ -350,7 +412,10 @@ private fun Target(app: App, source: MutableInteractionSource, icon: Modifier, s
     val place = remember { Place() }
     Box(
         modifier
-            .semantics { contentDescription = app.name }
+            .semantics {
+                contentDescription = app.name
+                app.state?.let { stateDescription = it }
+            }
             .combinedClickable(
                 source,
                 indication = null,
