@@ -2,7 +2,6 @@ package app.cautley
 
 import android.app.Application
 import android.app.PendingIntent
-import android.appwidget.AppWidgetHost
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
@@ -29,12 +28,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowAppWidgetHost
 import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.util.ReflectionHelpers
 
 /** Locking is up to Android: Cautley only asks for it, and only where Android can. */
-@Config(sdk = [37], shadows = [AppLockTest.Phone::class, AppLockTest.Host::class])
+@Config(sdk = [37], shadows = [AppLockTest.Phone::class])
 class AppLockTest : Rig() {
     @Implements(className = "android.app.ApplicationPackageManager")
     class Phone : ShadowApplicationPackageManager() {
@@ -46,14 +44,8 @@ class AppLockTest : Rig() {
         fun isAppArchivable(name: String) = archivable
     }
 
-    @Implements(AppWidgetHost::class)
-    class Host : ShadowAppWidgetHost() {
-        @Implementation
-        fun getAppWidgetIds() = here
-    }
-
     override fun prepare() {
-        here = intArrayOf(4)
+        placed = intArrayOf(4)
         archivable = false
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT_FULL", Build.VERSION_CODES_FULL.CINNAMON_BUN_2)
     }
@@ -199,7 +191,6 @@ class AppLockTest : Rig() {
 
     private companion object {
         const val ASK = "ask"
-        var here = intArrayOf()
         var archivable = false
     }
 }

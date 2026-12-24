@@ -33,8 +33,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
 /** Samsung's Privacy display is on for as long as the launcher shows something hidden or locked, and no longer. */
-// There is only one [Blinds]. Among other tests it may be there before its shadow is, so this one gets a phone to itself.
-@Config(sdk = [37], shadows = [BlindsTest.Galaxy::class], instrumentedPackages = ["app.cautley", "app.cautley.blinds"])
+@Config(sdk = [37], shadows = [BlindsTest.Galaxy::class])
 class BlindsTest : Rig() {
     @Implements(Blinds::class)
     class Galaxy {
@@ -53,6 +52,8 @@ class BlindsTest : Rig() {
     }
 
     override fun prepare() {
+        // There is only one, and an earlier test may have made it without its shadow.
+        ReflectionHelpers.setField(Blinds, "__robo_data__", Galaxy())
         there = true
         shut = false
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT_FULL", Build.VERSION_CODES_FULL.CINNAMON_BUN_2)

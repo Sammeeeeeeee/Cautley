@@ -6,6 +6,7 @@ import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
 import android.app.role.RoleManager
+import android.appwidget.AppWidgetHost
 import android.content.ComponentName
 import android.content.IntentFilter
 import android.content.ContentProvider
@@ -50,6 +51,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowAppWidgetHost
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowLooper
@@ -60,8 +64,15 @@ import kotlin.math.abs
 
 /** A phone with the launcher on it, for a test to tap and to look at. It is instrumented so that its time is the phone's. */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "en-rGB-w360dp-h780dp-xxhdpi", instrumentedPackages = ["app.cautley"])
+@Config(qualifiers = "en-rGB-w360dp-h780dp-xxhdpi", instrumentedPackages = ["app.cautley"], shadows = [Rig.Host::class])
 abstract class Rig {
+    /** Says which widgets Android has [placed]. The same for every test: Robolectric only looks once what stands in for a host of our own kind. */
+    @Implements(AppWidgetHost::class)
+    class Host : ShadowAppWidgetHost() {
+        @Implementation
+        fun getAppWidgetIds() = placed
+    }
+
     protected val app: Application get() = ApplicationProvider.getApplicationContext()
 
     @get:Rule(order = 0) val phone = object : ExternalResource() {
@@ -77,6 +88,7 @@ abstract class Rig {
             ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Diary())
             app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(NOON + 20 * 3_600_000 + 2_182_000, null), PendingIntent.getActivity(app, 0, Intent(), PendingIntent.FLAG_IMMUTABLE))
             app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).commit()
+            placed = intArrayOf()
             prepare()
         }
     }
@@ -197,6 +209,7 @@ abstract class Rig {
     }
 
     companion object {
+        var placed = intArrayOf()
         /** 21 June 2026, 10:23:38 in London. */
         const val NOON = 1_782_033_818_000L
         val CLOCK = SemanticsMatcher("the clock") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Change the clock" }

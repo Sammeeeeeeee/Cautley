@@ -1,7 +1,6 @@
 package app.cautley
 
 import android.app.Activity
-import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
@@ -25,9 +24,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowAppWidgetHost
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -37,20 +33,15 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /** All of it goes into one file, and comes back out of it. */
-@Config(shadows = [BackupTest.Host::class, RouteTest.Phone::class])
+@Config(shadows = [RouteTest.Phone::class])
 class BackupTest : Rig() {
-    @Implements(AppWidgetHost::class)
-    class Host : ShadowAppWidgetHost() {
-        @Implementation
-        fun getAppWidgetIds() = intArrayOf(0)
-    }
-
     private val file = Uri.parse("content://files/backup")
     private val weather = ComponentName("app.maps", "app.maps.Weather")
     private val widgets: Widgets get() = own("widgets")
     private val shadow get() = shadowOf(app.getSystemService(AppWidgetManager::class.java))
 
     override fun prepare() {
+        placed = intArrayOf(0)
         shadow.addInstalledProvider(AppWidgetProviderInfo().apply {
             provider = weather
             widgetCategory = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
