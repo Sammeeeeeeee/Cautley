@@ -1,6 +1,9 @@
 package app.cautley
 
 import android.app.Application
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -31,7 +34,6 @@ class Cautley : Application() {
     val choices by lazy { Choices(this) }
     val pictures by lazy { Pictures(this) }
     val looks by lazy { Looks(this) }
-    val copies by lazy { Copies(this) }
     /** Outlives a home screen that Android rebuilds halfway through. */
     val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** While the home screen is in view: has it look again at what is in the dock. */
@@ -40,15 +42,14 @@ class Cautley : Application() {
 
 val Context.cautley get() = applicationContext as Cautley
 
-/** A home screen to come back to. All of it is in [folder]. */
+/** Everything that was chosen, to come back to. All of it is in [folder]. */
 class Look(val folder: File, name: String) {
     var name by mutableStateOf(name)
     val id: String get() = folder.name
     val image get() = File(folder, "image")
+    /** One a line: what it is, how tall, and its number on the phone it was saved on. Before 0.6.1 a look had nothing to say about them. */
+    val widgets by lazy { File(folder, "widgets").takeIf(File::exists)?.readText() }
 }
-
-/** What a backup says about the widgets, what the home screen looked like, and when. */
-class Unpacked(val widgets: String, val image: ByteArray?, val time: Long)
 
 /** Every [Look] that has been saved, and the way back to it. They are too big for Android's backup. */
 class Looks(private val app: Cautley) {
@@ -60,14 +61,18 @@ class Looks(private val app: Cautley) {
         private set
     private fun kept() = place.listFiles().orEmpty().filter { File(it, NAME).exists() }.sortedBy { it.name.toLongOrNull() ?: 0 }.map { Look(it, File(it, NAME).readText()) }
 
-    /** Keeps the home screen as it is now, which looks like [image]. */
+    private fun fresh() = generateSequence(all.size + 1) { it + 1 }.map { "Look $it" }.first { new -> all.none { it.name == new } }
+
+    /** Keeps everything as it is now, which looks like [image]. */
     suspend fun save(image: Bitmap) = turn.withLock { withContext(Dispatchers.IO) {
         val folder = File(place, "${System.currentTimeMillis()}").apply { mkdirs() }
-        val name = generateSequence(all.size + 1) { it + 1 }.map { "Look $it" }.first { new -> all.none { it.name == new } }
+        val name = fresh()
         val done = runCatching {
             app.pictures.save(folder)
             File(folder, "image").outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            write(folder, PARTS)
+            File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
+            val manager = AppWidgetManager.getInstance(app)
+            File(folder, "widgets").writeText(app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }.joinToString("\n"))
             // Without a name it was never finished.
             File(folder, NAME).writeText(name)
         }.isSuccess
@@ -77,43 +82,51 @@ class Looks(private val app: Cautley) {
         true
     } }
 
-    suspend fun wear(look: Look) = turn.withLock { read(look.folder, PARTS) }
-
-    private fun write(folder: File, keys: Collection<String>) =
-        File(folder, CHOICES).writeText(keys.joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
-
-    private suspend fun read(folder: File, keys: Collection<String>) {
-        app.pictures.wear(folder)
-        val said = withContext(Dispatchers.IO) { File(folder, CHOICES).readText().split('\u0000').map { it.substringBefore('=') to it.substringAfter('=') } }
+    /** Widgets that are not on this phone yet are left out: only the home screen can ask for them. */
+    suspend fun wear(look: Look) = turn.withLock {
+        app.pictures.wear(look.folder)
+        val said = withContext(Dispatchers.IO) { File(look.folder, CHOICES).readText().split('\u0000').map { it.substringBefore('=') to it.substringAfter('=') } }
         withContext(Dispatchers.Main) {
-            for ((key, value) in said) if (key == DOCK) prefs.edit { putString(DOCK, value.ifEmpty { null }) } else if (key in keys) app.choices[key] = value
+            for ((key, value) in said) when (key) {
+                DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
+                // An older look must not give away what has been hidden since.
+                "hidden" -> app.choices.hidden += value.lines().filter(String::isNotEmpty)
+                "blinds" -> if (value == "true") app.choices.blinds = true
+                !in OWN -> app.choices[key] = value
+            }
+            look.widgets?.let(::dress)
             settled()
         }
     }
 
-    /** Writes everything that was chosen to [out], with every look, what there is to know about the [widgets] and an [image] of it all. Gives the time that is in it. */
-    suspend fun pack(out: OutputStream, widgets: String, image: ByteArray? = null): Long = turn.withLock { withContext(Dispatchers.IO) {
-        val home = File(app.cacheDir, HOME).apply { deleteRecursively() }.apply { mkdirs() }
-        try {
-            app.pictures.save(home)
-            write(home, app.choices.keys - OWN)
-            File(home, WIDGETS).writeText(widgets)
-            if (image != null) File(home, IMAGE).writeBytes(image)
-            // A zip only knows every other second.
-            val now = System.currentTimeMillis() / 2000 * 2000
-            ZipOutputStream(out.buffered()).use { zip ->
-                for ((at, folder) in all.map { "$LOOKS/${it.id}" to it.folder } + (HOME to home)) for (file in folder.listFiles().orEmpty()) {
-                    zip.putNextEntry(ZipEntry("$at/${file.name}").apply { time = now })
-                    file.inputStream().use { it.copyTo(zip) }
-                    zip.closeEntry()
-                }
+    /** Puts up the widgets on this [list] that Android still has for us, by their number or else by what they are. */
+    private fun dress(list: String) {
+        val manager = AppWidgetManager.getInstance(app)
+        val free = AppWidgetHost(app, Widgets.HOST).appWidgetIds.associateWith { manager.getAppWidgetInfo(it)?.provider?.flattenToString() }.toMutableMap()
+        val wanted = list.lines().map { it.split(' ') }.filter { it.size == 3 }
+        val same = wanted.map { (of, _, id) -> id.toIntOrNull()?.takeIf { free[it] == of }?.also(free::remove) }
+        app.choices.widgets = wanted.zip(same).mapNotNull { (one, id) ->
+            val here = id ?: free.entries.find { it.value == one[0] }?.key?.also(free::remove) ?: return@mapNotNull null
+            here to (one[1].toIntOrNull() ?: return@mapNotNull null)
+        }.toMap()
+    }
+
+    /** Whether a look has a widget of this kind, so that it had better stay. */
+    fun needs(widget: ComponentName) = widget.flattenToString().let { of -> all.any { look -> look.widgets.orEmpty().lines().any { it.substringBefore(' ') == of } } }
+
+    /** Writes one [look] to a file of its own. */
+    suspend fun pack(look: Look, out: OutputStream) = turn.withLock { withContext(Dispatchers.IO) {
+        ZipOutputStream(out.buffered()).use { zip ->
+            for (file in look.folder.listFiles()!!) {
+                zip.putNextEntry(ZipEntry("$LOOKS/${look.id}/${file.name}"))
+                if (file.name == NAME) zip.write(look.name.trim().toByteArray()) else file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
             }
-            now
-        } finally { home.deleteRecursively() }
+        }
     } }
 
-    /** The way back. Looks that are not in there stay. Fails before anything has changed. */
-    suspend fun unpack(from: InputStream): Unpacked = turn.withLock { withContext(Dispatchers.IO) {
+    /** Adds the look in a file, or fails before anything has changed. A backup from 0.6 has several, and the home screen of then. */
+    suspend fun unpack(from: InputStream) = turn.withLock { withContext(Dispatchers.IO) {
         // Where the looks are, so that they only have to be moved.
         val folder = File(app.noBackupFilesDir, "unpacked").apply { deleteRecursively() }
         var time = 0L
@@ -127,16 +140,18 @@ class Looks(private val app: Cautley) {
                 }
             }
             val home = File(folder, HOME)
-            check(File(home, CHOICES).exists())
+            val new = (File(folder, LOOKS).listFiles().orEmpty().toList() + home).filter { File(it, CHOICES).exists() }.associateBy { if (it == home) "$time" else it.name }
+            check(new.isNotEmpty())
             place.mkdirs()
-            for (look in File(folder, LOOKS).listFiles().orEmpty()) File(place, look.name).let {
-                it.deleteRecursively()
-                look.renameTo(it)
+            for ((id, look) in new) {
+                if (!File(look, NAME).exists()) File(look, NAME).writeText(fresh())
+                File(place, id).let {
+                    it.deleteRecursively()
+                    look.renameTo(it)
+                }
             }
-            all = kept()
+            all = kept().map { look -> all.find { it.id == look.id && it.id !in new } ?: look }
             publish()
-            read(home, app.choices.keys - OWN)
-            Unpacked(File(home, WIDGETS).takeIf(File::exists)?.readText().orEmpty(), File(home, IMAGE).takeIf(File::exists)?.readBytes(), time)
         } finally { folder.deleteRecursively() }
     } }
 
@@ -207,17 +222,14 @@ class Looks(private val app: Cautley) {
         const val MOST = 8
         private const val NAME = "name"
         private const val CHOICES = "choices"
-        private const val WIDGETS = "widgets"
-        private const val IMAGE = "image"
         private const val HOME = "home"
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
-        /** What means nothing on another phone. */
-        private val OWN = setOf("guided", "widgets")
+        /** What a look does not decide. Widgets have a list of their own. */
+        private val OWN = setOf("guided", "widgets", "others")
         /** Which app is where in the dock. */
         private const val DOCK = "top"
-        /** What other apps may change one by one, and what a look is made of besides the wallpaper and the dock. */
+        /** What other apps may change one by one. */
         private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "seconds", "day", "events", "alarm", "counts", "shade")
-        private val PARTS = OPEN + listOf("homeIcons", "listIcons", "favourites")
     }
 }

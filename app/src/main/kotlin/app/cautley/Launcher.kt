@@ -291,7 +291,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val own = rememberLauncherForActivityResult(PickVisualMedia()) {
         if (it != null) scope.launch { if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened") }
     }
-    val backup = rememberBackup(widgets, stage, ::tell) { motion.moveSettings(false) }
+    val files = rememberLookFiles(stage, ::tell)
     LaunchedEffect(motion.lookOpen) {
         if (motion.lookOpen) return@LaunchedEffect
         snapshotFlow { motion.look }.first { it < .01f }
@@ -718,7 +718,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, backup, {
+        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, page, home, night, files, {
             touched = false
             motion.moveSettings(false)
             teach(Lesson.Search)

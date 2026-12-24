@@ -37,7 +37,7 @@ import kotlin.math.roundToInt
 
 /** Other apps' widgets, in the order they sit in the stack. */
 class Widgets(private val activity: ComponentActivity, private val choices: Choices) {
-    private val host = object : AppWidgetHost(activity.applicationContext, 1) {
+    private val host = object : AppWidgetHost(activity.applicationContext, HOST) {
         override fun onCreateView(context: Context, id: Int, info: AppWidgetProviderInfo?) = Bare(context)
         override fun onAppWidgetRemoved(id: Int) = remove(id)
     }
@@ -174,19 +174,16 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         }
     }
 
-    /** What each of them is and how tall. On another phone their numbers mean nothing. */
-    fun list() = choices.widgets.entries.mapNotNull { (id, tall) -> info(id)?.let { "${it.provider.flattenToString()} $tall" } }.joinToString("\n")
-
     /** Those that are still to come from a [list], and how tall. The first is the one being added. */
     private val coming = ArrayDeque<Pair<ComponentName, Int>>()
 
-    /** Adds what is on a [list] and not here, one after another: Android or the widget may have a question first. */
+    /** Adds what is on the [list] of a look and not here, one after another: Android or the widget may have a question first. */
     fun bring(list: String) {
         val here = choices.widgets.keys.mapNotNull { info(it)?.provider }.toMutableList()
         coming.clear()
-        for (line in list.lines()) {
-            val of = ComponentName.unflattenFromString(line.substringBefore(' ')) ?: continue
-            val tall = line.substringAfter(' ').toIntOrNull() ?: continue
+        for (line in list.lines().map { it.split(' ') }) {
+            val of = ComponentName.unflattenFromString(line[0]) ?: continue
+            val tall = line.getOrNull(1)?.toIntOrNull() ?: continue
             if (!here.remove(of)) coming += of to tall
         }
         next()
@@ -243,11 +240,20 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
 
     fun remove(id: Int) {
         if (editing == id) edit(null)
-        host.deleteAppWidgetId(id)
         choices.widgets -= id
+        letGo(id)
     }
 
+    /** A look that has one like it would have to ask for it again. */
+    private fun letGo(id: Int) {
+        if (info(id)?.let { activity.cautley.looks.needs(it.provider) } != true) host.deleteAppWidgetId(id)
+    }
+
+    /** Lets go of what is neither in the dock nor in a look. */
+    fun sweep() = host.appWidgetIds.filter { it != adding && it !in choices.widgets }.forEach(::letGo)
+
     companion object {
+        const val HOST = 1
         private const val SET_UP = 7
         private const val CHANGE = 8
         /** How tall a new one may be, in dp. A finger can choose any other height. */

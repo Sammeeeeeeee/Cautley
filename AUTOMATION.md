@@ -1,6 +1,6 @@
 # Change Cautley from another app
 
-Save a home screen in Settings › Looks. It keeps the wallpaper, clock, icons, dock, and light or dark.
+Save a home screen in Settings › Looks. It keeps all your settings, the wallpaper and the widgets. Apps you have hidden since stay hidden.
 
 ## Modes and Routines
 Looks and **Next wallpaper** are shortcuts of the app Cautley. Choose one as the action of a routine.

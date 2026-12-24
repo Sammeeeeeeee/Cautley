@@ -76,14 +76,14 @@ import kotlinx.coroutines.launch
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, Backup, About, Source, Licence, Credits }
+enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
     apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
-    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, backup: Backup, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
+    stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
     val motion = stage.motion
@@ -144,7 +144,6 @@ fun Settings(
                 Line("Hide and lock", palette, each) { path += Room.Hidden }
                 Line("Gestures", palette, each) { path += Room.Gestures }
                 Line("Permissions", palette, each) { path += Room.Access }
-                Line("Backup", palette, each) { path += Room.Backup }
                 Line("About", palette, each) { path += Room.About }
             }
         }
@@ -166,13 +165,12 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Looks -> LookRoom(context.cautley.looks, choices, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
+                    Room.Looks -> LookRoom(context.cautley.looks, files, choices, widgets, { home.photo(pictures.of(night).plain(night)) }, palette, ::back) { motion.moveSettings(false) }
                     Room.Search -> SearchRoom(apps, choices, palette, ::back)
                     Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
                     Room.Choice -> ChoiceRoom(apps, choices, palette)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
-                    Room.Backup -> BackupRoom(backup, { home.photo(pictures.of(night).plain(night)) }, palette, ::back)
                     Room.About -> AboutRoom(palette, ::back, path::add)
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }

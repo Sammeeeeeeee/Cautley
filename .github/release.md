@@ -1,8 +1,12 @@
 **New**
-- **Backup:** your backups are shown as pictures of your home screen. Tap one, then "Restore"
+- **Looks hold everything:** a look now keeps all your settings, the wallpaper, dock, icons and widgets. Tap it and it all comes back
+- **Save a look to a file:** tap the arrow beside its name. To bring it to another phone, tap "Add from a file"
 
 **Better**
+- Backup is now part of Looks
 - "Hidden apps" is now "Hide and lock"
 - Where an app can't be locked, Lock is grey instead of missing
 
-A backup made with 0.6 still works: open Settings, then Backup, and tap "Restore from a file".
+Apps you have hidden stay hidden when you switch looks. App locks and permissions stay with the phone.
+
+Looks saved in 0.6 only have the wallpaper, clock, icons and dock. Save them again to keep everything. Backups from 0.6 still open with "Add from a file".
