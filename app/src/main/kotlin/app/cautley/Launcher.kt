@@ -73,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,15 +170,20 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val home = rememberGraphicsLayer()
     val stretch = remember { Stretch() }
     val list = rememberLazyListState()
+    val workList = rememberLazyListState()
     val query = rememberTextFieldState()
     val field = remember { FocusRequester() }
     val pressed = remember { List(TOP) { MutableInteractionSource() } }
 
     val typed = query.text.isNotBlank()
     val found = remember(apps.used, apps.opened, apps.dock, query.text.toString()) {
-        if (query.text.isBlank()) apps.used - apps.dock.toSet() else search(apps.opened, query.text.toString())
+        if (query.text.isBlank()) (apps.used - apps.dock.toSet()).map { Found(it) } else search(apps.opened, query.text.toString()).paired()
     }
-    val sure = !typed || found.isNotEmpty() && isSure(found[0], query.text.toString())
+    val copies by rememberUpdatedState(found.mapNotNull { it.copy?.id })
+    val sure = !typed || found.isNotEmpty() && isSure(found[0].app, query.text.toString())
+    val atWork = motion.atWork && !typed
+    val working by remember { derivedStateOf { motion.atWork || motion.worked > .001f } }
+    val news by remember { derivedStateOf { choices.counts && apps.work.any { it.waiting > 0 } } }
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
     val elsewhere = rememberElsewhere(apps).chosen(choices)
     val groups = remember(apps.all) {
@@ -195,7 +201,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             val docked = apps.dock.any { it.id in away }
             when {
                 away.isEmpty() || motion.settingsOpen -> false
-                motion.open > .05f -> list.layoutInfo.visibleItemsInfo.any { if (it.key == "top") docked && query.text.isBlank() else it.key in away }
+                motion.open > .05f -> copies.any(away::contains) || list.layoutInfo.visibleItemsInfo.any { if (it.key == "top") docked && query.text.isBlank() else it.key in away }
                 else -> docked || groups[motion.letter].orEmpty().any { it.id in away }
             }
         }
@@ -322,6 +328,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         motion.reset()
         motion.leave()
         list.scrollToItem(0)
+        workList.scrollToItem(0)
     }
     LaunchedEffect(visit.leavings) {
         opening = null
@@ -452,8 +459,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     SideEffect {
         visit.deep = { motion.listOpen || motion.lettersOpen || motion.lookOpen || motion.settingsOpen }
-        visit.where = { app ->
-            val i = apps.dock.indexOfFirst { it.info.componentName == app || it.packageName == app.packageName }
+        visit.where = { app, user ->
+            val i = apps.dock.indexOfFirst { it.info.user == user && (it.info.componentName == app || it.packageName == app.packageName) }
             if (i < 0) null else Rect(Offset(stage.slot(i), stage.dockY), DOCKED / 2 * stage.dp)
         }
     }
@@ -470,11 +477,12 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             query.clearText()
             snapshotFlow { motion.open }.first { it < .01f }
             list.scrollToItem(0)
+            workList.scrollToItem(0)
         }
     }
-    LaunchedEffect(list.isScrollInProgress) {
-        if (!list.isScrollInProgress) motion.surface()
-    }
+    val scrolls = list.isScrollInProgress || workList.isScrollInProgress
+    LaunchedEffect(scrolls) { if (!scrolls) motion.surface() }
+    LaunchedEffect(apps.work.isEmpty()) { if (apps.work.isEmpty() && motion.atWork) motion.goToWork(false) }
     LaunchedEffect(stage) {
         snapshotFlow { imeTarget.getBottom(density) to ime.getBottom(density) }.collect { (target, height) ->
             if (target <= navigationBar || target != height) return@collect
@@ -649,9 +657,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             ) {
                 Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
                 Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices)
+                if (working) Glow(stage, page, apps.workPaused, searching::value)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                    AppList(found, top, pressed, typed, searching::value, list, stretch, stage, page, taps)
+                    AppList(found, top, pressed, typed, !atWork, searching::value, list, stretch, stage, page, taps)
                     TopApps(top, false, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
+                    if (working) WorkList(apps, atWork, visit.isHome, searching::value, workList, stretch, stage, page, taps)
                 }
                 // Above the list, which would otherwise take every touch while it is closed.
                 if (!motion.listOpen) {
@@ -685,13 +695,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Letters(stage, page)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
-                found.firstOrNull()?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
+                (if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app)?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
             }
             SearchTarget(stage, feel)
+            if (apps.work.isNotEmpty()) Door(stage, page, !typed, news)
             if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
             Floor(
                 pager, music, widgets, ids, extras, stage, palette,
-                open = { name, from -> apps.all.find { it.packageName == name }?.let { taps.open(it, from) } },
+                open = { name, from -> apps.all.filter { it.packageName == name }.minByOrNull(App::work)?.let { taps.open(it, from) } },
                 add = { chosen = Page(widgets = true); motion.moveSettings(true) },
                 tell = { told = it },
                 closed = { dismissed = music.playing },
@@ -699,7 +710,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
             val hung = hanging
             if (changing && hung != null) Walls(
-                hung, pictures, (apps.all + apps.hidden).find { it.packageName == Muzei.APP }, stage, palette, night, ::tell,
+                hung, pictures, (apps.all + apps.hidden).find { it.packageName == Muzei.APP && !it.work }, stage, palette, night, ::tell,
                 choose = {
                     painting?.cancel()
                     painting = scope.launch {
@@ -820,8 +831,8 @@ private fun Search(
                 // The bar is laid out like a row of the list. As it gathers into its bubble, the icon wipes the words away.
                 val bar = stage.bar
                 val gathered = stage.gathered.coerceIn(0f, 1f)
-                val icon = lerp(stage.column, bar.right - bar.height / 2, gathered)
-                clipRect(left = icon + 16 * stage.dp, right = bar.right - 20 * stage.dp) {
+                val icon = lerp(stage.column, bar.right - bar.height / 2 - stage.door(), gathered)
+                clipRect(left = icon + 16 * stage.dp, right = bar.right - maxOf(20f, stage.door() / stage.dp + 12) * stage.dp) {
                     this@drawWithContent.drawContent()
                     if (query.text.isEmpty()) drawText(
                         hint, palette.quiet, Offset(stage.words, (size.height - hint.size.height) / 2),
@@ -862,7 +873,7 @@ private fun SearchTarget(stage: Stage, feel: Feel) {
     if (!stage.motion.listOpen || !stage.motion.tucked) return
     Box(
         Modifier
-            .offset { stage.bar.center.let { IntOffset((it.x - 32 * stage.dp).roundToInt(), (it.y - 32 * stage.dp).roundToInt()) } }
+            .offset { stage.bar.run { IntOffset((left + height / 2 - 32 * stage.dp).roundToInt(), (center.y - 32 * stage.dp).roundToInt()) } }
             .size(64.dp)
             .semantics { contentDescription = "Search" }
             .clickable(null, null) {

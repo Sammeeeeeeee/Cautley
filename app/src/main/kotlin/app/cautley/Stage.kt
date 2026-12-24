@@ -53,6 +53,10 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     /** 1 when search waits in its bubble. Pulling the sheet down turns the bubble back into the dock. */
     val gathered get() = motion.gathered * smooth(.4f, 1f, motion.open)
+    /** The same for work: on the way home it turns back into the apps in the dock. */
+    val worked get() = motion.worked * smooth(.4f, 1f, motion.open)
+    /** How much of the bar the way to work takes up. */
+    var door by mutableStateOf({ 0f })
 
     /** Where the dock is now. It comes up as the home screen arrives, and leaves when the alphabet takes its place. */
     val dock get() = lifted(motion.arrived)
@@ -63,19 +67,21 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     fun landed(i: Int) = motion.landed(abs(i - source))
     fun seat(i: Int) = Offset(slot(i), lifted(landed(i)))
 
+    /** Where the search bar rests, over the keyboard if there is one. */
+    val barY get() = min(keyboardTop - 14 * dp, size.height - max(navigationBar + 8 * dp, 26 * dp)) - 28 * dp
+
     /** The lower floor: a dock at 0, a search bar at 1, one shape all the way between. */
     val bar: Rect
         get() {
             val open = motion.open
-            val seat = min(keyboardTop - 14 * dp, size.height - max(navigationBar + 8 * dp, 26 * dp)) - 28 * dp
-            val y = lerp(dock, seat, open)
+            val y = lerp(dock, barY, open)
             val turned = smooth(.08f, .9f, open)
             val pull = min(abs(motion.speed) * 2.2f, 9f) * dp
             val half = dockHalf - pull * 1.6f
             val tall = lerp(38f, 28f, turned) * dp + pull * .9f
             val low = motion.sunk * smooth(.4f, 1f, open) * 130 * dp
             return Rect(
-                lerp(size.width / 2 - half, size.width - 80 * dp, gathered),
+                lerp(size.width / 2 - half, size.width - 80 * dp - door(), gathered),
                 y - tall + low,
                 lerp(size.width / 2 + half, size.width - 24 * dp, gathered),
                 y + tall + low,

@@ -18,6 +18,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.database.MatrixCursor
@@ -33,6 +34,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
+import android.os.UserManager
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.WindowInsets
@@ -93,10 +95,19 @@ abstract class Rig {
         private val installer get() = app.packageManager.packageInstaller
 
         @Implementation
-        fun startMainActivity(name: ComponentName, user: UserHandle, from: Rect?, options: Bundle?) = app.startActivity(Intent().setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        fun startMainActivity(name: ComponentName, user: UserHandle, from: Rect?, options: Bundle?) {
+            whose = user
+            app.startActivity(Intent().setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
 
         @Implementation
         public override fun getActivityList(name: String?, user: UserHandle): List<LauncherActivityInfo> = super.getActivityList(name, user).filter { it.componentName !in gone }
+
+        @Implementation
+        fun getProfiles() = listOfNotNull(Process.myUserHandle(), second)
+
+        @Implementation
+        fun getLauncherUserInfo(user: UserHandle) = make("android.content.pm.LauncherUserInfo", if (user == second) kind else "android.os.usertype.full.SYSTEM", 0, Bundle()) as LauncherUserInfo
 
         @Implementation
         public override fun registerPackageInstallerSessionCallback(executor: Executor, callback: PackageInstaller.SessionCallback) = installer.registerSessionCallback(callback, Handler(Looper.getMainLooper()))
@@ -126,6 +137,8 @@ abstract class Rig {
             placed = intArrayOf()
             given = 0
             gone = emptySet()
+            second = null
+            kind = UserManager.USER_TYPE_PROFILE_MANAGED
             prepare()
         }
     }
@@ -149,26 +162,22 @@ abstract class Rig {
     protected open fun prepare() {}
 
     /** Puts an app on the phone, which answers to [filter]. */
-    protected fun install(name: String, colour: Int, id: String = "app.${name.lowercase()}", filter: IntentFilter? = null, entry: String = "Main") {
+    protected fun install(name: String, colour: Int, id: String = "app.${name.lowercase()}", filter: IntentFilter? = null, entry: String = "Main", user: UserHandle = Process.myUserHandle()) {
         val about = ApplicationInfo().apply { packageName = id; sourceDir = "/$id"; nonLocalizedLabel = name; uid = 10_100 }
         val activity = ActivityInfo().apply { exported = true; packageName = id; this.name = "$id.$entry"; applicationInfo = about; nonLocalizedLabel = name }
         shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(id, activity.name))
         shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = id; applicationInfo = about; activities = arrayOf(activity) })
         shadowOf(app.packageManager).addDrawableResolution(id, 0, AdaptiveIconDrawable(ColorDrawable(colour), ColorDrawable(0)))
         val states = make("android.content.pm.IncrementalStatesInfo", false, 1f, 0L)
-        val info = make("android.content.pm.LauncherActivityInfo", app, make("android.content.pm.LauncherActivityInfoInternal", activity, states, Process.myUserHandle(), false))
+        val info = make("android.content.pm.LauncherActivityInfo", app, make("android.content.pm.LauncherActivityInfoInternal", activity, states, user, false))
         shadowOf(app.getSystemService(LauncherApps::class.java)).run {
-            addActivity(Process.myUserHandle(), info as LauncherActivityInfo)
-            addEnabledPackage(Process.myUserHandle(), id)
+            addActivity(user, info as LauncherActivityInfo)
+            addEnabledPackage(user, id)
         }
         if (filter != null) shadowOf(app.packageManager).run {
             addIntentFilterForActivity(ComponentName(id, activity.name), filter.apply { addCategory(Intent.CATEGORY_DEFAULT) })
         }
     }
-
-    /** Android keeps these to itself. */
-    private fun make(name: String, vararg of: Any?): Any =
-        Class.forName(name).declaredConstructors.first { it.parameterCount == of.size }.apply { isAccessible = true }.newInstance(*of)
 
     protected fun start() {
         val inset = { dp: Int -> (dp * app.resources.displayMetrics.density).toInt() }
@@ -259,6 +268,14 @@ abstract class Rig {
         private var given = 0
         /** What apps can no longer be opened by. */
         var gone = emptySet<ComponentName>()
+        /** On which side the last app was opened. */
+        var whose: UserHandle? = null
+        /** Android keeps these to itself. */
+        private fun make(name: String, vararg of: Any?): Any =
+            Class.forName(name).declaredConstructors.first { it.parameterCount == of.size }.apply { isAccessible = true }.newInstance(*of)
+        /** Who else is on the phone, and as what. */
+        var second: UserHandle? = null
+        var kind = ""
         /** 21 June 2026, 10:23:38 in London. */
         const val NOON = 1_782_033_818_000L
         val CLOCK = SemanticsMatcher("the clock") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Change the clock" }

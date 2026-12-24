@@ -36,6 +36,7 @@ data class Palette(
     val ground: Color, val ink: Color, val text: Color, val dark: Boolean, val photo: Boolean = false,
     /** What each of the clock's four figures is painted with, when they are not all alike. */
     val inks: List<Color> = emptyList(),
+    val work: Wear = Wear(ink, text, ground),
 ) {
     val quiet get() = text.copy(alpha = .6f)
     val faint get() = text.copy(alpha = .16f)
@@ -45,11 +46,17 @@ data class Palette(
     fun towards(other: Palette, t: Float) = when {
         t <= 0f || this == other -> this
         t >= 1f -> other
-        else -> Palette(lerp(ground, other.ground, t), lerp(ink, other.ink, t), lerp(text, other.text, t), if (t < .5f) dark else other.dark, photo, if (inks == other.inks) inks else List(4) { lerp(ink(it), other.ink(it), t) })
+        else -> Palette(lerp(ground, other.ground, t), lerp(ink, other.ink, t), lerp(text, other.text, t), if (t < .5f) dark else other.dark, photo, if (inks == other.inks) inks else List(4) { lerp(ink(it), other.ink(it), t) }, work.towards(other.work, t))
     }
 
     /** What the figure at [i] of the clock is painted with. */
     fun ink(i: Int) = inks.getOrElse(i) { ink }
+}
+
+/** The one colour of everything at work: on the page, as the plate of an icon, and as the [sign] on that plate. */
+@Immutable
+data class Wear(val ink: Color, val plate: Color, val sign: Color) {
+    fun towards(other: Wear, t: Float) = if (this == other) this else Wear(lerp(ink, other.ink, t), lerp(plate, other.plate, t), lerp(sign, other.sign, t))
 }
 
 /** [palette], but when it changes, everything painted with this turns from the one into the other. */
@@ -106,6 +113,8 @@ fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: T
         else -> emptyList()
     }
     val through = window(picture)
+    val work = second(base, listOf(second, first), night, photo = false)
+    fun Palette.working() = copy(work = Wear(palette(work, dark).ink, palette(work, dark, photo = true).ink, palette(work, !dark, photo = true).ink))
     // What is seen through the clock has to stand out from the ground around it.
     val ground = if (through) !(if (face == Face.Corner) picture!!.high else picture!!.dark) else night
     fun on(dark: Boolean): Palette {
@@ -114,9 +123,9 @@ fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: T
             through -> paper(colour, ground, night)
             else -> palette(colour, dark, photo = picture != null)
         }
-        return of(base).copy(inks = inks.map { of(it).ink })
+        return of(base).copy(inks = inks.map { of(it).ink }).working()
     }
-    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night || picture?.dark == true && !bare(picture)), palette(base, night))
+    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night || picture?.dark == true && !bare(picture)).working(), palette(base, night).working())
 }
 
 private val FOUR = listOf(263f, 330f, 20f, 200f).map { oklch(.6f, .15f, it) }
