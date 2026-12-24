@@ -31,6 +31,7 @@ stays() {
   open; sleep 9; one=$(alive); sleep 5; two=$(alive)
   adb exec-out screencap -p > "$1.png"
   adb logcat -b crash -d | grep -v "beginning of" > crash.txt
+  adb logcat -b system -d | grep "ANR in app.cautley" >> crash.txt
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
