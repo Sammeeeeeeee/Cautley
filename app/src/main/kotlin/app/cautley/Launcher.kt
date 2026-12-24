@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -180,6 +181,24 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
     }
+    // Android asks in front of the launcher before it locks an app.
+    LifecycleResumeEffect(apps.all) {
+        val look = scope.launch { apps.seeLocks() }
+        onPauseOrDispose { look.cancel() }
+    }
+    // Something locked can be in the dock, beside a letter, or in the list as far as it is scrolled.
+    val secret by remember(groups) {
+        derivedStateOf {
+            val away = apps.away
+            val docked = apps.dock.any { it.id in away }
+            when {
+                away.isEmpty() || motion.settingsOpen -> false
+                motion.open > .05f -> list.layoutInfo.visibleItemsInfo.any { if (it.key == "top") docked && query.text.isBlank() else it.key in away }
+                else -> docked || groups[motion.letter].orEmpty().any { it.id in away }
+            }
+        }
+    }
+    Blinds(choices.blinds && secret)
     val feel = LocalFeel.current
     val lift = remember { Lift(scope) }
     val carry = remember(stage) { Carry(scope, stage, apps, lift, feel) }

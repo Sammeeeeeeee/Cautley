@@ -63,12 +63,6 @@ class App(val info: LauncherActivityInfo) {
     val waiting get() = Notices.waiting[owner] ?: 0
 }
 
-/** Whether Android asks who it is before it opens an app, or null if it cannot. It only tells the home app. */
-fun LauncherApps.locked(name: String): Boolean? {
-    if (Build.VERSION.SDK_INT < 37 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2) return null
-    return runCatching { getApplicationInfo(name, 0, Process.myUserHandle()).takeIf { it.isAppLockSupported }?.isAppLockEnabled }.getOrNull()
-}
-
 class Apps(private val context: Context, private val choices: Choices) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
     private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
@@ -265,7 +259,13 @@ class Apps(private val context: Context, private val choices: Choices) {
         context.packageManager.packageInstaller.requestArchive(app.packageName, answer.intentSender)
     }
 
-    suspend fun locked(app: App) = if (app.info.user != Process.myUserHandle()) null else withContext(Dispatchers.IO) { launcher.locked(app.packageName) }
+    /** Whether Android asks who it is before it opens [app], or null if it cannot. It only tells the home app. */
+    suspend fun locked(app: App): Boolean? {
+        if (Build.VERSION.SDK_INT < 37 || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.CINNAMON_BUN_2 || app.info.user != Process.myUserHandle()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { launcher.getApplicationInfo(app.packageName, 0, app.info.user).takeIf { it.isAppLockSupported }?.isAppLockEnabled }.getOrNull()
+        }
+    }
 
     suspend fun seeLocks() {
         locks = withContext(Dispatchers.IO) { named.mapNotNull { app -> locked(app)?.let { app.id to it } }.toMap() }

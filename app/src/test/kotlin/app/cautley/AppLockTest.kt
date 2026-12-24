@@ -11,6 +11,7 @@ import android.os.Process
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -149,8 +150,7 @@ class AppLockTest : Rig() {
             moveToState(Lifecycle.State.STARTED)
             moveToState(Lifecycle.State.RESUMED)
         }
-        settle()
-        find("Unlock Browser").assertExists()
+        rule.waitUntil(20_000) { settle(); rule.onAllNodes(hasContentDescription("Unlock Browser")).fetchSemanticsNodes().isNotEmpty() }
         find("Search apps").performTextInput("pho")
         settle()
         find("Unlock Browser").assertDoesNotExist()

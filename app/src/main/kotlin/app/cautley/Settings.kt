@@ -48,7 +48,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
@@ -111,12 +109,6 @@ fun Settings(
     }
     if (path.isNotEmpty()) BackHandler(onBack = ::back)
     val see = pictures.of(night)?.sharp != null
-    val scope = rememberCoroutineScope()
-    // Android asks in front of the launcher before it locks an app.
-    LifecycleResumeEffect(apps) {
-        val look = scope.launch { apps.seeLocks() }
-        onPauseOrDispose { look.cancel() }
-    }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(palette.ground, alpha = if (see) 1f else smooth(0f, .6f, motion.settings)) }.clickable(null, null) {}) {
         Column(
             Modifier.fillMaxSize()
@@ -169,7 +161,7 @@ fun Settings(
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
-                    Room.Hidden -> HiddenRoom(apps, choices, grants, palette, ::back, { path += Room.Choice }, open)
+                    Room.Hidden -> HiddenRoom(apps, choices, palette, ::back, { path += Room.Choice }, open)
                     Room.Choice -> ChoiceRoom(apps, choices, palette)
                     Room.Gestures -> GestureRoom(palette, ::back, guide)
                     Room.Access -> AccessRoom(grants, palette, ::back)
@@ -219,8 +211,8 @@ fun Line(name: String, palette: Palette, says: String = "", go: (() -> Unit)?) =
 /** Something Android only lets the person allow. */
 class Grant(val name: String, val given: Boolean, val ask: () -> Unit)
 
-class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val blinds: Grant?, val files: Grant?) {
-    val all get() = listOfNotNull(home, usage, notices, calendar, lock, blinds, files)
+class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val lock: Grant, val files: Grant?) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, lock, files)
 }
 
 @Composable
@@ -251,7 +243,6 @@ private fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, mus
             if (mayRead) context.go(context.own(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
         Grant("Double tap to lock", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        if (!Blinds.there) null else Grant("Privacy display", Lock.allowed) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         },
