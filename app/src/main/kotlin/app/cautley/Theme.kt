@@ -90,7 +90,7 @@ fun Choices.bare(picture: Picture?) = tint == Tint.Block || window(picture)
 /** What everything would look like with this [tint]. */
 fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: Tint): Colours {
     val first = picture?.accent ?: Color(context.getColor(android.R.color.system_accent1_500))
-    val second = picture?.second ?: second(first, listOf(Color(context.getColor(android.R.color.system_accent3_500))))
+    val second = picture?.second ?: second(first, listOf(Color(context.getColor(android.R.color.system_accent3_500))), night, photo = false)
     val base = when (tint) {
         Tint.Second -> second
         Tint.Hue -> oklch(.6f, .15f, hue)
@@ -170,13 +170,12 @@ private fun clean(hue: Float) = when (hue) {
     else -> hue
 }
 
-/** The first of [others] that will not end up looking like [first], or else the colour opposite it. */
-fun second(first: Color, others: List<Color>): Color {
-    val lab = Lab(first.toArgb())
-    val grey = lab.strength < .5f
-    fun seen(hue: Float) = deep(clean(hue))
-    return others.find { Lab(it.toArgb()).run { strength > .5f && (grey || abs((seen(hue) - seen(lab.hue) + 540) % 360 - 180) > 40) } }
-        ?: oklch(.6f, .15f, if (grey) 25f else (lab.hue + 180) % 360)
+/** The first of [others] that can still be told from [first] once it is as light or [dark] as the clock, or else the colour opposite it. */
+fun second(first: Color, others: List<Color>, vararg dark: Boolean, photo: Boolean = true): Color {
+    fun seen(colour: Color) = dark.map { Lab(palette(colour, it, photo).ink.toArgb()) }
+    val mine = seen(first)
+    return others.find { other -> Lab(other.toArgb()).strength > .5f && seen(other).zip(mine).all { (a, b) -> a.far(b) > .11f } }
+        ?: Lab(first.toArgb()).run { oklch(.6f, .15f, if (strength < .5f) 25f else (hue + 180) % 360) }
 }
 
 /** The strongest colour of this lightness and hue that a screen can show, up to a limit. */
@@ -208,6 +207,7 @@ class Lab(argb: Int) {
     val hue get() = hue(a, b)
     /** From grey to a colour worth the name. */
     val strength get() = smooth(.02f, .06f, chroma)
+    fun far(other: Lab) = hypot(hypot(a - other.a, b - other.b), lab.red - other.lab.red)
 }
 
 fun hue(a: Float, b: Float) = (atan2(b, a) * 180 / PI.toFloat() + 360) % 360

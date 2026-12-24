@@ -121,7 +121,7 @@ class Pictures(private val context: Context) {
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
             val main = listOfNotNull(it.primaryColor, it.secondaryColor, it.tertiaryColor).map { Color(it.toArgb()) }
             val (ink, veil) = stand(main, dark)
-            Picture(null, null, accent(it), second(accent(it), main), ink, veil)
+            Picture(null, null, accent(it), second(accent(it), main, ink), ink, veil)
         }
         ready = true
     } }
@@ -280,7 +280,7 @@ class Pictures(private val context: Context) {
         val pale = small.veiled()
         val (high, haze) = stand(pale.rows(0, sky), night)
         val soft = blur(pale)
-        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small)), dark, high = high, haze = haze, shade = shade(soft))
+        return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small), dark, high), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
 

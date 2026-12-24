@@ -56,11 +56,25 @@ class WallsTest : Rig() {
         for (dark in listOf(false, true)) for (wall in Wall.entries) {
             hang(wall, dark)
             val home = choices.colours(app, pictures.of(dark), dark, Tint.Two).home
-            val (one, other) = listOf(0, 2).map { home.ink(it).convert(ColorSpaces.Oklab) }
-            assertTrue("$wall", hypot(hypot(one.green - other.green, one.blue - other.blue), one.red - other.red) > .09f)
+            assertTrue("$wall", far(home.ink(0), home.ink(2)) > .1f)
             // Only the one for the day is to be seen.
             if (!dark) clear().let { assertTrue("$wall $it", it > 1.6f) }
         }
+    }
+
+    @Test
+    fun `two colours can be told apart whatever a photo of your own shows`() {
+        for (dark in listOf(false, true)) for (hue in 0 until 360 step 10) for (next in 0 until 360 step 10) {
+            val first = oklch(.6f, .15f, hue.toFloat())
+            val second = second(first, listOf(oklch(.6f, .15f, next.toFloat())), dark)
+            assertTrue("$hue and $next", far(palette(first, dark, true).ink, palette(second, dark, true).ink) > .1f)
+        }
+    }
+
+    private fun far(one: Color, other: Color): Float {
+        val a = one.convert(ColorSpaces.Oklab)
+        val b = other.convert(ColorSpaces.Oklab)
+        return hypot(hypot(a.green - b.green, a.blue - b.blue), a.red - b.red)
     }
 
     /** How well the clock in the corner stands out from the fifth around it that is worst for it. */
