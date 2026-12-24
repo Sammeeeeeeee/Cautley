@@ -49,6 +49,9 @@ jobs:
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
           .github/start.sh last.apk new.apk
 
+      - name: Cost
+        run: .github/cost.sh
+
       - uses: actions/upload-artifact@v5
         if: always()
         with:
