@@ -144,7 +144,7 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
         // Each takes what it needs. One that would be cut to nothing waits its turn.
         val placed = (if (piled) parts.take(3) else parts).mapIndexedNotNull { i, part ->
             val left = words.width.toInt() - if (piled) 0 else x
-            if (!piled && i > 0 && left < 120 * stage.dp) return@mapIndexedNotNull null
+            if (!piled && i > 0 && left < 10.9f * stage.text) return@mapIndexedNotNull null
             val it = part.measure(Constraints(maxWidth = left.coerceAtLeast(0)))
             (it to x).also { _ -> x += it.width + gap }
         }
@@ -154,7 +154,7 @@ fun Events(now: Long, visits: Int, choices: Choices, stage: Stage, palette: () -
             val middle = (stage.spot(Offset(rest.middle, 0f)).x - long / 2).coerceIn(words.left, maxOf(words.left, words.right - long))
             val from = lerp(words.left, middle, rest.round)
             placed.forEachIndexed { i, (it, x) ->
-                val up = (placed.lastIndex - i) * 24 * stage.dp * rest.piled
+                val up = (placed.lastIndex - i) * 2.2f * stage.text * rest.piled
                 it.place((from + x * (1 - rest.piled)).roundToInt(), (words.top - it[FirstBaseline] - up).roundToInt())
             }
         }

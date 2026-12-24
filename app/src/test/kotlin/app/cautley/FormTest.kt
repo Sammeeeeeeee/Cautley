@@ -19,8 +19,8 @@ class FormTest {
     private val small = Cut.small(context)
 
     /** What is wrong with a clock, in words. */
-    private fun wrong(wish: Wish, room: Float, high: Float): List<String> {
-        val form = form(wish, room, high, 1f, 11f)
+    private fun wrong(wish: Wish, room: Float, high: Float, text: Float): List<String> {
+        val form = form(wish, room, high, 1f, text)
         val rest = form.rest
         val faults = mutableListOf<String>()
         val figures = form.places.map { mark ->
@@ -33,13 +33,18 @@ class FormTest {
             if (box.left < -room / 2 - slack || box.right > room / 2 + slack) faults += "$name is off the side: ${box.left} to ${box.right}"
             if (box.top < -high - 1) faults += "$name is off the top: ${box.top} of ${-high}"
         }
-        for ((mark, path) in figures) inside(mark.says, box(path))
+        for ((mark, path) in figures) {
+            inside(mark.says, box(path))
+            // Tails may go behind it.
+            val hidden = (mark.at.y + 30) / (mark.at.y - box(path).top)
+            if (wish.face != Face.Sun && hidden > .25f) faults += "the dock hides ${(hidden * 100).toInt()} % of ${mark.says}"
+        }
         // Between any two things that are not letters of the same row, there is some air.
         fun touches(one: Path, other: Path) = RectF.intersects(box(one), box(other)) &&
             Path(one).run { op(other, Path.Op.INTERSECT); !isEmpty && box(this).let { it.width() > .5f && it.height() > .5f } }
         for (i in figures.indices) for (j in 0 until i) if (touches(figures[i].second, figures[j].second)) faults += "${figures[i].first.says} touches ${figures[j].first.says}"
         val strips = listOfNotNull(rest.tape?.let { "tape" to it }, rest.week?.let { "week" to it }).map { (name, it) -> name to RectF(it.left, it.top - DISC, it.right, it.top + DISC) }
-        val words = "words" to RectF(rest.words.left, rest.words.top - 11, rest.words.right, rest.words.top + 4)
+        val words = "words" to RectF(rest.words.left, rest.words.top - text, rest.words.right, rest.words.top + .36f * text)
         for ((name, it) in strips + words) {
             inside(name, it)
             val path = Path().apply { addRect(it, Path.Direction.CW) }
@@ -74,13 +79,13 @@ class FormTest {
         val spelt = List(60) { words(1, it, true) { n -> SPELL[n] }.drop(1).joinToString(" ").ifEmpty { "zero" } }
         val faults = LinkedHashMap<String, Int>()
         var count = 0
-        for ((wide, high) in listOf(312f to 660f, 364f to 720f, 312f to 540f)) for (face in Face.entries) for (seconds in Seconds.entries) for (day in Day.entries) {
+        for ((wide, high, text) in ROOMS) for (face in Face.entries) for (seconds in Seconds.entries) for (day in Day.entries) {
             val cut = Cut.of(context, type, if (seconds == Seconds.Weight) type.heaviest else type.weight)
             val all = when (face) { Face.Dial -> listOf(listOf(DIAL)); Face.Sun -> listOf(listOf(SUN), listOf(MOON)); Face.Words -> words; else -> said }
             for (it in all) for (through in if (face == Face.Sun) listOf(0f, .3f, .5f, 1f) else listOf(.5f)) {
                 count++
                 val date = if (day == Day.Row) "Wed 24" else if (day == Day.Between) "WEDNESDAY 24 SEPTEMBER" else ""
-                for (fault in wrong(Wish(face, cut, small, it, seconds, day, date, spelt, through), wide, high)) faults.merge("$face $type $seconds $day ${wide.toInt()}x${high.toInt()} $it $through: ${fault.replace(Regex("at \\d+.*"), "").replace(Regex("\\.\\d+"), "")}", 1, Int::plus)
+                for (fault in wrong(Wish(face, cut, small, it, seconds, day, date, spelt, through), wide, high, text)) faults.merge("$face $type $seconds $day ${wide.toInt()}x${high.toInt()}/${text.toInt()} $it $through: ${fault.replace(Regex("at \\d+.*"), "").replace(Regex("\\.\\d+"), "")}", 1, Int::plus)
             }
         }
         System.getenv("SHOTS")?.let { File(it, "sweep_$type.txt").writeText("$count clocks\n" + faults.entries.joinToString("\n") { "${it.key} (${it.value})" }) }
@@ -97,6 +102,8 @@ class FormTest {
     @Test fun bubble() = sweep(Type.Bubble)
 
     private companion object {
+        /** Phones, then with everything on them as big as Android allows, a foldable that is open, and a tablet both ways up. */
+        val ROOMS = listOf(Triple(312f, 660f, 11f), Triple(364f, 720f, 11f), Triple(312f, 540f, 11f), Triple(312f, 660f, 22f), Triple(229f, 470f, 22f), Triple(625f, 640f, 11f), Triple(752f, 1080f, 11f), Triple(1232f, 600f, 11f))
         val SPELL = List(60) { n ->
             val ones = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
             val tens = listOf("", "", "twenty", "thirty", "forty", "fifty")

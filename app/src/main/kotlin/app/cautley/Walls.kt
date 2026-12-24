@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -236,7 +237,7 @@ fun Walls(
                 Modifier.semantics { selected = it == kind }.clickable(null, null, role = Role.Tab) {
                     feel.press()
                     kind = it
-                }.padding(horizontal = 8.dp, vertical = 16.dp),
+                }.fillMaxHeight().padding(horizontal = 8.dp).wrapContentHeight(),
                 Body.copy(fontWeight = FontWeight.SemiBold), color = { lerp(palette.quiet, palette.ink, on.coerceIn(0f, 1f)) },
             )
         }

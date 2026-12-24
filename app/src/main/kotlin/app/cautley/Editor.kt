@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -67,7 +68,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -190,7 +190,9 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
     Tab.entries.forEachIndexed { i, it ->
         val on by animateFloatAsState(if (it == tab) 1f else 0f, spring(.6f, 600f))
         val measurer = rememberTextMeasurer()
-        val letters = remember { measurer.measure("Aa", TextStyle(fontFamily = Body.fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)) }
+        // It is an icon, and no bigger than the others when letters are.
+        val size = with(LocalDensity.current) { 19.dp.toSp() }
+        val letters = remember(size) { measurer.measure("Aa", TextStyle(fontFamily = Body.fontFamily, fontWeight = FontWeight.SemiBold, fontSize = size)) }
         Place(i, it.says, stage, Modifier.semantics { selected = it == tab }, {
             feel.press()
             sliding = false

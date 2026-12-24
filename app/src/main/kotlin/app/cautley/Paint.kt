@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ComposeShader
 import android.graphics.Matrix
@@ -32,14 +33,15 @@ import kotlin.math.sin
 
 /** Paints with the wallpaper, exactly where the wallpaper is. */
 class Brushes(val picture: Picture?) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val sharp = picture?.sharp?.let(::shader)
-    private val soft = picture?.soft?.let(::shader)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sharp = picture?.sharp?.asAndroidBitmap()?.let(::shader)
+    private val soft = picture?.soft?.asAndroidBitmap()?.let(::shader)
     private val matrix = Matrix()
     private var cut: Pair<Subject, ComposeShader>? = null
     private var mask: BitmapShader? = null
 
-    private fun shader(image: ImageBitmap) = BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    /** Smooth at any size. One shader inside another takes no notice of what the paint says about that. */
+    private fun shader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
 
     private fun lay(image: ImageBitmap, area: Size, stage: Stage) = matrix.apply {
         val by = max(area.width / image.width, area.height / image.height) * stage.zoom
@@ -65,7 +67,7 @@ class Brushes(val picture: Picture?) {
         val image = picture.sharp ?: return
         val photo = sharp ?: return
         if (cut?.first !== subject) {
-            val shape = BitmapShader(subject.shape, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val shape = shader(subject.shape)
             mask = shape
             cut = subject to ComposeShader(photo, shape, PorterDuff.Mode.DST_IN)
         }

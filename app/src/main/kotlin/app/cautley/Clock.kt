@@ -288,8 +288,11 @@ private fun Type.at(step: Int) = 100 + (heaviest - 100) * step / WEIGHTS
 /** The day the way it is written here, without anything between its parts. */
 fun Context.date(now: Long, parts: String): String {
     val locale = resources.configuration.locales[0] ?: Locale.ENGLISH
-    return DateFormat.format(DateFormat.getBestDateTimePattern(locale, parts), now).toString().replace(Regex("[,.]"), "")
+    return undotted(DateFormat.format(DateFormat.getBestDateTimePattern(locale, parts), now).toString())
 }
+
+/** Without its commas and dots, other than the dot between two numbers. */
+fun undotted(date: String) = date.replace(Regex("[,،]|(?<!\\d)\\.|\\.(?!\\s?\\d)"), "")
 
 /** Slow to make, so it is kept for as long as the language stays the same. */
 private var speller: Pair<Locale, MessageFormat>? = null

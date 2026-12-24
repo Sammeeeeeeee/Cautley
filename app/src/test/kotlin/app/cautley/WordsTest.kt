@@ -15,6 +15,14 @@ class WordsTest {
     }
 
     @Test
+    fun `a date keeps only the dots between numbers`() {
+        assertEquals("Sun 21 Jun", undotted("Sun, 21 Jun"))
+        assertEquals("So 21 Juni", undotted("So., 21. Juni"))
+        assertEquals("su 21.6", undotted("su 21.6."))
+        assertEquals("ne 21. 6", undotted("ne 21. 6."))
+    }
+
+    @Test
     fun `other languages only count, in at most three lines`() {
         assertEquals(listOf("neuf"), words(9, 0, false, french::getValue))
         assertEquals(listOf("neuf", "cinq"), words(9, 5, false, french::getValue))

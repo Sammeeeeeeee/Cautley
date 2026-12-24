@@ -66,7 +66,7 @@ class Cut private constructor(context: Context, val type: Type, weight: Int, pri
     /** [text] with its letters so far apart that it is [wide] wide, or on its own if it is wider than that. */
     @Synchronized
     fun spread(text: String, wide: Float): Glyph {
-        val own = cut(text, 0f)
+        val own = this[text]
         return cut(text, ((wide - own.wide) / (text.length - 1).coerceAtLeast(1)).coerceAtLeast(0f))
     }
 
