@@ -85,13 +85,15 @@ private const val REST = .66f
 private class Show(val says: String, val play: Hand.() -> Unit)
 
 private val SHOWS = listOf(
-    Show("Swipe up for every app") {
+    Show("Swipe up to search") {
         clock(1 - done)
         dock(alpha = 1 - done)
-        rows(done)
-        finger(.5f to .78f, .5f to .36f)
+        rows(done, 3)
+        for (y in 0..2) for (x in 0..5) bar(.06f + x * .15f, lerp(1f, .7f, done) + y * .095f, .12f, .075f, soft, done)
+        bar(.06f, lerp(.86f, .56f, done), .88f, .1f, ink, .85f * done)
+        finger(.5f to .84f, .5f to .4f)
     },
-    Show("Slide down an edge for letters") {
+    Show("Swipe down the edge for A to Z") {
         clock(1 - done)
         dock(alpha = 1 - done)
         for (i in 0..8) dot(.93f, .2f + i * .062f, .013f, soft, done)
@@ -113,19 +115,19 @@ private val SHOWS = listOf(
         bar(.54f, .725f + .14f * (1 - done), .32f, .11f, soft, done)
         finger(.78f to .905f, .26f to .905f)
     },
-    Show("Hold an app for more") {
+    Show("Hold an app for options") {
         clock()
         dock(lifted = done)
         bar(.1f, .8f - .27f * done, .62f, .25f * done, ink, .85f * done)
         finger(.2f to .905f)
     },
-    Show("Hold the clock to change it") {
+    Show("Hold the clock to edit") {
         clock(1 - done)
         for (i in 0..1) bar(.12f + i * .4f, lerp(.4f, .32f, done), .34f, lerp(.4f, .48f, done), ink, .85f * done, .12f)
         dock()
         finger(.5f to .58f)
     },
-    Show("Hold a widget to change it") {
+    Show("Hold a widget to edit") {
         val tall = lerp(.18f, .34f, done)
         clock(1f, tall)
         dock(tall)
@@ -138,13 +140,6 @@ private val SHOWS = listOf(
         bar(0f, 0f, 1f, 1f, if (dark) Color.Black else Color(0xFF17171B), smooth(.5f, .6f, t) * back)
         for (from in listOf(.16f, .32f)) dot(.5f, .3f, lerp(.05f, .2f, smooth(from, from + .16f, t)), ink, (1 - smooth(from + .04f, from + .2f, t)) * smooth(from - .02f, from, t))
         dot(.5f, .3f, .075f, ink, smooth(.5f, .6f, t) * back)
-    },
-    Show("Go home twice to search") {
-        clock(1 - done)
-        dock(alpha = 1 - done)
-        for (y in 0..2) for (x in 0..5) bar(.06f + x * .15f, lerp(1f, .7f, done) + y * .095f, .12f, .075f, soft, done)
-        bar(.06f, lerp(.86f, .56f, done), .88f, .1f, ink, .85f * done)
-        finger(.5f to .97f, .5f to .76f)
     },
 )
 

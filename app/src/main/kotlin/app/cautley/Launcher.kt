@@ -614,7 +614,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                                 onClick = motion::hideLetters,
                             )
                             .semantics {
-                                customActions = listOf(CustomAccessibilityAction("All apps") { motion.move(true); true })
+                                customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
                             },
                     )
                     ClockTarget(now, stage, lock.takeIf { choices.lock }) {
@@ -828,7 +828,7 @@ private fun Ask(apps: Apps, isHome: Boolean, stage: Stage, palette: Palette) {
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     val text = when {
         !isHome -> "Set as home app"
-        !apps.usageAllowed -> "Show my most used apps"
+        !apps.usageAllowed -> "Show most used apps"
         else -> return
     }
     if (stage.motion.lettersOpen) return
