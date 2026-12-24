@@ -46,6 +46,10 @@ adb exec-out screencap -p > last.png
 adb install -r -g "$2" || exit 1
 keep behind=false; stays front
 keep behind=true; stays behind
+# Only a real phone can draw the first three.
+adb shell cmd uimode night yes
+for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
+adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
 
 # Without the name of the wallpaper it is anyone's photo.
