@@ -1,25 +1,23 @@
 **New**
-- **Clock**: hold it to change it. 8 layouts, 8 typefaces, 4 fills and 7 ways to colour it. Add seconds in 10 ways, or the date in 4
-- **Behind the subject**: the clock can stand behind what is in your photo
-- **Wallpapers**: 32 built in, from the Library of Congress, NASA, the Cleveland Museum of Art and Cautley itself
-- **Hold a widget** to change it: drag it to any height, move it left or right, set it up again, or remove it
-- **Icon packs** are named, sorted and can be filtered when you choose an icon
-- **Counts** also show in the list and in search
+- **Settings** starts from your own home screen, in small. Lines lead from its wallpaper, clock and icons to where you change them
+- **Light, Auto or Dark** for Cautley alone
+- **Gestures**, **Permissions** and **About** have pages of their own
+- **App lock**: a line in Settings leads to Android's own, on phones that have it
 
 **Better**
-- Hold an app and its icon jumps, wobbles and stays up until you let go
-- The letter bubble falls back into the column, in line with the other letters
-- Back from an app leads to the list, the letters or the search you opened it from. Coming home still leads home
-- In dark mode the wallpaper stays visible behind the list, the letters and search
-- New haptics for everything you hold, drag, turn and let go
-- The panel closes by itself, unless music plays
-- Faster, and kinder to the battery
+- **Behind the subject** works on every phone, with no need of Google Play services. The clock goes behind line by line and shines through where it has to, so you can always read it. When there is nothing to go behind, it says so
+- **Seconds and the date** are laid out with the clock, in line with it and clear of it, in all 8 layouts
+- **Two colours** are always two colours, and **Window** always stands out from its ground
+- Changing wallpaper fades from one into the next
 
 **Fixed**
-- Notification counts come back by themselves after an update
+- Layouts that did nothing when you tapped them
+- Wallpapers that did not come up
+- An icon you hold wobbles until you let go
+- A photo that cannot be opened says so
 
 ### Good to know
-"Behind the subject" on your own photos uses Google's ML Kit. It runs on the phone and needs Google Play services. Cautley still has no internet permission.
+Cautley has no internet permission. What it finds in your photos stays on your phone.
 
 If the counts stay away, turn on "Notification counts" in Cautley's Settings. If Android refuses, open App info for Cautley, then ⋮, then "Allow restricted settings", and try again.
 
