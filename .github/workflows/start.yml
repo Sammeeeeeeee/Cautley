@@ -1,6 +1,9 @@
 name: Start
 
-on: pull_request
+on:
+  pull_request:
+  # Asked for by hand, it also says what the launcher costs.
+  workflow_dispatch:
 
 jobs:
   start:
@@ -50,6 +53,7 @@ jobs:
           .github/start.sh last.apk new.apk
 
       - name: Cost
+        if: github.event_name == 'workflow_dispatch'
         run: .github/cost.sh
 
       - uses: actions/upload-artifact@v5
