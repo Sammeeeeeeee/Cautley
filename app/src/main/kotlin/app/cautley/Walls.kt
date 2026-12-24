@@ -388,7 +388,7 @@ float3 g=ok(mix(.93,.16,dark),mix(.03,.03,dark),40.0);
 float d=length(u-float2(.5,tall*.46))-.33;
 float f=smoothstep(tall*.46+.33,tall*.46-.30,u.y);
 c=mix(g,mix(g,ok(mix(.70,.68,dark),.20,mix(28.0,50.0,f)),f),smoothstep(px,-px,d));
-near=smoothstep(px,-px,d)*smoothstep(.15,.6,f);
+near=smoothstep(px,-px,d);
 """
 
 private const val FOLD_CODE = """

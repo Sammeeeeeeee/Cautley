@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
@@ -205,7 +207,19 @@ class Apps(private val context: Context, private val choices: Choices) {
         }.sortedWith { a, b -> order.compare(a.name, b.name) }
     }
 
+    /** An app that offers other icons may go by another name after a change, and so may any after an update. If it is the only one of its package, it is still the same. */
+    private fun recognise() {
+        for (old in choices.hidden - named.map(App::id).toSet()) {
+            fun App.whose() = "${info.user.hashCode()}"
+            // Under the same name with another number at the end it was somebody else's.
+            val new = named.filter { it.packageName == old.substringBefore('/') && old.endsWith(it.whose()) && old.removePrefix(it.info.componentName.flattenToShortString()).toIntOrNull() == null }
+                .groupBy { it.whose() }.maxByOrNull { it.key.length }?.value?.singleOrNull() ?: continue
+            choices.hidden = choices.hidden - old + new.id
+        }
+    }
+
     private fun sort() {
+        recognise()
         val (unseen, seen) = named.partition { it.id in choices.hidden }
         hidden = unseen
         all = seen
@@ -229,10 +243,16 @@ class Apps(private val context: Context, private val choices: Choices) {
         dock = slots.map { id -> ranked.first { it.id == id } }
     }
 
-    suspend fun draw() = withContext(Dispatchers.Default) {
+    private val turn = Mutex()
+
+    /** Draws whatever is not in its style yet, and [again] what is. */
+    suspend fun draw(again: App? = null) = turn.withLock { withContext(Dispatchers.Default) {
+        again?.styles = "" to ""
         val (home, list) = choices.homeIcons to choices.listIcons
         val chosen = choices.icons
         fun draw(app: App, docked: Boolean) {
+            // Whoever has chosen another style since is waiting to draw it.
+            if (choices.homeIcons != home || choices.listIcons != list) return
             if (docked && (app.home == null || app.styles.first != home)) {
                 app.home = icons.art(app.info, home, chosen[app.id])
                 app.styles = home to app.styles.second
@@ -246,7 +266,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         // Half the phone, so that the wallpaper and the home screen need not wait.
         val some = Dispatchers.Default.limitedParallelism((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2))
         (used + hidden).forEach { if (it.list == null || it.styles.second != list) launch(some) { draw(it, false) } }
-    }
+    } }
 
     /** One app in any style, to choose between them. A pack shows its own icon. */
     suspend fun sample(app: App, style: String) = withContext(Dispatchers.Default) {
@@ -259,8 +279,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Gives [app] another icon, or its own back. */
     suspend fun dress(app: App, icon: Chosen?) {
         choices.icons = if (icon == null) choices.icons - app.id else choices.icons + (app.id to icon)
-        app.styles = "" to ""
-        draw()
+        draw(app)
     }
 
     /** Every picture in every pack on the phone. */

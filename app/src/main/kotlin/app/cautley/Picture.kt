@@ -112,6 +112,13 @@ class Pictures(private val context: Context) {
     private var seen: Any? = null
     private val turn = Mutex()
 
+    /** When this phone got the launcher. A copy that goes to another phone finds another time there. */
+    private val since = context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+    init {
+        // The numbers of another phone's wallpapers mean nothing here.
+        if (prefs.getLong("sharedOn", 0) != since) prefs.edit { remove("shared").remove("sharedId") }
+    }
+
     /** Whether the colours of the wallpaper are known. Until then there is nothing worth showing. */
     var ready by mutableStateOf(false)
         private set
@@ -133,7 +140,8 @@ class Pictures(private val context: Context) {
 
     suspend fun load(darkFirst: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
         for (name in if (darkFirst) listOf("night", "late", "day") else listOf("day", "night", "late")) {
-            set(name, saved(name))
+            // Without one there is still the phone's own. Without a home screen there is nothing.
+            set(name, runCatching { saved(name) }.getOrNull())
             if (of(darkFirst) != null) ready = true
         }
     } }
@@ -209,7 +217,7 @@ class Pictures(private val context: Context) {
         set(name, saved(name))
     }
 
-    private fun saved(name: String) = file(name).takeIf(File::exists)?.let { BitmapFactory.decodeFile(it.path) }?.let { picture(it, name != "day") }
+    private fun saved(name: String, from: File = file(name)) = from.takeIf(File::exists)?.let { opened(it) }?.let { picture(it, name != "day") }
 
     private fun set(name: String, picture: Picture?) = when (name) {
         "day" -> day = picture
@@ -285,7 +293,7 @@ class Pictures(private val context: Context) {
     fun hangs(folder: File) = others(folder).none { it != "day" || file(it).exists() }
 
     /**
-     * Hangs what was saved in [folder]. Where there was nothing of ours for the day, that stays as it is.
+     * Hangs what was saved in [folder], or fails before anything has changed. Where there was nothing of ours for the day, that stays as it is.
      * If it was Muzei's then, and the phone still has Muzei, there is something newer to see than what was saved.
      */
     suspend fun wear(folder: File) = turn.withLock { withContext(Dispatchers.IO) {
@@ -295,13 +303,12 @@ class Pictures(private val context: Context) {
         val turns = walls.firstOrNull() == MUZEI && Muzei.hangs(context)
         // A routine may ask for the same again and again. What hangs already is not hung again.
         val names = others(folder)
-        val new = names.filter { of(it).exists() && !(turns && it != "night") }.associateWith { name ->
-            val fresh = File(context.filesDir, "$name.new")
-            of(name).copyTo(fresh, true)
-            fresh.renameTo(file(name))
-            val known = File(folder, kept(name).name).takeIf(File::exists)?.copyTo(kept(name), true)
+        val new = names.filter { of(it).exists() && !(turns && it != "night") }.associateWith { checkNotNull(saved(it, of(it))) }
+        val fresh = new.keys.associateWith { of(it).copyTo(File(context.filesDir, "$it.new"), true) }
+        for ((name, it) in fresh) {
+            it.renameTo(file(name))
+            val known = runCatching { File(folder, kept(name).name).takeIf(File::exists)?.copyTo(kept(name), true) }.getOrNull()
             prefs.edit { putString(kept(name).name, if (known == null) null else "${file(name).lastModified()}") }
-            saved(name)
         }
         for (name in names) new[name]?.let { set(name, it) } ?: forget(name)
         val known = walls.map { was -> Wall.entries.find { it.name == was } }
@@ -338,7 +345,7 @@ class Pictures(private val context: Context) {
             // It has a new number long before we are told which. Until then it must not pass for one chosen in Android.
             prefs.edit { remove("sharedId") }
             val id = from.inputStream().use { manager.setStream(it, null, true, FLAG_SYSTEM) }
-            prefs.edit { putString("shared", key).putInt("sharedId", id) }
+            prefs.edit { putString("shared", key).putInt("sharedId", id).putLong("sharedOn", since) }
         }
     } }
 
@@ -373,7 +380,7 @@ class Pictures(private val context: Context) {
     }
 
     private fun picture(photo: Bitmap, night: Boolean): Picture {
-        val small = photo.scale(54, (54f * photo.height / photo.width).roundToInt().coerceAtLeast(1))
+        val small = photo.scale(54, (54f * photo.height / photo.width).roundToInt().coerceIn(4, 540))
         val sky = small.height / 4
         fun Bitmap.rows(from: Int, to: Int) = List((to - from) * width / 3) { it * 3 }.map { Color(getPixel(it % width, from + it / width)) }
         // Judged by where the clock and the dock are, not the sky above them.
@@ -389,6 +396,15 @@ class Pictures(private val context: Context) {
         return Picture(sharp.asImageBitmap(), soft.asImageBitmap(), accent, second(accent, strongest(small), dark, high), dark, high = high, haze = haze, shade = shade(soft))
     }
 }
+
+/** The picture in [file], at one [part] of its size. Whoever made it, one that is much too big for any screen is not opened. */
+fun opened(file: File, part: Int = 1): Bitmap? {
+    val about = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, about)
+    if (about.outWidth.toLong() * about.outHeight > MOST) return null
+    return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = part })
+}
+private const val MOST = 32_000_000
 
 /** On a phone a picture may be where only the graphics chip gets at it. Nothing in memory can draw that. */
 fun Bitmap.readable(): Bitmap = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this

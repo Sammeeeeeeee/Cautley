@@ -2,7 +2,6 @@ package app.cautley
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -124,7 +123,8 @@ fun IconRoom(apps: Apps, choices: Choices, visits: Int, palette: Palette, back: 
                     .selectable(style == chosen, null, null, role = Role.RadioButton) {
                         feel.press()
                         if (list) choices.listIcons = style else choices.homeIcons = style
-                        scope.launch { apps.draw() }
+                        // Even if the page is left meanwhile.
+                        scope.launch(NonCancellable) { apps.draw() }
                     }
                     .padding(top = 14.dp, bottom = 12.dp),
             ) {
@@ -225,13 +225,13 @@ fun LookRoom(
     val scope = rememberCoroutineScope()
     val feel = LocalFeel.current
     var busy by remember { mutableStateOf(false) }
-    fun once(what: suspend () -> Unit) {
+    fun once(or: String = "This look can’t be opened", what: suspend () -> Unit) {
         if (busy) return
         busy = true
         feel.press()
         // Half a look would be worse than none, even if the page is left meanwhile.
         scope.launch(NonCancellable) {
-            runCatching { what() }
+            runCatching { what() }.onFailure { tell(Note(or)) }
             busy = false
         }
     }
@@ -272,7 +272,7 @@ fun LookRoom(
                     }
                 }
                 item("new") {
-                    Tile("Save this look", palette, Modifier.animateItem(), { once { if (!looks.save(photo())) tell(Note("Your setup can’t be saved")) } }) {
+                    Tile("Save this look", palette, Modifier.animateItem(), { once("Your setup can’t be saved") { check(looks.save(photo())) } }) {
                         val arm = 9 * density
                         drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
                         drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
@@ -402,8 +402,7 @@ private fun imageOf(look: Look) = produceState<ImageBitmap?>(null, look) {
     value = withContext(Dispatchers.IO) {
         val file = look.image ?: return@withContext null
         // A wallpaper is much bigger than this.
-        val small = BitmapFactory.Options().apply { inSampleSize = if (file.name == Look.IMAGE) 1 else 4 }
-        BitmapFactory.decodeFile(file.path, small)?.asImageBitmap()
+        opened(file, if (file.name == Look.IMAGE) 1 else 4)?.asImageBitmap()
     }
  }
 

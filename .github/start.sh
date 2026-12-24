@@ -31,10 +31,16 @@ stays() {
   open; sleep 9; one=$(alive); sleep 5; two=$(alive)
   adb exec-out screencap -p > "$1.png"
   adb logcat -b crash -d | grep -v "beginning of" > crash.txt
+  adb logcat -b system -d | grep "ANR in app.cautley" >> crash.txt
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
 adb root; sleep 3; adb wait-for-device
+# A slow phone says that it is not responding, over every picture. From here on what hangs is closed instead, and that shows below. Starting again takes away what it has already said.
+adb shell settings put global hide_error_dialogs 1; sleep 5
+timeout 300 adb shell 'setprop sys.boot_completed 0; stop; sleep 2; start; while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || exit 1
+sleep 15
+echo "== boxes: $(adb shell settings get global hide_error_dialogs) $(adb shell dumpsys window windows | grep -o 'Application Not Responding: [a-z.]*' | sort -u | tr '\n' ' ')"
 adb install -g "$1" || exit 1
 open; sleep 6
 keep others=true guided=true
@@ -46,6 +52,10 @@ adb exec-out screencap -p > last.png
 adb install -r -g "$2" || exit 1
 keep behind=false; stays front
 keep behind=true; stays behind
+# Only a real phone can draw the first three.
+adb shell cmd uimode night yes
+for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
+adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
 
 # Without the name of the wallpaper it is anyone's photo.

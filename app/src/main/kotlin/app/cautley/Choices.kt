@@ -62,9 +62,9 @@ class Choices(context: Context) {
     }) { it.entries.joinToString("\n") { (app, icon) -> "$app\t${icon.pack}\t${icon.picture}" } }
 
     /** Each widget in the dock, in order, and how tall it is in dp. */
-    var widgets by text("widgets", { all ->
-        all.split(' ').mapNotNull { it.split(':').mapNotNull(String::toIntOrNull).takeIf { it.size == 2 } }.associate { it[0] to it[1] }
-    }) { it.entries.joinToString(" ") { (id, tall) -> "$id:$tall" } }
+    var widgets by stack("widgets")
+    /** Those Android turned out not to have. After a move to another phone it may only say later what their numbers are now. */
+    var lost by stack("lost")
 
     /** Whether other apps may change any of this. */
     var others by flag("others", false)
@@ -79,6 +79,10 @@ class Choices(context: Context) {
     /** Read once and kept as what it means: these are asked for in every frame. */
     private fun <T> text(key: String, read: (String) -> T, first: String = "", write: (T) -> String) =
         Kept(read(prefs.getString(key, null) ?: first)) { prefs.edit { putString(key, write(it)) } }.apply { ways[key] = Way({ write(now) }) { keep(read(it)) } }
+
+    private fun stack(key: String) = text(key, { all ->
+        all.split(' ').mapNotNull { it.split(':').mapNotNull(String::toIntOrNull).takeIf { it.size == 2 } }.associate { it[0] to it[1] }
+    }) { it.entries.joinToString(" ") { (id, tall) -> "$id:$tall" } }
 
     private fun flag(key: String, first: Boolean = true) = Kept(prefs.getBoolean(key, first)) { prefs.edit { putBoolean(key, it) } }
         .by(key) { said -> when (said.lowercase()) { "true", "on" -> true; "false", "off" -> false; else -> null } }
