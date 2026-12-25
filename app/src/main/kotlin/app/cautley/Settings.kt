@@ -137,7 +137,7 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(choices, grants, stage.turns, palette, Modifier.rising(stage, 1))
+            Switches(choices, grants, stage, palette, Modifier.rising(stage, 1)) { if (pictures.of(night)?.sharp == null) tell(Note(Depth.NO_PHOTO)) }
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
@@ -288,7 +288,7 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Palette, modifier: Modifier) = FlowRow(
+private fun Switches(choices: Choices, grants: Grants, stage: Stage, palette: Palette, modifier: Modifier, needsPhoto: () -> Unit) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val context = LocalContext.current
@@ -300,10 +300,20 @@ private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Pa
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
-    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) { choices.tilt = it }
+    Switch("Follow the sun", choices.sun, null, palette, each, DrawScope::sunset) {
+        choices.sun = it
+        if (it) {
+            stage.evenings++
+            needsPhoto()
+        }
+    }
+    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) {
+        choices.tilt = it
+        if (it) needsPhoto()
+    }
     Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
         choices.hourly = it
-        if (it) turns.asked++ else turns.stop()
+        if (it) stage.turns.asked++ else stage.turns.stop()
     }
 }
 

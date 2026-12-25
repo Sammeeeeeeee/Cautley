@@ -76,6 +76,24 @@ class TiltTest : Rig() {
     }
 
     @Test
+    fun `after dark the light of the clock goes with it`() {
+        choices.sun = true
+        choices.hourly = false
+        begin()
+        // Half past one at night.
+        rule.runOnUiThread { own<Visit>("visit").now = NOON + (15 * 60 + 7) * 60_000 }
+        repeat(20) { Thread.sleep(40); turn(0f, 8) }
+        val flat = now()
+        println("tilting")
+        turn(1.5f, 25)
+        println("tilted")
+        shot("tilt-night")
+        assertTrue(differ(flat, now()) > 5000)
+        turn(0f, 900)
+        assertEquals(0, differ(flat, now()))
+    }
+
+    @Test
     fun `it only listens while there is something to see`() {
         begin(on = false)
         val flat = now()

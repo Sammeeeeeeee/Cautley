@@ -450,3 +450,16 @@ fun DrawScope.layers(colour: Color, t: Float) {
     sheet(-off, Stroke(pen))
     sheet(-off, DrawnFill, t.coerceIn(0f, 1f))
 }
+
+/** The sun on the horizon, which comes up. */
+fun DrawScope.sunset(colour: Color, t: Float) {
+    val ground = center.y + 4 * density
+    val at = Offset(center.x, ground + 1.5f * density * (1 - t))
+    val r = 4.6f * density
+    drawLine(colour, Offset(center.x - 9 * density, ground), Offset(center.x + 9 * density, ground), pen, StrokeCap.Round)
+    clipRect(bottom = ground) {
+        drawCircle(colour, r, at, t.coerceIn(0f, 1f))
+        drawCircle(colour, r, at, style = Stroke(pen))
+        for (i in 1..3) Offset(-cos(i * PI.toFloat() / 4), -sin(i * PI.toFloat() / 4)).let { drawLine(colour, at + it * (r + 3 * density), at + it * (r + (4 + 1.5f * t) * density), pen, StrokeCap.Round) }
+    }
+}

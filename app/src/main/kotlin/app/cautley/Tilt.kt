@@ -3,6 +3,7 @@ package app.cautley
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.ColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -134,7 +135,7 @@ fun Tilting(tilt: Tilt, visit: Visit, choices: Choices, picture: Picture?, stage
 
 /** Draws a photo as it looks from a little to one side: what is nearer goes one way, and what is further the other. */
 class Bent {
-    private val shader = RuntimeShader(BENT)
+    private val shader = RuntimeShader(BENDS + BENT)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shaders = HashMap<Bitmap, BitmapShader>()
     private val matrix = Matrix()
@@ -150,43 +151,49 @@ class Bent {
     }
 
     /**
-     * Fills [path], or all of [area], with this [image] of it, or with as much of that as is in [shape]. What stays in its place is as near as [than].
+     * Fills [path], or all of [area], with this [image] of it, or with as much of that as is in [shape]. What stays in its place is as near as it [stands].
      * False if there is nothing to it, so that it can be drawn as always.
      */
-    fun draw(scope: DrawScope, image: ImageBitmap, area: RectF, stage: Stage, than: Float, alpha: Float, shape: Bitmap? = null, path: Path? = null): Boolean {
+    fun draw(scope: DrawScope, image: ImageBitmap, area: RectF, stage: Stage, stands: Float, alpha: Float, shape: Bitmap? = null, path: Path? = null, filter: ColorFilter? = null): Boolean {
         val near = near ?: return false
-        val lean = stage.lean
-        if (lean == Offset.Zero) return false
+        if (stage.lean == Offset.Zero) return false
         // What is no longer there has no need of one.
         if (shaders.size > 8) shaders.clear()
         val photo = lay(image.asAndroidBitmap(), area)
         shader.setInputShader("photo", photo)
-        shader.setInputShader("near", lay(near, area))
         shader.setInputShader("shape", if (shape == null) photo else lay(shape, area))
         shader.setFloatUniform("whole", if (shape == null) 1f else 0f)
-        shader.setFloatUniform("lean", lean.x, lean.y)
-        shader.setFloatUniform("than", than)
-        shader.setFloatUniform("area", area.left, area.top, area.right, area.bottom)
-        shader.setFloatUniform("rim", 5 * REACH * stage.dp)
+        shader.bend(near, area, stage, stands)
         paint.shader = shader
         paint.alpha = (alpha * 255).roundToInt()
+        paint.colorFilter = filter
         scope.drawContext.canvas.nativeCanvas.run { if (path == null) drawRect(area, paint) else drawPath(path, paint) }
         return true
     }
 }
 
+/** Tells a shader with [BENDS] in it from where to look at a photo that lies in this [area], when this is how [near] everything is. What stays in its place is as near as it [stands]. */
+fun RuntimeShader.bend(near: Bitmap, area: RectF, stage: Stage, stands: Float) {
+    setInputShader("relief", BitmapShader(near, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
+        setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, near.width.toFloat(), near.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
+    })
+    stage.lean.let { setFloatUniform("lean", it.x, it.y) }
+    setFloatUniform("stands", stands)
+    setFloatUniform("area", area.left, area.top, area.right, area.bottom)
+    setFloatUniform("rim", 5 * REACH * stage.dp)
+}
+
 /** Looks from the nearest to the furthest for the first thing that is seen here. At the rim nothing moves, for there is nothing beyond it. */
-private const val BENT = """
-uniform shader photo;
-uniform shader near;
-uniform shader shape;
-uniform float whole;
+const val BENDS = """
+uniform shader relief;
 uniform float2 lean;
-uniform float than;
+uniform float stands;
 uniform float4 area;
 uniform float rim;
 
-half4 main(float2 p) {
+float2 from(float2 p) {
+    if (lean == float2(0)) return p;
     float2 by = lean * smoothstep(float2(0), float2(rim), min(p - area.xy, area.zw - p));
     float over = 1;
     float under = 1;
@@ -194,14 +201,24 @@ half4 main(float2 p) {
     for (int i = 1; i <= 12; i++) {
         if (met == 0) {
             under = 1 - float(i) / 12;
-            if (near.eval(p - by * (than - under)).r >= under) met = 1; else over = under;
+            if (relief.eval(p - by * (stands - under)).r >= under) met = 1; else over = under;
         }
     }
     for (int i = 0; i < 4; i++) {
         float mid = (over + under) / 2;
-        if (near.eval(p - by * (than - mid)).r >= mid) under = mid; else over = mid;
+        if (relief.eval(p - by * (stands - mid)).r >= mid) under = mid; else over = mid;
     }
-    float2 at = p - by * (than - under);
+    return p - by * (stands - under);
+}
+"""
+
+private const val BENT = """
+uniform shader photo;
+uniform shader shape;
+uniform float whole;
+
+half4 main(float2 p) {
+    float2 at = from(p);
     return photo.eval(at) * max(whole, shape.eval(at).a);
 }
 """

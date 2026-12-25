@@ -54,6 +54,8 @@ class Choices(context: Context) {
     var day by pick("day", Day.entries)
     /** Whether the digits do something when an hour begins, and which hour was the last that began. */
     var hourly by flag("hourly")
+    /** Whether the photo stands in the light of the sun outside, and of the clock after dark. */
+    var sun by flag("sun", false)
     /** Whether the photo has depth when the phone is tilted. */
     var tilt by flag("tilt", false)
     /** Whether the weather shows, for which Cautley uses the internet, what of it, and where. */

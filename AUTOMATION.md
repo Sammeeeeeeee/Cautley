@@ -25,7 +25,7 @@ Turn on Settings › Looks › **Let other apps change Cautley**. Then send a br
 | `hue` | 0 to 360, for the tint `Hue` |
 | `seconds` | `None`, `Punched`, `Full`, `Level`, `Woven`, `Tape`, `Travel`, `Perched`, `Rise`, `Weight`, `Shadow` |
 | `day` | `None`, `Line`, `Between`, `Row`, `Week` |
-| `behind`, `events`, `tasks`, `alarm`, `live`, `counts` | `on`, `off` |
+| `behind`, `lamp`, `events`, `tasks`, `alarm`, `live`, `counts` | `on`, `off` |
 | `hides` | 0 to 1, for how much of the clock may be behind something: 0.5 is the usual |
 | `blur` | 0 to 4, for what is behind the clock |
 
