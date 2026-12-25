@@ -573,6 +573,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 awaitEachGesture {
                     // The edge asks first. Otherwise a finger resting there becomes a long press, and the letters stop following it.
                     val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+                    stage.turns.stop()
                     if (motion.listOpen || motion.menuOpen || motion.settingsOpen || motion.lookOpen) {
                         // A sideways swipe is Android's way back, never a tap on what it passes.
                         awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
@@ -657,7 +658,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 Modifier.fillMaxSize().seen(behind),
             ) {
                 Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
-                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices)
+                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices, visit.arrivals)
                 if (working) Glow(stage, page, apps.workPaused, searching::value)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                     AppList(found, top, pressed, typed, !atWork, searching::value, list, stretch, stage, page, taps)

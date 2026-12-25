@@ -137,7 +137,7 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(choices, grants, palette, Modifier.rising(stage, 1))
+            Switches(choices, grants, stage.turns, palette, Modifier.rising(stage, 1))
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
@@ -286,7 +286,7 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifier: Modifier) = FlowRow(
+private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Palette, modifier: Modifier) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val each = Modifier.weight(1f)
@@ -296,6 +296,10 @@ private fun Switches(choices: Choices, grants: Grants, palette: Palette, modifie
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
+    Switch("Show on the hour", choices.hourly, null, palette, each, DrawScope::star) {
+        choices.hourly = it
+        if (it) turns.asked++ else turns.stop()
+    }
 }
 
 /** Without leave it is wanted all the same, and comes on as soon as Android allows it. */
