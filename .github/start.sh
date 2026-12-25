@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, and with a work profile.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, with one from a gallery, and with a work profile.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -100,6 +100,18 @@ adb shell rm -f "$files/day.near" "$files/day.subject"
 open; for i in $(seq 1 60); do adb shell ls "$files/day.near" > /dev/null 2>&1 && break; sleep 2; done; echo "found after $((2 * i)) seconds"
 adb shell ls "$files/day.near" || bad=1
 adb shell am force-stop app.cautley; stays photo
+
+# "Set as" in a gallery only lets it read that one photo.
+adb push app/src/main/res/raw/horse.webp /sdcard/Pictures/given.webp > /dev/null
+adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Pictures/given.webp > /dev/null; sleep 2
+id=$(adb shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='given.webp'\"" | grep -o '_id=[0-9]*' | tr -dc 0-9)
+given="-a android.intent.action.ATTACH_DATA -d content://media/external/images/media/$id -t image/webp"
+adb shell cmd package query-activities --brief $given | grep -q "app.cautley/" || { echo "== given: NOT OFFERED for photo $id"; bad=1; }
+was=$(adb shell md5sum "$files/day.jpg")
+adb shell am start -W $given --grant-read-uri-permission -n app.cautley/.Given | grep -i "status\|error"; sleep 12
+now=$(adb shell md5sum "$files/day.jpg")
+[ -n "$now" ] && [ "$now" != "$was" ] && echo "== given: hangs" || { echo "== given: NOTHING CHANGED"; bad=1; }
+stays given
 
 # Its work apps have a list of their own, which only the home app may pause.
 adb shell cmd package set-home-activity $home
