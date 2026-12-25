@@ -31,8 +31,6 @@ class Choices(context: Context) {
     var alarm by flag("alarm")
     var live by flag("live")
     var music by flag("music")
-    /** Whether the player has a row for what only the app that plays can do. */
-    var extras by flag("extras")
     var counts by flag("counts")
     var blinds by flag("blinds", false)
     /** Whether the dock has the apps that are likeliest to be opened next. */
@@ -64,7 +62,7 @@ class Choices(context: Context) {
     var tilt by flag("tilt", false)
     /** Whether the weather shows, for which Cautley uses the internet, what of it, and where. */
     var weather by flag("weather", false)
-    var kinds by text("kinds", { all -> Element.entries.filter { it.name in all.split(' ') }.toSet() }, Element.entries.joinToString(" ")) { it.joinToString(" ") }
+    var kinds by text("kinds", { all -> Element.entries.filter { it.name in all.split(' ') }.toSet() }, Element.entries.joinToString(" ")) { some -> Element.entries.filter(some::contains).joinToString(" ") }
     var place by text("place", "")
     var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
@@ -91,6 +89,12 @@ class Choices(context: Context) {
     operator fun set(key: String, said: String) = ways[key]?.write(said) ?: Unit
 
     private fun text(key: String, first: String) = Kept(prefs.getString(key, null) ?: first) { prefs.edit { putString(key, it) } }.by(key) { it }
+
+    /** Whether the dock [suggests] apps from now on. The first time it starts with what Android remembers. After that, what was opened while it was off is left out. */
+    fun suggest(on: Boolean) {
+        if (on && !suggests) since = if (since == 0L) 1 else System.currentTimeMillis()
+        suggests = on
+    }
 
     /** Read once and kept as what it means: these are asked for in every frame. */
     private fun <T> text(key: String, read: (String) -> T, first: String = "", write: (T) -> String) =

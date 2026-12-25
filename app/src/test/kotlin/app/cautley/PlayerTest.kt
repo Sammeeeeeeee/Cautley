@@ -70,17 +70,13 @@ class PlayerTest : Rig() {
     }
 
     @Test
-    fun `no more come than there is room for, and none if they are not wanted`() {
+    fun `no more come than there is room for`() {
         start()
         shadowOf(player).executeOnPlaybackStateChanged(plays("A", "B", "C", "D", "E", "F"))
         rest()
         shot("many")
         find("E").assertExists()
         find("F").assertDoesNotExist()
-        choices.extras = false
-        rest()
-        find("A").assertDoesNotExist()
-        find("Next").assertExists()
     }
 
     private companion object { val sent = mutableListOf<String>() }

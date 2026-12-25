@@ -142,6 +142,29 @@ class SuggestTest : Rig() {
     }
 
     @Test
+    fun `a look turns it on and off as well`() {
+        begin()
+        val before = dock()
+        done { app.cautley.looks.save(null) }
+        suggest(true)
+        val after = dock()
+        assertTrue("Maps" in after)
+        done { app.cautley.looks.save(null) }
+        val (off, on) = app.cautley.looks.all
+        done { app.cautley.looks.wear(off) }
+        rule.waitUntil(20_000) { settle(); dock() == before }
+        val written = file.readText()
+        tapped("Notes")
+        back(NOW + 60_000)
+        assertEquals("nothing more is written down", written, file.readText())
+        done { app.cautley.looks.wear(on) }
+        rule.waitUntil(20_000) { settle(); "Maps" in dock() }
+        tapped("Notes")
+        back(NOW + 120_000)
+        assertEquals("only what was opened since", 1, written("notes"))
+    }
+
+    @Test
     fun `on a new phone it also remembers apps that are still to come`() {
         file.writeText("${NOW - DAY}\t${NOW - DAY + 1000}\t1\t60\tapp.later/.Main0\n")
         begin()

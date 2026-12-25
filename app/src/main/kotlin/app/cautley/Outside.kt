@@ -62,7 +62,7 @@ fun WeatherRoom(choices: Choices, forecast: Forecast, palette: Palette, back: ()
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(ending())) {
         Where(choices, forecast, palette)
         FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
-            for (kind in Element.entries) Switch(kind.says, kind in choices.kinds, null, palette, Modifier.weight(1f), kind.sign) {
+            for (kind in Element.entries) Switch(kind.says, kind in choices.kinds, null, palette, Modifier.weight(1f), kind.sign, choices.weather) {
                 choices.kinds = if (it) choices.kinds + kind else choices.kinds - kind
             }
             if (Element.entries.size % columns() != 0) Box(Modifier.weight(1f))
