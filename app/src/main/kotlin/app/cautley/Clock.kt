@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Matrix
 import android.graphics.Path
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -40,8 +42,10 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.max
@@ -112,7 +116,7 @@ private fun wish(now: Long, choices: Choices): Wish {
 }
 
 @Composable
-fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, choices: Choices) {
+fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, choices: Choices, arrivals: Int) {
     val context = LocalContext.current
     val motion = stage.motion
     val wish = wish(now, choices)
@@ -136,12 +140,32 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     // To save the battery, a new minute is simply there. So is one that came while nobody could see the clock.
     val lately = now - last[0] in 0..(if (Thrift.on) 0 else 61_000) && Snapshot.withoutReadObservation { motion.telling }
     LaunchedEffect(now) { last[0] = now }
+    val turns = stage.turns
+    val hour = hour(now)
+    val came = remember { intArrayOf(0) }
+    // Only for somebody who sees all of the clock, or is about to. Otherwise the new hour is simply there.
+    val acts = remember(hour) {
+        Snapshot.withoutReadObservation {
+            choices.hourly && !Thrift.on && ValueAnimator.areAnimatorsEnabled() && choices.hour.let { it != 0 && it != hour } &&
+                turns.knows(wish.said) && !motion.settingsOpen && !motion.lookOpen && (motion.telling || came[0] != arrivals)
+        }.also { if (it && !lately) turns.ready(wish.said) }
+    }
+    LaunchedEffect(arrivals) { came[0] = arrivals }
+    LaunchedEffect(hour) {
+        choices.hour = hour
+        if (!acts) return@LaunchedEffect
+        if (lately || withTimeoutOrNull(600) { snapshotFlow { motion.telling }.first { it } } != null) turns.play(wish.said, after = if (lately) 3 * NEXT + SINKS else 0)
+        else turns.drop()
+    }
+    LaunchedEffect(turns.asked) { if (turns.asked > 0 && turns.knows(wish.said)) turns.play(wish.said, there = true) }
     LaunchedEffect(now) { hands.turn(now, lately) }
     LaunchedEffect(form) { if (form.places.isNotEmpty()) settling.become(form.rest, lately) }
     val places = remember(form) { List(figures.size) { i -> form.places.find { it.slot == i } } }
     figures.forEachIndexed { i, figure ->
         val place = places[i]
-        LaunchedEffect(place) { if (form.places.isNotEmpty()) figure.become(place, lately, after = (3 - i).coerceAtLeast(0) * 60L) }
+        LaunchedEffect(place, if (acts && i < 4) hour else 0) {
+            if (form.places.isNotEmpty()) figure.become(place, lately, after = (3 - i).coerceAtLeast(0) * NEXT, waits = i < 4 && turns.waits, acts = i < 4 && turns.acts)
+        }
     }
     val style = choices.fill
     // These can be seen through already. What the seconds fill them with cannot.
@@ -204,7 +228,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             if (says.isEmpty()) return@forEachIndexed
             val fat = if (seconds == Seconds.Weight) part else null
             val sky = says == SUN || says == MOON
-            val path = figure.draw(place, says, stage, letters, place.shape ?: drawn(says, wish.cut.type, hands, if (seconds == Seconds.Full) beat.passed / 60 else null, fat))
+            val path = figure.draw(place, says, stage, letters, (if (figure.leaves) null else turns.shape(place, says, letters, stage, places)) ?: place.shape ?: drawn(says, wish.cut.type, hands, if (seconds == Seconds.Full) beat.passed / 60 else null, fat))
             val ink = colours.ink(place.hue)
             val inks = if (sky && colours.inks.isNotEmpty()) colours.inks.distinct() else listOf(ink)
             fun fill(how: Fill = style, alpha: Float = 1f) {
@@ -251,7 +275,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                         MOON -> Spot(Offset(-.27f, -.36f), .11f)
                         else -> spot
                     }
-                    if (usual != null) figure.count(this, small, second, spot?.at ?: usual.at, min(spot?.high ?: 1f, usual.high) / small.cap, ground)
+                    if (usual != null) figure.count(this, small, second, turns.spot(spot?.at ?: usual.at, place, letters, stage, places), min(spot?.high ?: 1f, usual.high) / small.cap, ground)
                 }
             }
         }
@@ -278,6 +302,10 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         }
     }
 }
+
+/** How long a figure takes to leave, and the next one waits for it. */
+private const val SINKS = 420
+private const val NEXT = 60L
 
 /** From nothing to all of it, or back. */
 @Composable
@@ -350,6 +378,9 @@ private class Figure {
     private val path = Path()
     var started by mutableStateOf(false)
         private set
+    /** Whether it is still what it was, on its way out before a turn. */
+    var leaves by mutableStateOf(false)
+        private set
 
     val now: Mark?
         get() {
@@ -360,15 +391,17 @@ private class Figure {
             return Mark(to.says, lerp(was.at, to.at, t), lerp(was.size, to.size, t), to.lower, to.slot, to.hue, lerp(was.turn, to.turn, t), to.shape)
         }
 
-    suspend fun become(next: Mark?, animate: Boolean, after: Long) {
+    /** If a turn [waits] for it, it only leaves: the turn brings it back. While it [acts] in one, it changes there and then. */
+    suspend fun become(next: Mark?, animate: Boolean, after: Long, waits: Boolean, acts: Boolean) {
         val was = now
-        if (!animate || !started) {
+        leaves = waits && animate && started
+        if (!animate || !started || acts && was?.says != next?.says) {
             started = true
             from = next
             place = next
             moved.snapTo(1f)
             depth.snapTo(0f)
-        } else if (was != null && was.says == next?.says) {
+        } else if (was != null && was.says == next?.says && !waits) {
             moved.snapTo(0f)
             from = was
             place = next
@@ -378,11 +411,12 @@ private class Figure {
             }
         } else {
             delay(after)
-            if (was != null) depth.animateTo(1f, tween(420, easing = FastOutLinearInEasing)) else depth.snapTo(1f)
+            if (was != null) depth.animateTo(1f, tween(SINKS, easing = FastOutLinearInEasing)) else depth.snapTo(1f)
             from = next
             place = next
             moved.snapTo(1f)
-            if (next != null) depth.animateTo(0f, spring(.7f, 90f, .0005f))
+            if (waits) depth.snapTo(0f) else if (next != null) depth.animateTo(0f, spring(.7f, 90f, .0005f))
+            leaves = false
         }
     }
 

@@ -72,6 +72,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /** A phone with the launcher on it, for a test to tap and to look at. It is instrumented so that its time is the phone's. */
@@ -140,6 +141,10 @@ abstract class Rig {
             second = null
             kind = UserManager.USER_TYPE_PROFILE_MANAGED
             prepare()
+        }
+        /** Compose has one line for all tests, to say that something has changed. If a test ends while something waits there, it never gets through, nor does anything after it. */
+        override fun after() {
+            ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
         }
     }
 

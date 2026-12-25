@@ -27,6 +27,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** While its picture is taken, the home screen says nothing about whose it is. */
     var posing by mutableStateOf(false)
 
+    val turns = Turns()
+
     var letters by mutableStateOf(emptyList<Char>())
 
     val dp = with(density) { 1.dp.toPx() }
