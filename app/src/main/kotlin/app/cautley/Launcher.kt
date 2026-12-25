@@ -220,7 +220,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val grown = remember { Animatable(0f) }
     val ids = choices.widgets.keys.toList()
     val pager = rememberPagerState { choices.widgets.size + 2 }
-    val extras = if (choices.extras) music.extras else emptyList()
+    val extras = music.extras
     val much = animateFloatAsState(if (extras.isEmpty()) 0f else 1f, spring(.8f, 380f))
     SideEffect {
         stage.upper = {

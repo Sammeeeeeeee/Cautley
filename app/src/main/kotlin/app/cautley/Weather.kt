@@ -148,7 +148,7 @@ data class Town(val name: String, val north: Double, val east: Double) {
 
 val Choices.somewhere get() = Town.of(place)
 
-/** The only part of Cautley that uses the internet, and only while the weather is switched on. */
+/** The only part of Cautley that uses the internet, and only while the weather is switched on or somebody types the name of a town. */
 class Forecast(private val context: Context, private val choices: Choices) {
     private val file = File(context.cacheDir, "weather.json")
     private val turn = Mutex()
@@ -196,7 +196,7 @@ class Forecast(private val context: Context, private val choices: Choices) {
 
     /** Places with this [name], the likeliest first, or null if there is no way to know. */
     suspend fun find(name: String): List<Town>? = withContext(Dispatchers.IO) {
-        if (!choices.weather || name.isBlank()) return@withContext emptyList()
+        if (name.isBlank()) return@withContext emptyList()
         runCatching {
             val all = JSONObject(ask("$NAMES?count=5&language=${Locale.getDefault().language}&name=${URLEncoder.encode(name.trim(), "UTF-8")}")).optJSONArray("results") ?: JSONArray()
             List(all.length()) { all.getJSONObject(it) }.map {

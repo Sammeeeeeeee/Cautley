@@ -199,6 +199,11 @@ class Apps(private val context: Context, private val choices: Choices) {
     }
 
     suspend fun refresh() {
+        // A look can turn it off as well.
+        if (habits.on && !choices.suggests) {
+            habits.rest()
+            guess()
+        }
         if (habits.on) {
             learn()
             // Whatever was open still covers the home screen.
@@ -297,9 +302,7 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     /** Whether the dock suggests apps. What it has learnt stays for the next time. */
     suspend fun suggest(on: Boolean) {
-        // The first time it starts with what Android remembers. After that, what was opened while it was off is left out.
-        if (on && !choices.suggests) choices.since = if (choices.since == 0L) 1 else System.currentTimeMillis()
-        choices.suggests = on
+        choices.suggest(on)
         if (on) learn() else habits.rest()
         guess()
         arrange()

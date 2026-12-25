@@ -143,7 +143,7 @@ class Looks(private val app: Cautley) {
         fun kinds(widgets: List<String>) = widgets.filter(String::isNotEmpty).map { it.substringBeforeLast(' ') }
         val changes = said(next).keys.filter { it in app.choices.keys && it !in OWN && it !in STAYS }
         all.any { look -> runCatching {
-            val said = said(look)
+            val said = FIRST + said(look)
             changes.all { said[it] == app.choices[it] } && own(said[DOCK]) == own(prefs.getString(DOCK, null)) &&
                 (next.widgets == null || look.widgets?.lines()?.let(::kinds) == kinds(widgets())) && app.pictures.hangs(look.folder)
         }.getOrDefault(false) }
@@ -161,6 +161,7 @@ class Looks(private val app: Cautley) {
                 // Only from another phone. Here an older look must neither give away what has been hidden since, nor hide again what no longer is.
                 "hidden" -> if (!known) app.choices.hidden += value.lines().filter(String::isNotEmpty)
                 "blinds" -> if (!known && value == "true") app.choices.blinds = true
+                "suggests" -> app.choices.suggest(value == "true")
                 !in OWN -> app.choices[key] = value
             }
             widgets?.let(::dress)
@@ -343,7 +344,9 @@ class Looks(private val app: Cautley) {
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
         /** What a look does not decide. Widgets have a list of their own. */
-        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "tilt", "sun", "weather", "kinds", "place", "suggests", "since")
+        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "place", "since")
+        /** What one from before 0.9 leaves as it is. None of it was there yet. */
+        private val FIRST = listOf("weather", "sun", "tilt", "suggests").associateWith { "false" } + ("kinds" to Element.entries.joinToString(" "))
         /** Which app is where in the dock. */
         private const val DOCK = "top"
         /** Which of it are lists of apps. */

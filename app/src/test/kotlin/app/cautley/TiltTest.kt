@@ -166,7 +166,7 @@ class TiltTest : Rig() {
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
         settle()
         assertFalse(choices.tilt)
-        rule.onNode(hasText("Tilt for depth")).performScrollTo().performClick()
+        rule.onNode(hasText("Depth Tilt")).performScrollTo().performClick()
         settle()
         shot("tilt-switch")
         assertTrue(choices.tilt)

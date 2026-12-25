@@ -5,6 +5,7 @@ import android.graphics.Path
 import android.os.PowerManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -105,10 +106,15 @@ class WeatherTest : Rig() {
     fun `nothing goes to the internet unless it is on`() {
         settings()
         shot("weather-off")
-        rule.onNode(hasText("Weather options")).assertIsNotEnabled()
         assertFalse(choices.weather)
         done { app.cautley.forecast.look(NOON) }
-        assertEquals(emptyList<Town>(), done { app.cautley.forecast.find("Leeds") })
+        // The light goes by the town as well, so that can be chosen all the same.
+        press("Weather options")
+        shot("weather-off-room")
+        for (kind in Element.entries) rule.onNode(hasText(kind.says)).assertIsNotEnabled()
+        rule.onNode(hasContentDescription("Town")).assertIsEnabled()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
         assertEquals(emptyList<String>(), asked)
 
         press("Weather")
@@ -119,6 +125,7 @@ class WeatherTest : Rig() {
         assertTrue(asked[0], asked[0].startsWith("https://api.open-meteo.com/v1/forecast?latitude=51.50&longitude=-0.10&hourly="))
         press("Weather options")
         shot("weather-room")
+        for (kind in Element.entries) rule.onNode(hasText(kind.says)).assertIsEnabled()
         rule.onNode(hasText("Overcast, 8°C")).assertIsDisplayed()
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
@@ -155,8 +162,7 @@ class WeatherTest : Rig() {
     }
 
     @Test
-    fun `another town can be typed`() {
-        choices.weather = true
+    fun `another town can be typed, whether the weather is on or not`() {
         settings()
         press("Weather options")
         Forecast.ask = {
@@ -168,6 +174,8 @@ class WeatherTest : Rig() {
         settle()
         press("Leeds, England, United Kingdom")
         assertEquals(Town("Leeds, England, United Kingdom", 53.79648, -1.54785), choices.somewhere)
+        assertEquals("only the name was looked up", 1, asked.size)
+        choices.weather = true
         rule.waitUntil(20_000) { settle(); asked.any { "latitude=53.80&longitude=-1.55" in it } }
     }
 

@@ -1,6 +1,6 @@
 # Change Cautley from another app
 
-Save a home screen in Settings › Looks. It keeps all your settings, the wallpaper and the widgets. It does not change which apps are hidden.
+Save a home screen in Settings › Looks. It keeps all your settings, the wallpaper and the widgets. It does not change which apps are hidden, or your town for the weather.
 
 If your look isn't saved when another app switches looks, it is kept as a look called **Before**. The next time replaces it, unless you give it another name.
 

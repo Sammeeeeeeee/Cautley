@@ -36,6 +36,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -312,6 +313,45 @@ class LookFileTest : Rig() {
         assertEquals(Face.Words to 3, choices.face to all.size)
         restart()
         assertEquals("Look 2", worn)
+    }
+
+    @Test
+    fun `it also keeps the weather, the light, the tilt and the dock, but not the town`() {
+        val usual = Forecast.ask
+        Forecast.ask = { throw IOException() }
+        try {
+            start()
+            val leeds = "Leeds\t53.8\t-1.55"
+            val on = mapOf("weather" to "true", "sun" to "true", "tilt" to "true", "suggests" to "true", "kinds" to "Clouds Rain Snow")
+            val off = mapOf("weather" to "false", "sun" to "false", "tilt" to "false", "suggests" to "false", "kinds" to choices["kinds"]!!)
+            fun now() = on.keys.associateWith { choices[it] }
+            // One from before they were there is as good as one with all of them off, and leaves them alone.
+            done { app.cautley.looks.save(null) }
+            val old = File(all.single().folder, "choices").apply { writeText(readText().split('\u0000').filter { it.substringBefore('=') !in on }.joinToString("\u0000")) }
+            assertFalse("weather=" in old.readText())
+            for ((key, value) in on - "suggests") choices[key] = value
+            rule.runOnUiThread { choices.suggest(true) }
+            choices.place = leeds
+            // In whatever order they were chosen.
+            choices.kinds = setOf(Element.Snow, Element.Clouds, Element.Rain)
+            assertFalse(done { app.cautley.looks.saved(all.single()) } && now() == off)
+            done { app.cautley.looks.save(null) }
+            val (first, second) = all
+            assertFalse("Leeds" in File(second.folder, "choices").readText())
+            assertTrue(done { app.cautley.looks.saved(second) })
+            done { app.cautley.looks.wear(first) }
+            assertEquals(on, now())
+
+            for ((key, value) in off - "suggests") choices[key] = value
+            rule.runOnUiThread { choices.suggest(false) }
+            assertTrue("the first has it all", done { app.cautley.looks.saved(second) })
+            choices.place = ""
+            val since = choices.since
+            done { app.cautley.looks.wear(second) }
+            assertEquals(on, now())
+            assertEquals("", choices.place)
+            assertTrue("what was opened meanwhile does not count", choices.since > since)
+        } finally { Forecast.ask = usual }
     }
 
     @Test

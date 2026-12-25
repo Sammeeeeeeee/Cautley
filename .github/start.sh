@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, with one from a gallery, and with a work profile.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with a photo from a gallery, and with a work profile.
 # usage: start.sh <last.apk> <new.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -9,7 +9,7 @@ alive() { adb shell pidof app.cautley | tr -d '\r'; }
 open() { adb shell am start -W -n $home | grep -i "status\|error"; }
 bad=0
 
-# Changes what is saved while it is closed: name=true, name=false, or name= to forget it.
+# Changes what is saved while it is closed: name=true, name=false, name=text, or name= to forget it.
 keep() {
   adb shell am force-stop app.cautley; sleep 1
   adb shell cat $prefs > prefs.xml
@@ -17,9 +17,10 @@ keep() {
 import sys, xml.etree.ElementTree as x
 try: root = x.parse('prefs.xml').getroot()
 except x.ParseError: root = x.Element('map')
-for name, value in (it.split('=') for it in sys.argv[1:]):
+for name, value in (it.split('=', 1) for it in sys.argv[1:]):
     for old in root.findall(f"*[@name='{name}']"): root.remove(old)
-    if value: x.SubElement(root, 'boolean', name=name, value=value)
+    if value in ('true', 'false'): x.SubElement(root, 'boolean', name=name, value=value)
+    elif value: x.SubElement(root, 'string', name=name).text = value
 x.ElementTree(root).write('prefs.xml', encoding='utf-8', xml_declaration=True)
 P
   adb shell "mkdir -p ${prefs%/*}; cat > $prefs; chown -R \$(stat -c %u:%g /data/data/app.cautley) ${prefs%/*}; restorecon -RF ${prefs%/*}" < prefs.xml
@@ -100,6 +101,67 @@ adb shell rm -f "$files/day.near" "$files/day.subject"
 open; for i in $(seq 1 60); do adb shell ls "$files/day.near" > /dev/null 2>&1 && break; sleep 2; done; echo "found after $((2 * i)) seconds"
 adb shell ls "$files/day.near" || bad=1
 adb shell am force-stop app.cautley; stays photo
+
+# Somewhere on the equator where the sun says it is this hour.
+where() { python3 -c "import time; now = time.gmtime(); east = round(($1 - now.tm_hour - now.tm_min / 60) * 15); print(f'$1 h\\t0.0\\t{(east + 180.0) % 360 - 180}')"; }
+# Has it believe in this weather there: a code, millimetres of rain, centimetres of snow, degrees.
+sky() {
+  python3 - "$@" > weather.json <<'P'
+import json, sys, time
+place, code, rain, snow, warm = sys.argv[1], *map(float, sys.argv[2:])
+now = int(time.time())
+hours = dict(time=[now - now % 3600 + 3600 * i for i in range(-12, 24)], weather_code=[code] * 36, rain=[rain] * 36, snowfall=[snow] * 36, temperature_2m=[warm] * 36,
+             relative_humidity_2m=[95] * 36, cloud_cover=[100] * 36, visibility=[3000] * 36, wind_speed_10m=[6] * 36, wind_gusts_10m=[12] * 36, wind_direction_10m=[250] * 36)
+print(json.dumps(dict(place=place, at=now * 1000, said=json.dumps(dict(hourly=hours)))))
+P
+  adb shell "mkdir -p $cache; cat > $cache/weather.json; chown -R \$(stat -c %u:%g /data/data/app.cautley) $cache; restorecon -RF $cache" < weather.json
+}
+cache=/data/data/app.cautley/cache
+spent() { adb shell cat "/proc/$(alive)/stat" | awk '{ print ($14 + $15) * 10 }'; }
+
+keep sun=true "place=$(where 17.8)"; stays sunset
+keep "place=$(where 24)"; stays night
+keep tilt=true; stays straight; adb exec-out screencap > straight.raw
+for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0 > /dev/null; sleep .4; done
+# How far the grass went to one side. The sky and the ridge hardly do, and without a graphics chip the first such picture takes its time.
+far() { python3 - <<'P'
+a, b = (open(it + '.raw', 'rb').read() for it in ('straight', 'tilted'))
+wide = int.from_bytes(a[:4], 'little')
+def row(it, y): return it[16 + y * wide * 4 + 1:16 + (y + 1) * wide * 4:4]
+def off(by): return sum(abs(row(a, y)[x] - row(b, y)[x + by]) for y in range(2325, 2385, 6) for x in range(60, 360))
+print(abs(min(range(-50, 51), key=lambda by: (off(by), abs(by)))))
+P
+}
+for i in $(seq 1 10); do sleep 3; adb exec-out screencap > tilted.raw; [ "$(far)" -ge 10 ] && break; done
+adb exec-out screencap -p > tilted.png
+echo "== tilted: moves $(far)"; [ "$(far)" -ge 10 ] || { echo "== tilted: NOTHING MOVES"; bad=1; }
+adb emu sensor set gyroscope 0:0:0 > /dev/null
+[ "$(alive)" = "$two" ] || { echo "== tilted: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
+at=$(where 24); keep weather=true "place=$at"; sky "$at" 99 20 0 14; stays storm
+a=$(spent); sleep 10; b=$(spent); adb shell am start -W -a android.settings.SETTINGS > /dev/null; sleep 4; c=$(spent); sleep 10; d=$(spent)
+echo "== ten seconds of a storm: $((b - a)) ms of processor time, and out of sight $((d - c)) ms"
+[ $((d - c)) -lt 1500 ] || { echo "== storm: GOES ON out of sight"; bad=1; }
+at=$(where 12); keep "place=$at"; sky "$at" 75 0 3 -6; stays snow
+# The service turns away addresses that many share, so no answer is no fault.
+adb shell am force-stop app.cautley; adb shell rm -f $cache/weather.json; keep "place=$(printf 'London\t51.51\t-0.13')"
+open; sleep 12; echo "== forecast: $(adb shell cat $cache/weather.json 2>&1 | head -c 200)"
+keep sun= tilt= weather= place=
+
+# It learns from what Android has seen, and says so in the dock.
+adb shell appops set app.cautley GET_USAGE_STATS allow
+adb shell cmd package set-home-activity $home; open; sleep 5
+for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.deskclock com.google.android.contacts com.android.chrome; do
+  adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 1.5; adb shell input keyevent HOME; sleep 1
+done; done
+# The home app starts again at once when it is closed, and would write back what it knows.
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=true; adb shell cmd package set-home-activity $home; stays dock
+adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
+echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
+[ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
+adb shell cut -f5 "$files/habits" | sort | uniq -c
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=
 
 # "Set as" in a gallery only lets it read that one photo.
 adb push app/src/main/res/raw/horse.webp /sdcard/Pictures/given.webp > /dev/null

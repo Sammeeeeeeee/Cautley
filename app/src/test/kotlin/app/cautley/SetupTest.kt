@@ -49,7 +49,7 @@ class SetupTest : Rig() {
         start()
         shot("setup")
         shows("Permissions")
-        for (name in listOf("Notifications", "Calendar events", "Double tap to lock")) shows(name)
+        for (name in listOf("Notifications", "Calendar", "Double tap to lock")) shows(name)
         gone("Most used apps")
         gone("Home app")
         press("Double tap to lock")

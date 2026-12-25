@@ -143,7 +143,7 @@ fun Settings(
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
-                Line("Weather options", palette, each, if (choices.weather) ({ path += Room.Weather }) else null)
+                Line("Weather options", palette, each) { path += Room.Weather }
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
                 Line("Hide and lock", palette, each) { path += Room.Hidden }
@@ -214,13 +214,13 @@ fun Hall(name: String, palette: Palette, back: () -> Unit, modifier: Modifier = 
     content()
 }
 
-/** A line that leads somewhere. As long as there is nowhere to [go], it is grey. */
+/** A line that leads somewhere. */
 @Composable
-fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() -> Unit)?) = Row(
-    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, go != null, role = Role.Button) { go?.invoke() },
+fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: () -> Unit) = Row(
+    modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(null, null, role = Role.Button, onClick = go),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = if (go == null) palette.quiet else palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
+    BasicText(name, Modifier.weight(1f).padding(end = 12.dp), Body.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)
 }
 
 /** Something Android only lets the person allow. */
@@ -266,7 +266,7 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
         Grant("Notifications", music.allowed, guarded = true, context::askForNotices),
-        Grant("Calendar events", mayRead) {
+        Grant("Calendar", mayRead) {
             if (mayRead) context.details() else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
         if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
@@ -297,20 +297,20 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     val scope = rememberCoroutineScope()
     val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
-    Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    Switch("Calendar", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
-    Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
+    Switch("Alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
-    Switch("Follow the sun", choices.sun, null, palette, each, DrawScope::sunset) {
+    Switch("Dynamic Lighting", choices.sun, null, palette, each, DrawScope::sunset) {
         choices.sun = it
         if (it) {
             stage.evenings++
             needsPhoto()
         }
     }
-    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) {
+    if (tilts) Switch("Depth Tilt", choices.tilt, null, palette, each, DrawScope::layers) {
         choices.tilt = it
         if (it) needsPhoto()
     }
@@ -321,11 +321,11 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     }
 }
 
-/** Without leave it is wanted all the same, and comes on as soon as Android allows it. */
+/** Without leave it is wanted all the same, and comes on as soon as Android allows it. As long as it makes no difference it is not [able] to change, and grey. */
 @Composable
-fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, choose: (Boolean) -> Unit) {
+fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, able: Boolean = true, choose: (Boolean) -> Unit) {
     val barred = grant?.given == false
-    Switch(name, on && !barred, palette, modifier, sign) {
+    Switch(name, on && !barred, able, palette, modifier, sign) {
         choose(it || barred)
         if (barred) grant.ask()
     }
@@ -333,17 +333,19 @@ fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier:
 
 /** All of it is the switch: the knob crosses over and the words change sides. */
 @Composable
-private fun Switch(name: String, on: Boolean, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, change: (Boolean) -> Unit) {
+private fun Switch(name: String, on: Boolean, able: Boolean, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, change: (Boolean) -> Unit) {
     val feel = LocalFeel.current
     val at by animateFloatAsState(if (on) 1f else 0f, spring(.68f, 380f))
-    val over = palette.over
+    val clear by animateFloatAsState(if (able) 1f else .4f, spring(1f, 500f))
+    val ink = lerp(palette.text, palette.ink, ((clear - .4f) / .6f).coerceIn(0f, 1f))
+    val over = ink.over
     Box(
-        modifier.heightIn(min = 52.dp)
-            .toggleable(on, null, null, role = Role.Switch) {
+        modifier.heightIn(min = 52.dp).graphicsLayer { alpha = clear }
+            .toggleable(on, null, null, able, Role.Switch) {
                 feel.turn(it)
                 change(it)
             }
-            .drawBehind { drawRoundRect(lerp(palette.text.copy(alpha = .07f), palette.ink, at.coerceIn(0f, 1f)), cornerRadius = CornerRadius(26.dp.toPx())) },
+            .drawBehind { drawRoundRect(lerp(palette.text.copy(alpha = .07f), ink, at.coerceIn(0f, 1f)), cornerRadius = CornerRadius(26.dp.toPx())) },
         Alignment.CenterStart,
     ) {
         BasicText(
@@ -356,10 +358,11 @@ private fun Switch(name: String, on: Boolean, palette: Palette, modifier: Modifi
             // It stretches on the way across.
             val stretch = (4 * at * (1 - at)).coerceAtLeast(0f) * 10 * density
             drawRoundRect(Color.White, Offset(x - r - stretch / 2, center.y - r), Size(2 * r + stretch, 2 * r), CornerRadius(r))
-            translate(x - center.x) { sign(lerp(Color(0xFF6E6E76), if (palette.ink.luminance() > .5f) Color(0xFF17171B) else palette.ink, at.coerceIn(0f, 1f)), at) }
+            translate(x - center.x) { sign(lerp(Color(0xFF6E6E76), if (ink.luminance() > .5f) Color(0xFF17171B) else ink, at.coerceIn(0f, 1f)), at) }
         }
     }
 }
 
 /** For words on the ink. */
-val Palette.over get() = if (ink.luminance() > .32f) Color(0xFF17171B) else Color.White
+val Palette.over get() = ink.over
+private val Color.over get() = if (luminance() > .32f) Color(0xFF17171B) else Color.White
