@@ -9,7 +9,9 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import android.os.Process
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
@@ -34,6 +36,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -544,6 +547,23 @@ class LookFileTest : Rig() {
         val said = generateSequence { rules.next().takeIf { it != XmlPullParser.END_DOCUMENT } }.filter { it == XmlPullParser.START_TAG }
             .map { listOfNotNull(rules.name, rules.getAttributeValue(null, "domain"), rules.getAttributeValue(null, "path")) }.toList()
         assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks")), said)
+    }
+
+    @Test
+    fun `only the main thread changes the list a page may be drawing`() {
+        start()
+        val looks = app.cautley.looks
+        val list = Looks::class.java.getDeclaredField("all\$delegate").apply { isAccessible = true }.get(looks)
+        val from = ConcurrentHashMap.newKeySet<Thread>()
+        val watch = Snapshot.registerGlobalWriteObserver { if (it === list) from += Thread.currentThread() }
+        fun by(what: suspend () -> Unit): Set<Thread> { from.clear(); done(what); return from.toSet() }
+        val main = setOf(Looper.getMainLooper().thread)
+        val out = ByteArrayOutputStream()
+        assertEquals("saved", main, by { looks.save(null) })
+        assertEquals("updated", main, by { looks.update(looks.all.single(), null) })
+        done { looks.pack(looks.all.single(), out, true) }
+        assertEquals("added", main, by { looks.unpack(ByteArrayInputStream(out.toByteArray())) })
+        watch.dispose()
     }
 
     @Test
