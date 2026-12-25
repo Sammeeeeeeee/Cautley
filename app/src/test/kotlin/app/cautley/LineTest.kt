@@ -9,6 +9,7 @@ import android.content.res.Resources
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
@@ -34,6 +35,7 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.util.ReflectionHelpers
 
 /** What stands in the line with the clock: tasks from other apps, and what is going on right now. */
 class LineTest : Rig() {
@@ -225,11 +227,13 @@ class LineTest : Rig() {
     }
 
     @Test
-    fun `what counts is said by the second, and what Samsung holds back is shown`() {
+    fun `what counts is said by the second, and what the phone does not mark is shown`() {
         fun counts(down: Boolean, at: Long) = Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle("Egg").setOngoing(true)
             .setUsesChronometer(true).setChronometerCountDown(down).setWhen(Visit().now + at).build()
         fun live(what: Notification) = Live.of(from("app.clock", 1, what), app)
         val asked = counts(true, 60_000).apply { extras.putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) }
+        assertEquals("Egg", live(asked)?.title)
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT_FULL", Build.VERSION_CODES_FULL.BAKLAVA_1)
         assertNull(live(asked))
         ShadowBuild.setManufacturer("samsung")
         assertEquals("Egg", live(asked)?.title)

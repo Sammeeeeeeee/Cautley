@@ -10,15 +10,11 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
@@ -30,9 +26,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.collection.lruCache
 import androidx.core.graphics.createBitmap
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
@@ -77,20 +70,12 @@ fun high(up: Boolean, through: Float) = if (up) sin(PI.toFloat() * through) else
 
 /** The light there is [now], if somebody wants it and there is a photo to [see] it on. */
 @Composable
-fun light(now: Long, choices: Choices, see: Boolean, stage: Stage): State<Light> {
+fun light(now: Long, choices: Choices, see: Boolean): State<Light> {
     val context = LocalContext.current
     val sky = remember { Sky(context, choices) }
     val high = remember(now, choices.sun, choices.somewhere) { if (choices.sun) sky.at(now).let { (up, through) -> high(up, through) } else 1f }
     val on = shown(choices.sun && see && !Thrift.on)
-    val falls = remember { Animatable(0f) }
-    // By day there is nothing to see of it. So whoever switches it on sees one sunset go by.
-    LaunchedEffect(stage.evenings) {
-        if (stage.evenings == 0 || high <= 0 || withTimeoutOrNull(10_000) { snapshotFlow { on.value }.first { it > 0 } } == null) return@LaunchedEffect
-        falls.animateTo(1f, tween(1400))
-        delay(2600)
-        falls.animateTo(0f, tween(1400))
-    }
-    return remember(high) { derivedStateOf { if (on.value == 0f) Light() else light(lerp(high, min(high, 0f), falls.value)).by(on.value) } }
+    return remember(high) { derivedStateOf { if (on.value == 0f) Light() else light(high).by(on.value) } }
 }
 
 /** How something of this colour [shines] on others: with all of its colour, or that of a bulb if it has none. And how it [looks] itself. */

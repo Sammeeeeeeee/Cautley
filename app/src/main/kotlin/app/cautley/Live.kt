@@ -68,7 +68,7 @@ class Live(
         val there get() = Build.VERSION.SDK_INT >= 36
 
         fun of(it: StatusBarNotification, context: Context): Live? = it.notification.run {
-            if (Build.VERSION.SDK_INT < 36 || flags and Notification.FLAG_PROMOTED_ONGOING == 0 && !samsung) return null
+            if (Build.VERSION.SDK_INT < 36 || flags and Notification.FLAG_PROMOTED_ONGOING == 0 && !unmarked) return null
             fun said(vararg names: String) = names.firstNotNullOfOrNull { extras.getCharSequence(it)?.trim()?.ifEmpty { null } }?.toString()
             val title = said(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, SAMSUNG + "primaryInfo") ?: return null
             Live(it.key, Notices.owner(it.packageName, it.user), shortCriticalText?.trim()?.ifEmpty { null } ?: said(SAMSUNG + "chipExpandedText"), `when`.takeIf { it > System.currentTimeMillis() }, count(context), title, smallIcon, contentIntent)
@@ -86,9 +86,12 @@ class Count(private val at: Long, private val down: Boolean) {
 
 private const val SAMSUNG = "android.ongoingActivityNoti."
 
-/** Samsung has Live Updates of its own, such as its timer, which it does not mark as such. Nor those of others, unless that is allowed in the developer options. */
-private val Notification.samsung get() = flags and Notification.FLAG_ONGOING_EVENT != 0 && flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
-    (extras.containsKey(SAMSUNG + "style") || Build.MANUFACTURER.equals("samsung", true) && extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+/**
+ * Samsung has Live Updates of its own, such as its timer, and does not mark them. Nor those of others, unless that is allowed in the developer options.
+ * The first Android 16 only marks those that ask for a colour, which the ones after it never do.
+ */
+private val Notification.unmarked get() = flags and Notification.FLAG_ONGOING_EVENT != 0 && flags and Notification.FLAG_GROUP_SUMMARY == 0 && (extras.containsKey(SAMSUNG + "style") ||
+    extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING) && (Build.MANUFACTURER.equals("samsung", true) || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1))
 
 private fun Notification.count(context: Context): Count? {
     if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return Count(`when`, extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))

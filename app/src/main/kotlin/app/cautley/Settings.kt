@@ -305,10 +305,7 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
     Switch("Dynamic Lighting", choices.sun, null, palette, each, DrawScope::sunset) {
         choices.sun = it
-        if (it) {
-            stage.evenings++
-            needsPhoto()
-        }
+        if (it) needsPhoto()
     }
     if (tilts) Switch("Depth Tilt", choices.tilt, null, palette, each, DrawScope::layers) {
         choices.tilt = it
