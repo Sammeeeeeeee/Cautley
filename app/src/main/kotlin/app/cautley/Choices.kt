@@ -22,6 +22,8 @@ class Choices(context: Context) {
 
     /** Whether they know their way about. Whoever has used the launcher before does. */
     var guided by flag("guided")
+    /** Whether they have been through what Android has to allow. */
+    var asked by flag("asked", false)
     var homeIcons by text("homeIcons", ONE)
     var listIcons by text("listIcons", REAL)
     var events by flag("events")
