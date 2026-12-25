@@ -96,6 +96,20 @@ class Finder(private val context: Context) {
     }
 }
 
+/** Which way everything in a photo leans, by how [near] it is: how fast it comes nearer to the right, as red, and downwards, as green. */
+fun leaning(near: Bitmap): Bitmap {
+    val wide = 160
+    val tall = (160f * near.height / near.width).roundToInt()
+    val pixels = IntArray(wide * tall).also { near.readable().scale(wide, tall).getPixels(it, 0, wide, 0, 0, wide, tall) }
+    val even = sheet(1, wide, tall) { _, x, y -> (pixels[y * wide + x] and 255) / 255f }.around(4).around(4)
+    fun part(it: Float) = (it * 255).roundToInt().coerceIn(0, 255)
+    return picture(wide, tall) { x, y ->
+        val right = (even.at(x + 1, y) - even.at(x - 1, y)) / 2 * wide / STEEP
+        val down = (even.at(x, y + 1) - even.at(x, y - 1)) / 2 * wide / STEEP
+        (255 shl 24) or (part(.5f + right) shl 16) or (part(.5f + down) shl 8)
+    }
+}
+
 private inline fun picture(wide: Int, tall: Int, of: (x: Int, y: Int) -> Int) =
     createBitmap(wide, tall).apply { setPixels(IntArray(wide * tall) { of(it % wide, it / wide) }, 0, wide, 0, 0, wide, tall) }
 

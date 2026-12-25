@@ -152,12 +152,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val system = isSystemInDarkTheme()
     val night = hanging?.takeIf { it || pictures.night != null } ?: system
     val picture = pictures.of(night)
-    val colours = colours(picture, choices)
-    val palette = colours.home
-    val page = colours.list
     val now = visit.now
-    val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
-    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -166,6 +161,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val stage = remember(density) {
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
+    val depth = depth(choices, picture, stage)
+    val light = light(now, choices, depth.out && !choices.bare(picture), stage)
+    val dusk by remember(light) { derivedStateOf { light.value.dusk } }
+    val colours = colours(picture, choices, dusk)
+    val palette = colours.home
+    val page = colours.list
+    val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
+    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
     val behind = rememberGraphicsLayer()
     val home = rememberGraphicsLayer()
     val stretch = remember { Stretch() }
@@ -290,7 +293,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         told = Note(what)
     }
     val change = change(picture)
-    val depth = depth(choices, picture, stage)
     val out = shown(depth.out)
     val unfolded = animateFloatAsState(if (stage.more) 1f else 0f, spring(.8f, 380f))
     SideEffect { stage.unfolded = unfolded::value }
@@ -657,8 +659,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Box(
                 Modifier.fillMaxSize().seen(behind),
             ) {
-                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
-                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices, visit.arrivals)
+                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value, light::value)
+                Clock(now, stage, clockPalette, picture, change, bare::value, depth, light::value, choices, visit.arrivals)
                 if (working) Glow(stage, page, apps.workPaused, searching::value)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                     AppList(found, top, pressed, typed, !atWork, searching::value, list, stretch, stage, page, taps)
@@ -733,7 +735,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     if (Muzei.hangs(context)) follow() else runCatching { offered.launch(Muzei.offer(context)!!) }.onFailure { tell("Muzei can’t be opened") }
                 },
             ) { hanging = null }
-            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }
+            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
                     .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }

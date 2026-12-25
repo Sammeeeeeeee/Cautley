@@ -133,8 +133,8 @@ class Looks(private val app: Cautley) {
     private fun widgets() = AppWidgetManager.getInstance(app).let { manager ->
         app.choices.widgets.entries.mapNotNull { (id, tall) -> manager.getAppWidgetInfo(id)?.let { "${it.provider.flattenToString()} $tall $id" } }
     }
-    /** One from 0.6 knows nothing of the first two. */
-    private fun said(look: Look) = mapOf("hides" to "0.5", "blur" to "0") + File(look.folder, CHOICES).readText().split('\u0000').associate { it.substringBefore('=') to it.substringAfter('=') }
+    /** One from 0.6 knows nothing of these. */
+    private fun said(look: Look) = mapOf("hides" to "0.5", "blur" to "0", "lamp" to "false") + File(look.folder, CHOICES).readText().split('\u0000').associate { it.substringBefore('=') to it.substringAfter('=') }
 
     /** Whether a look has all that [next] would replace. Apps that came to the dock by themselves are no loss. */
     suspend fun saved(next: Look) = turn.withLock { withContext(Dispatchers.IO) {
@@ -350,6 +350,6 @@ class Looks(private val app: Cautley) {
         /** What a look only adds to, and only once. */
         private val STAYS = setOf("hidden", "blinds")
         /** What other apps may change one by one. */
-        private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "hides", "blur", "seconds", "day", "events", "tasks", "alarm", "live", "counts", "shade")
+        private val OPEN = listOf("face", "type", "fill", "tint", "hue", "behind", "hides", "blur", "lamp", "seconds", "day", "events", "tasks", "alarm", "live", "counts", "shade")
     }
 }

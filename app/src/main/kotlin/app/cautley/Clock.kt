@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -35,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
@@ -116,7 +119,7 @@ private fun wish(now: Long, choices: Choices): Wish {
 }
 
 @Composable
-fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, choices: Choices, arrivals: Int) {
+fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, light: () -> Light, choices: Choices, arrivals: Int) {
     val context = LocalContext.current
     val motion = stage.motion
     val wish = wish(now, choices)
@@ -201,11 +204,30 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             },
         )
     }
-    Canvas(Modifier.fillMaxSize()) {
+    val lit by remember(light) { derivedStateOf { light().lamp > 0 } }
+    val near = picture?.near?.takeIf { lit }
+    val shine by produceState<Shine?>(null, near, brush) { value = near?.let { Shine(brush, it, withContext(Dispatchers.Default) { leaning(it) }) } }
+
+    fun said(place: Mark, second: Int) = when (place.says) {
+        TENS -> two(second).take(1)
+        ONES -> two(second).takeLast(1)
+        SPELT -> wish.spelt.getOrElse(second) { "" }
+        else -> place.says
+    }
+
+    fun outline(figure: Figure, place: Mark, says: String, cut: Cut, sweep: Float? = null, fat: Float? = null) =
+        figure.draw(place, says, stage, cut, (if (figure.leaves) null else turns.shape(place, says, cut, stage, places)) ?: place.shape ?: drawn(says, wish.cut.type, hands, sweep, fat))
+
+    /** The clock with what of the photo is in front of it, up to that or [from] there on. */
+    @Composable
+    fun Figures(until: Boolean, from: Boolean) = Canvas(Modifier.fillMaxSize()) {
         if (stage.size.height == 0f) return@Canvas
         val dp = stage.dp
         brush.out = out.value
+        brush.tone = light().far
+        change.before?.tone = light().far
         val colours = palette()
+        val shines = light().on(colours)
         val second = if (seconds == Seconds.None) 0 else beat.now
         val part = if (seconds == Seconds.None) 0f else beat.part
         val letters = if (seconds == Seconds.Weight) Cut.of(context, wish.cut.type, wish.cut.type.at((part * WEIGHTS).roundToInt())) else wish.cut
@@ -219,18 +241,13 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             val under = behind[place.slot].value
             val much = if (!back) 1 - under else if (under > 0) 1f else 0f
             if (much <= 0) return@forEachIndexed
-            val says = when (place.says) {
-                TENS -> two(second).take(1)
-                ONES -> two(second).takeLast(1)
-                SPELT -> wish.spelt.getOrElse(second) { "" }
-                else -> place.says
-            }
+            val says = said(place, second)
             if (says.isEmpty()) return@forEachIndexed
             val fat = if (seconds == Seconds.Weight) part else null
             val sky = says == SUN || says == MOON
-            val path = figure.draw(place, says, stage, letters, (if (figure.leaves) null else turns.shape(place, says, letters, stage, places)) ?: place.shape ?: drawn(says, wish.cut.type, hands, if (seconds == Seconds.Full) beat.passed / 60 else null, fat))
-            val ink = colours.ink(place.hue)
-            val inks = if (sky && colours.inks.isNotEmpty()) colours.inks.distinct() else listOf(ink)
+            val path = outline(figure, place, says, letters, if (seconds == Seconds.Full) beat.passed / 60 else null, fat)
+            val ink = shines.on(colours.ink(place.hue))
+            val inks = if (sky && colours.inks.isNotEmpty()) colours.inks.distinct().map { shines.on(it) } else listOf(ink)
             fun fill(how: Fill = style, alpha: Float = 1f) {
                 fill(path, inks, how, colours, stage, brush, alpha, place.size)
                 // A window shows nothing before there is ground around it.
@@ -281,12 +298,15 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         }
         val come = change.come.value
         val front = out.value * (1 - stage.quiet)
-        val high = (1 - stands.value).coerceIn(0f, 1f) * (1 - stage.quiet) * (1 - bare())
-        change.before?.picture?.let { haze(it, high * (1 - come)) }
-        picture?.let { haze(it, high * come) }
-        draw(back = true)
-        change.before?.front(this, stage, front * (1 - come))
-        brush.front(this, stage, front * come)
+        val high = (1 - stands.value).coerceIn(0f, 1f) * (1 - stage.quiet) * (1 - bare()) * (1 - light().lamp)
+        if (until) {
+            change.before?.picture?.let { haze(it, high * (1 - come)) }
+            picture?.let { haze(it, high * come) }
+            draw(back = true)
+            change.before?.front(this, stage, front * (1 - come))
+            brush.front(this, stage, front * come)
+        }
+        if (!from) return@Canvas
         draw(back = false)
 
         withTransform({
@@ -301,6 +321,31 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             }
         }
     }
+
+    val lamp = shine ?: return Figures(until = true, from = true)
+
+    /** The outline and the colour of all that shines, first what is behind the subject. */
+    fun shining(): List<List<Pair<Path, Color>>> {
+        val colours = palette()
+        return figures.mapIndexedNotNull { i, figure ->
+            val place = (if (figure.started) figure.now else places[i])?.takeIf { it.shape == null && it.says != SPELT } ?: return@mapIndexedNotNull null
+            val says = said(place, if (place.says == TENS || place.says == ONES) beat.now else 0)
+            place.slot to (outline(figure, place, says, wish.cut) to Bulb.of(colours.ink(place.hue)).shines)
+        }.partition { behind[it.first].value > .5f }.toList().map { all -> all.map { it.second } }
+    }
+
+    /** In a layer of its own it is only worked out again when the figures move, not with every second. */
+    @Composable
+    fun Lit(draw: DrawScope.(Light, Float) -> Unit) = Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+        val much = out.value * (1 - stage.quiet) * change.come.value
+        val shines = light().on(palette())
+        if (stage.size.height > 0 && much > 0 && shines.lamp > 0) draw(shines, much)
+    }
+
+    Lit { light, much -> lamp.air(this, light, much, shining().flatten()) }
+    Figures(until = true, from = false)
+    Lit { light, much -> shining().let { (behind, before) -> lamp.draw(this, stage, light, much, behind, before) } }
+    Figures(until = false, from = true)
 }
 
 /** How long a figure takes to leave, and the next one waits for it. */

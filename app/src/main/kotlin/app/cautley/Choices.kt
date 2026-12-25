@@ -51,6 +51,8 @@ class Choices(context: Context) {
     /** How much what is behind it is blurred. */
     var blur by Kept(prefs.getInt("blur", 0)) { prefs.edit { putInt("blur", it) } }
         .by("blur") { it.toIntOrNull()?.takeIf { it in 0..BLURS } }
+    /** Whether the clock lights up what is in front of it after dark. */
+    var lamp by flag("lamp", false)
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
     /** Whether the digits do something when an hour begins, and which hour was the last that began. */

@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -494,14 +495,14 @@ fun change(picture: Picture?): Change {
 
 /** Behind everything: the wallpaper or, as far as it is [bare], the [ground]. It goes quiet behind a list, in the light or the dark of the [page]. */
 @Composable
-fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette, out: () -> Float) = Drawing(Modifier.fillMaxSize()) {
+fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette, out: () -> Float, light: () -> Light) = Drawing(Modifier.fillMaxSize()) {
     val come = change.come.value
     if (come < 1) change.before?.picture?.sharp?.let { scene(it, stage, 1f) }
-    behind(picture, bare(), stage, page, come, out())
+    behind(picture, bare(), stage, page, come, out(), light().far)
     if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
 }
 
-private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float, out: Float) {
+private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float, out: Float, tone: Color) {
     val quiet = stage.quiet
     if (bare == 1f) return drawRect(page.ground)
     val sharp = picture?.sharp
@@ -512,10 +513,9 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
     }
     if (quiet < 1) scene(sharp, stage, come)
     if (quiet < 1 && out > 0) for ((far, much) in picture.fars()) scene(far, stage, come * out * much)
-    if (quiet > 0) translate(0f, -stage.lift) {
-        cover(soft, size, stage.zoom, quiet)
-        drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
-    }
+    if (quiet > 0) translate(0f, -stage.lift) { cover(soft, size, stage.zoom, quiet) }
+    if (tone != Color.White) drawRect(tone, blendMode = BlendMode.Modulate)
+    if (quiet > 0) translate(0f, -stage.lift) { drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet) }
 }
 
 /** The veil high up on [picture], for the smallest clock. */

@@ -3,6 +3,7 @@ package app.cautley
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ComposeShader
+import android.graphics.LightingColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -34,16 +35,18 @@ import kotlin.math.sin
 /** Paints with the wallpaper, exactly where the wallpaper is. */
 class Brushes(val picture: Picture?) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val sharp = picture?.sharp?.asAndroidBitmap()?.let(::shader)
+    val sharp = picture?.sharp?.asAndroidBitmap()?.let(::shader)
     private val soft = picture?.soft?.asAndroidBitmap()?.let(::shader)
     private val matrix = Matrix()
     private val cuts = mutableMapOf<Bitmap, Pair<BitmapShader, ComposeShader>>()
     private val fars = mutableMapOf<ImageBitmap, BitmapShader>()
     /** How much of what is in front of the clock is there. As much is blurred behind it. */
     var out = 0f
+    /** What this light leaves of its colours. */
+    var tone = Color.White
 
     /** Smooth at any size. One shader inside another takes no notice of what the paint says about that. */
-    private fun shader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+    fun shader(bitmap: Bitmap) = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
 
     private fun lay(image: ImageBitmap, area: Size, stage: Stage) = matrix.apply {
         val by = max(area.width / image.width, area.height / image.height) * stage.zoom
@@ -59,6 +62,7 @@ class Brushes(val picture: Picture?) {
             shader.setLocalMatrix(lay(image, scope.size, stage))
             paint.shader = shader
             paint.alpha = (alpha * 255).roundToInt()
+            paint.colorFilter = filter()
             scope.drawContext.canvas.nativeCanvas.drawPath(path, paint)
         }
         draw(image, shader, alpha)
@@ -69,23 +73,33 @@ class Brushes(val picture: Picture?) {
         return true
     }
 
+    private fun filter() = if (tone == Color.White) null else LightingColorFilter(tone.toArgb(), 0)
+
+    /** Puts the photo in its place, and says where that is. */
+    fun lay(size: Size, stage: Stage): RectF? {
+        val image = picture?.sharp ?: return null
+        val at = lay(image, size, stage)
+        sharp?.setLocalMatrix(at)
+        return RectF(0f, 0f, image.width.toFloat(), image.height.toFloat()).also(at::mapRect)
+    }
+
+    /** Something known [about] the photo, laid over all of this [area] that it covers. */
+    fun over(about: Bitmap, area: RectF, shader: BitmapShader = shader(about)) = shader.apply {
+        setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, about.width.toFloat(), about.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
+    }
+
     /** Draws only what of the photo is in front of the clock, over whatever is there. */
     fun front(scope: DrawScope, stage: Stage, alpha: Float) {
         if (alpha <= 0) return
-        val image = picture?.sharp ?: return
-        val photo = sharp ?: return
-        val at = lay(image, scope.size, stage)
-        photo.setLocalMatrix(at)
-        val area = RectF(0f, 0f, image.width.toFloat(), image.height.toFloat())
-        at.mapRect(area)
-        val fronts = picture.fronts()
+        val area = lay(scope.size, stage) ?: return
+        val fronts = picture!!.fronts()
         cuts.keys.retainAll(fronts.map { it.first.shape }.toSet())
         for ((front, much) in fronts) {
-            val shape = front.shape
-            val (mask, cut) = cuts.getOrPut(shape) { shader(shape).let { it to ComposeShader(photo, it, PorterDuff.Mode.DST_IN) } }
-            mask.setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, shape.width.toFloat(), shape.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
+            val (mask, cut) = cuts.getOrPut(front.shape) { shader(front.shape).let { it to ComposeShader(sharp!!, it, PorterDuff.Mode.DST_IN) } }
+            over(front.shape, area, mask)
             paint.shader = cut
             paint.alpha = (alpha * much * 255).roundToInt()
+            paint.colorFilter = filter()
             scope.drawContext.canvas.nativeCanvas.drawRect(area, paint)
         }
     }

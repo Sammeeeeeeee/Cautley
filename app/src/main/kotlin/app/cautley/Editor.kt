@@ -88,7 +88,7 @@ private class Option(val says: String, val on: Boolean, val why: String? = null,
 
 /** Changes the clock while it stands there: the dock grows a floor with everything it can be, and its own icons make way. */
 @Composable
-fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, tell: (String) -> Unit, wallpaper: () -> Unit) {
+fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, dusk: Boolean, tell: (String) -> Unit, wallpaper: () -> Unit) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
@@ -106,7 +106,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
     val digit = remember(cut) { cut["2"] }
     val digits = Cut.of(context, Type.Familjen)
     val small = Cut.small(context)
-    val inks = remember(palette, picture, night, choices.fill) { Tint.entries.associateWith { choices.colours(context, picture, night, it).home } }
+    val inks = remember(palette, picture, night, choices.fill) { Tint.entries.associateWith { choices.colours(context, picture, night, it, dusk).home } }
     val rainbow = remember(palette.dark, palette.photo) { List(37) { palette(oklch(.6f, .15f, it * 10f), palette.dark, palette.photo).ink } }
 
     val options = when (tab) {
@@ -121,7 +121,16 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                 choices.behind = !choices.behind || depth.why != null
                 asked = choices.behind && depth.why == null
             }) { behind(digit, palette) }
-            listOf(behind) + Fill.entries.map { fill ->
+            val bare = choices.bare(picture)
+            val lamp = Option("Light up the subject", choices.lamp && choices.behind && depth.why == null && !bare, depth.why ?: "It needs the photo around the clock".takeIf { bare }, {
+                choices.lamp = !choices.lamp || !choices.behind || depth.why != null
+                if (choices.lamp) {
+                    choices.behind = true
+                    asked = depth.why == null
+                    stage.evenings++
+                }
+            }) { lamp(digit, palette) }
+            listOf(behind, lamp) + Fill.entries.map { fill ->
                 Option(fill.says, fill == choices.fill, Depth.NO_PHOTO.takeIf { fill == Fill.Window && picture?.sharp == null }, { choices.fill = fill }) { filled(digit, fill, palette) }
             }
         }
@@ -155,7 +164,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
                     val type = if (tab == Tab.Letters && !choices.face.round) Type.entries[i] else null
                     val letter by produceState<Cut?>(null, type) { value = type?.let { withContext(Dispatchers.Default) { Cut.of(context, it) } } }
                     // What goes with any of the others stands a little apart.
-                    Cell(it, palette, tell, (if (tab == Tab.Filling && i == 0) Modifier.padding(end = 12.dp) else Modifier).graphicsLayer {
+                    Cell(it, palette, tell, (if (tab == Tab.Filling && i == 1) Modifier.padding(end = 12.dp) else Modifier).graphicsLayer {
                         val t = (come.value * (1 + i * .12f) - i * .12f).coerceAtLeast(0f)
                         translationX = (1 - t) * 40 * dp
                         alpha = t.coerceAtMost(1f)
@@ -458,6 +467,12 @@ private fun DrawScope.behind(digit: Glyph, palette: Palette) = through { cutOut 
         person(1.8f * density, Color.Black, cutOut)
         person(0f, palette.ink, BlendMode.SrcOver)
     }
+}
+
+/** A digit that shines. */
+private fun DrawScope.lamp(digit: Glyph, palette: Palette) {
+    drawCircle(Brush.radialGradient(listOf(palette.ink.copy(alpha = .55f), Color.Transparent), center, 21 * density), 21 * density)
+    put(digit, 22 * density, palette.text)
 }
 
 /** For drawings with a part cut out of them. */
