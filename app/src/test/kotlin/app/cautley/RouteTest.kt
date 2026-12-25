@@ -46,10 +46,13 @@ class RouteTest : Rig() {
         done { pictures.choose(walls[i], false, 360, 780) }
     }
 
+    /** Whether the launcher is still at work behind the scenes, as it is until it knows what the clock goes behind. */
+    private fun busy() = Thread.getAllStackTraces().any { (thread, at) -> thread.name.startsWith("DefaultDispatcher") && at.any { it.className.startsWith("app.cautley.") } }
+
     /** Once everything has come to rest. */
     private fun rested(): IntArray {
         Thread.sleep(100)
-        settle()
+        rule.waitUntil(60_000) { settle(); !busy() }
         rule.mainClock.advanceTimeBy(2500)
         settle()
         return look().run { IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) } }

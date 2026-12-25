@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.asAndroidBitmap
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -89,7 +88,7 @@ class GivenTest : Rig() {
         assertEquals(.5f, choices.hides)
 
         hang(Wall.Dune)
-        assertTrue(runBlocking { pictures.choose(uri("photo"), false, 360, 780) })
+        assertTrue(done { pictures.choose(uri("photo"), false, 360, 780) })
         assertEquals(pictures.day.pixels(), given)
     }
 
@@ -155,7 +154,7 @@ class GivenTest : Rig() {
             assertEquals(name, if (refused) Wall.Dune else null, pictures.wall(false))
             if (!refused) assertEquals(name, 360 to 780, pictures.day!!.sharp!!.run { width to height })
             // What a new start finds.
-            assertEquals(name, pictures.day.pixels(), Pictures(app).also { runBlocking { it.load(false) } }.day.pixels())
+            assertEquals(name, pictures.day.pixels(), Pictures(app).also { done { it.load(false) } }.day.pixels())
         }
     }
 
