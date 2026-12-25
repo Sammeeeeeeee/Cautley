@@ -127,6 +127,9 @@ class Lock : AccessibilityService() {
     companion object {
         private var running by mutableStateOf<Lock?>(null)
         val allowed get() = running != null
+        /** Android starts it a moment after it has been allowed, and after we have started ourselves. */
+        fun allowed(context: Context) = allowed || Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(context, Lock::class.java) }
         fun now() = running?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
     }
 }

@@ -133,7 +133,7 @@ abstract class Rig {
             shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
             ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Diary())
             app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(NOON + 20 * 3_600_000 + 2_182_000, null), PendingIntent.getActivity(app, 0, Intent(), PendingIntent.FLAG_IMMUTABLE))
-            app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).commit()
+            app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).putBoolean("asked", true).commit()
             placed = intArrayOf()
             given = 0
             gone = emptySet()

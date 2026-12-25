@@ -530,17 +530,26 @@ private fun Sign(does: String, on: Boolean, palette: Palette, sign: DrawScope.(C
 fun AccessRoom(grants: Grants, palette: Palette, back: () -> Unit) = Hall("Permissions", palette, back) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
         items(grants.all, key = { it.name }) { grant ->
-            val on by animateFloatAsState(if (grant.given) 1f else 0f, spring(1f, 500f))
-            Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.clickable(null, null, role = Role.Button, onClick = grant.ask).heightIn(min = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(grant.name, Modifier.weight(1f).padding(end = 16.dp), Body.copy(color = palette.text))
-                if (grant.given) Canvas(Modifier.size(28.dp).semantics { contentDescription = "Allowed" }) {
-                    drawCircle(palette.ink, 14 * density * on)
-                    tick(palette.over, on)
-                } else BasicText("Allow", style = Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
-            }
+            Allowing(grant, palette)
         }
+    }
+}
+
+/** One of them, and whether Android allows it. */
+@Composable
+fun Allowing(grant: Grant, palette: Palette) {
+    val on by animateFloatAsState(if (grant.given) 1f else 0f, spring(1f, 500f))
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.clickable(null, null, role = Role.Button, onClick = grant.ask).heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp, end = 16.dp)) {
+            BasicText(grant.name, style = Body.copy(color = palette.text))
+            if (grant.about != null) BasicText(grant.about, style = Label.copy(color = palette.quiet))
+        }
+        if (grant.given) Canvas(Modifier.size(28.dp).semantics { contentDescription = "Allowed" }) {
+            drawCircle(palette.ink, 14 * density * on)
+            tick(palette.over, on)
+        } else BasicText("Allow", style = Body.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
     }
 }

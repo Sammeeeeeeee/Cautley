@@ -38,13 +38,14 @@ class GuideTest : Rig() {
         settle()
     }
     private fun press(text: String) {
-        rule.onNode(hasText(text) and hasClickAction()).run { if (text != "Skip guide") performScrollTo() else this }.performClick()
+        rule.onNode(hasText(text) and hasClickAction()).run { if (text !in listOf("Skip guide", "Start guide") || choices.guided) performScrollTo() else this }.performClick()
         settle()
     }
 
     @Test
     fun `each gesture leads to the next, and the last one to Settings`() {
         start()
+        press("Start guide")
         says("Swipe up to search")
         touch { swipe(at(.5f, .7f), at(.5f, .3f), 200) }
         says("Swipe down to go home")
@@ -59,7 +60,8 @@ class GuideTest : Rig() {
         start()
         says("Hold an app for options")
         find("Browser").performTouchInput { longClick() }
-        settle()
+        // What the app offers is looked up before its menu opens.
+        rule.waitUntil(20_000) { settle(); rule.onAllNodes(hasText("Uninstall")).fetchSemanticsNodes().isNotEmpty() }
         shot("menu")
         back()
         says("Hold the clock to edit")
@@ -84,6 +86,7 @@ class GuideTest : Rig() {
     @Test
     fun `it can be skipped, and does not come back`() {
         start()
+        press("Start guide")
         press("Skip guide")
         gone("Swipe up to search")
         rule.activityRule.scenario.recreate()
