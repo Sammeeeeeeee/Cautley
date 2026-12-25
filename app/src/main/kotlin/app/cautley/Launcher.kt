@@ -446,8 +446,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(music.headphones) {
         if (!music.headphones && !music.playing && motion.cardOpen && pager.currentPage == 0) motion.moveCard(false)
     }
-    val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen
-    val behindBars = (if (motion.settingsOpen) colours.page else page).dark
+    var asking by remember { mutableStateOf(false) }
+    val paged = motion.listOpen || motion.lettersOpen || motion.settingsOpen || asking
+    val behindBars = (if (motion.settingsOpen || asking) colours.page else page).dark
     val above = if (paged) behindBars else colours.high.dark
     val below = if (paged) behindBars else palette.dark
     LaunchedEffect(above, below) {
@@ -765,7 +766,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveSettings(false)
             motion.moveLook(true)
         }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
-        Setup(apps, choices, pictures, music, visit, colours.page)
+        Setup(apps, choices, pictures, music, visit, colours.page) { asking = it }
         Told(told, stage, colours.page)
         Grow(opening, grown::value, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }

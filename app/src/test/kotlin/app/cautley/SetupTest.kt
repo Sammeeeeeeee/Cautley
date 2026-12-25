@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +68,17 @@ class SetupTest : Rig() {
         rule.mainClock.advanceTimeBy(1500)
         shows("Swipe up to search")
         assertTrue(choices.asked)
+    }
+
+    @Test
+    fun `the status bar is dark on it, even over a dark wallpaper`() {
+        fun dark() = rule.activity.window.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars }
+        start()
+        hang(Wall.Moon)
+        assertTrue(dark())
+        press("Start guide")
+        gone("Permissions")
+        assertFalse(dark())
     }
 
     @Test
