@@ -272,7 +272,7 @@ fun LookRoom(
                     }
                 }
                 item("new") {
-                    Tile("Save this look", palette, Modifier.animateItem(), { once("Your setup can’t be saved") { check(looks.save(photo())) } }) {
+                    Tile("Save this look", palette, Modifier.animateItem(), { once("Your look can’t be saved") { check(looks.save(photo())) } }) {
                         val arm = 9 * density
                         drawLine(palette.text, center - Offset(arm, 0f), center + Offset(arm, 0f), 2 * density, StrokeCap.Round)
                         drawLine(palette.text, center - Offset(0f, arm), center + Offset(0f, arm), 2 * density, StrokeCap.Round)
@@ -300,7 +300,7 @@ fun LookRoom(
                     Now.Saved -> looks.save(change.now ?: photo())
                     Now.Kept -> looks.update(change.from!!, change.now ?: photo())
                 }
-                if (!done) tell(Note("Your setup can’t be saved"))
+                if (!done) tell(Note("Your look can’t be saved"))
                 else if (now == Now.Kept && change.from == change.to) tell(Note("Updated"))
                 else wear(change.to)
             }
@@ -322,7 +322,7 @@ private enum class Now { Lost, Saved, Kept }
 @Composable
 private fun First(asked: Swap?, palette: Palette, close: () -> Unit, choose: (Swap, Now) -> Unit) {
     fun Look.called() = name.trim().ifEmpty { "look" }
-    Card(asked, { if (it.from == it.to) "Update ${it.to.called()} with your changes?" else "Save your current setup first?" }, palette, close, {
+    Card(asked, { if (it.from == it.to) "Update ${it.to.called()} with your changes?" else "Save your current look first?" }, palette, close, {
         fun answer(says: String, now: Now) = Answer(says) { choose(it, now) }
         when (it.from) {
             null -> listOf(answer("Don’t save", Now.Lost), answer("Save", Now.Saved))
@@ -543,10 +543,7 @@ fun Allowing(grant: Grant, palette: Palette) {
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.clickable(null, null, role = Role.Button, onClick = grant.ask).heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp, end = 16.dp)) {
-            BasicText(grant.name, style = Body.copy(color = palette.text))
-            if (grant.about != null) BasicText(grant.about, style = Label.copy(color = palette.quiet))
-        }
+        BasicText(grant.name, Modifier.weight(1f).padding(end = 16.dp), Body.copy(color = palette.text))
         if (grant.given) Canvas(Modifier.size(28.dp).semantics { contentDescription = "Allowed" }) {
             drawCircle(palette.ink, 14 * density * on)
             tick(palette.over, on)

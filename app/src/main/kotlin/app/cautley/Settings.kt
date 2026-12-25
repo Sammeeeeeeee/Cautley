@@ -222,8 +222,6 @@ fun Line(name: String, palette: Palette, modifier: Modifier = Modifier, go: (() 
 /** Something Android only lets the person allow. */
 class Grant(
     val name: String, val given: Boolean,
-    /** What the name does not say. */
-    val about: String? = null,
     /** Whether Android may keep it from an app that came from a file. */
     val guarded: Boolean = false,
     val ask: () -> Unit,
@@ -263,10 +261,7 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
         Grant("Most used apps", apps.usageAllowed, guarded = Build.VERSION.SDK_INT >= 35) {
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
-        Grant(
-            "Notifications", music.allowed,
-            if (Live.there) "For badges, the player and Live Updates. Cautley reads their text." else "For badges and the player.", true, context::askForNotices,
-        ),
+        Grant("Notifications", music.allowed, guarded = true, context::askForNotices),
         Grant("Calendar events", mayRead) {
             if (mayRead) context.details() else calendar.launch(Manifest.permission.READ_CALENDAR)
         },

@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 
 /** Once, before the guide: everything Android does not allow yet. */
 @Composable
-fun Setup(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visit: Visit, palette: Palette) {
+fun Setup(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visit: Visit, palette: Palette, shows: (Boolean) -> Unit) {
     if (remember { choices.asked }) return
     val context = LocalContext.current
     val grants = rememberGrants(apps, choices, pictures, music, visit.arrivals).all
@@ -51,9 +51,11 @@ fun Setup(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visit:
         missed = (missed + missing).distinct()
         if (missed.isEmpty()) choices.asked = true
     }
+    val here = known && !choices.asked && missed.isNotEmpty()
+    LaunchedEffect(here) { shows(here) }
     val teaches = remember { !choices.guided && context.canSwipe() }
     AnimatedVisibility(
-        known && !choices.asked && missed.isNotEmpty(),
+        here,
         enter = slideInVertically(spring(.9f, 260f)) { it }, exit = slideOutVertically(spring(.9f, 260f)) { it },
     ) {
         BackHandler {}
@@ -64,7 +66,7 @@ fun Setup(apps: Apps, choices: Choices, pictures: Pictures, music: Music, visit:
             BasicText("Permissions", Modifier.fillMaxWidth().padding(start = MARGIN.dp, end = MARGIN.dp, top = 30.dp, bottom = 20.dp).semantics { heading() }, Title.copy(color = palette.text))
             LazyColumn(Modifier.weight(1f).padding(horizontal = MARGIN.dp)) {
                 items(grants.filter { it.name in missed }, key = { it.name }) { grant ->
-                    Allowing(Grant(grant.name, grant.given, grant.about, grant.guarded) { tried += grant.name; grant.ask() }, palette)
+                    Allowing(Grant(grant.name, grant.given, grant.guarded) { tried += grant.name; grant.ask() }, palette)
                     if (grant.guarded && !grant.given && grant.name in tried) BasicText(
                         "Blocked? In App info, tap ⋮, then “Allow restricted settings”",
                         Modifier.fillMaxWidth().clickable(null, null, role = Role.Button, onClick = context::details).padding(top = 4.dp, bottom = 16.dp),
