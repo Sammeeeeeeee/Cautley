@@ -123,13 +123,18 @@ keep sun=true "place=$(where 17.8)"; stays sunset
 keep "place=$(where 24)"; stays night
 keep tilt=true; stays straight; adb exec-out screencap > straight.raw
 for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0 > /dev/null; sleep .4; done
-# Without a graphics chip the first such picture takes its time.
-sleep 5; adb exec-out screencap > tilted.raw; adb exec-out screencap -p > tilted.png
-python3 -c "
+# How far the grass went to one side. The sky and the ridge hardly do, and without a graphics chip the first such picture takes its time.
+far() { python3 - <<'P'
 a, b = (open(it + '.raw', 'rb').read() for it in ('straight', 'tilted'))
-wide = int.from_bytes(a[:4], 'little') * 4
-sky = slice(300 * wide, 850 * wide)
-raise SystemExit(a[sky] == b[sky])" && echo "== tilted: moves" || { echo "== tilted: NOTHING MOVES"; bad=1; }
+wide = int.from_bytes(a[:4], 'little')
+def row(it, y): return it[16 + y * wide * 4 + 1:16 + (y + 1) * wide * 4:4]
+def off(by): return sum(abs(row(a, y)[x] - row(b, y)[x + by]) for y in range(2325, 2385, 6) for x in range(60, 360))
+print(abs(min(range(-50, 51), key=lambda by: (off(by), abs(by)))))
+P
+}
+for i in $(seq 1 10); do sleep 3; adb exec-out screencap > tilted.raw; [ "$(far)" -ge 10 ] && break; done
+adb exec-out screencap -p > tilted.png
+echo "== tilted: moves $(far)"; [ "$(far)" -ge 10 ] || { echo "== tilted: NOTHING MOVES"; bad=1; }
 adb emu sensor set gyroscope 0:0:0 > /dev/null
 [ "$(alive)" = "$two" ] || { echo "== tilted: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
 at=$(where 24); keep weather=true "place=$at"; sky "$at" 99 20 0 14; stays storm
