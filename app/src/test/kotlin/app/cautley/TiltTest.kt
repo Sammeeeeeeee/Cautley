@@ -161,6 +161,31 @@ class TiltTest : Rig() {
     }
 
     @Test
+    fun `while the phone saves its battery its switch and that of the light are grey, and say why`() {
+        start()
+        choices.sun = true
+        val power = shadowOf(app.getSystemService(PowerManager::class.java))
+        fun save(on: Boolean) = power.setIsPowerSaveMode(on).also { rule.runOnUiThread { Thrift.look(app) } }
+        save(true)
+        rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
+        settle()
+        for (name in listOf("Dynamic Lighting", "Depth Tilt")) {
+            rule.onNode(hasText(name)).performScrollTo().performClick()
+            settle()
+            if (name == "Depth Tilt") shot("saving-switches")
+            rule.onNode(hasText("Disabled by power saving")).assertExists()
+        }
+        assertTrue(choices.sun)
+        assertFalse(choices.tilt)
+        save(false)
+        settle()
+        for (name in listOf("Dynamic Lighting", "Depth Tilt")) rule.onNode(hasText(name)).performScrollTo().performClick()
+        settle()
+        assertFalse(choices.sun)
+        assertTrue(choices.tilt)
+    }
+
+    @Test
     fun `it is switched on in Settings`() {
         start()
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
