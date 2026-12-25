@@ -55,6 +55,10 @@ class Choices(context: Context) {
     var day by pick("day", Day.entries)
     /** Whether the digits do something when an hour begins, and which hour was the last that began. */
     var hourly by flag("hourly")
+    /** Whether the weather shows, for which Cautley uses the internet, what of it, and where. */
+    var weather by flag("weather", false)
+    var kinds by text("kinds", { all -> Element.entries.filter { it.name in all.split(' ') }.toSet() }, Element.entries.joinToString(" ")) { it.joinToString(" ") }
+    var place by text("place", "")
     var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
     /** Where to take what is typed, when it is no app. */

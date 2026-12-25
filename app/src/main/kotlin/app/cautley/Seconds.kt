@@ -92,8 +92,9 @@ fun beat(on: Boolean, glides: Boolean, every: Int): Beat {
 }
 
 /** Writes [text] with its foot at [at]. [along] is how much of it is to the left of that. */
-fun DrawScope.write(cut: Cut, text: String, at: Offset, size: Float, colour: Color, along: Float = 0f, alpha: Float = 1f, halo: Color? = null) {
+fun DrawScope.write(cut: Cut, text: String, at: Offset, size: Float, colour: Color, along: Float = 0f, alpha: Float = 1f, halo: Color? = null, stands: ((String, Offset, Float) -> Unit)? = null) {
     val glyph = cut[text]
+    stands?.invoke(text, at - Offset(lerp(glyph.left, glyph.right, along) * size, 0f), size)
     withTransform({
         translate(at.x, at.y)
         scale(size, size, Offset.Zero)
@@ -114,10 +115,10 @@ fun DrawScope.small(path: Path, colour: Color, alpha: Float, halo: Color?, by: F
 fun two(second: Int) = "%02d".format(second)
 
 /** Writes a number of two digits, each in a place of its own, so that neither moves when the other changes. */
-fun DrawScope.count(cut: Cut, number: Int, at: Offset, size: Float, colour: Color, alpha: Float = 1f, halo: Color? = null) {
+fun DrawScope.count(cut: Cut, number: Int, at: Offset, size: Float, colour: Color, alpha: Float = 1f, halo: Color? = null, stands: ((String, Offset, Float) -> Unit)? = null) {
     val apart = cut.wide + .05f
     val left = at.x - (cut.wide + apart) / 2 * size
-    two(number).forEachIndexed { i, it -> write(cut, it.toString(), Offset(left + (cut.wide / 2 + i * apart) * size, at.y), size, colour, .5f, alpha, halo) }
+    two(number).forEachIndexed { i, it -> write(cut, it.toString(), Offset(left + (cut.wide / 2 + i * apart) * size, at.y), size, colour, .5f, alpha, halo, stands) }
 }
 
 /** Rows of the number, to fill the clock with. */
@@ -222,22 +223,28 @@ fun roomiest(shape: Path, low: Float, small: Cut, hidden: Bitmap? = null, area: 
 }
 
 /** The numbers sliding past along [line], the one it is now in a disc of its own. */
-fun DrawScope.tape(beat: Beat, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float) {
+fun DrawScope.tape(beat: Beat, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float, stands: (String, Offset, Float) -> Unit) {
     val step = 47 * dp
     val half = line.width / 2
     val middle = line.center.x
     val from = beat.passed
     val here = (from + .5f).toInt()
     drawCircle(palette.ink, DISC * dp * alpha, Offset(middle, line.top))
+    stands(DISCS, Offset(middle, line.top), DISC * dp)
     for (i in here - 4..here + 4) {
         val off = i - from
         val near = 1 - smooth(.12f, .5f, abs(off))
         count(
             cut, i.mod(60), Offset(middle + off * step, line.top + 5.4f * dp), 15 * dp,
             lerp(palette.text, palette.ground, near), alpha * (1 - smooth(half - 50 * dp, half, abs(off * step))), palette.halo.run { copy(alpha = this.alpha * (1 - near)) },
+            // Those on the disc are part of it.
+            stands.takeIf { near < .5f && abs(off * step) < half - 25 * dp },
         )
     }
 }
+
+/** Stands for the disc that something is on. */
+const val DISCS = "disc"
 
 /** This week: the first letter of each day, and for today, which is [at], its number. */
 class Week(context: Context, now: Long) {
@@ -251,10 +258,13 @@ class Week(context: Context, now: Long) {
 }
 
 /** The [week] along [line], with today's number in a disc. */
-fun DrawScope.week(week: Week, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float) = week.days.forEachIndexed { i, text ->
+fun DrawScope.week(week: Week, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float, stands: (String, Offset, Float) -> Unit) = week.days.forEachIndexed { i, text ->
     val along = lerp(DISC * dp, line.width - DISC * dp, i / 6f)
     val at = Offset(if (layoutDirection == LayoutDirection.Rtl) line.right - along else line.left + along, line.top)
     val today = i == week.at
-    if (today) drawCircle(palette.ink, DISC * dp * alpha, at)
-    write(cut, text, at + Offset(0f, 5.4f * dp), 15 * dp, if (today) palette.ground else palette.text, .5f, alpha * if (today || i > week.at) 1f else .7f, palette.halo.takeIf { !today })
+    if (today) {
+        drawCircle(palette.ink, DISC * dp * alpha, at)
+        stands(DISCS, at, DISC * dp)
+    }
+    write(cut, text, at + Offset(0f, 5.4f * dp), 15 * dp, if (today) palette.ground else palette.text, .5f, alpha * if (today || i > week.at) 1f else .7f, palette.halo.takeIf { !today }, stands.takeIf { !today })
 }

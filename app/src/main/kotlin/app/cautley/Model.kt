@@ -339,7 +339,7 @@ private fun DrawScope.moon(at: Offset, r: Float, colour: Color) = drawPath(
     colour,
 )
 
-private val DrawScope.pen get() = 1.9f * density
+val DrawScope.pen get() = 1.9f * density
 
 /** A day of the calendar, which fills in. */
 fun DrawScope.diary(colour: Color, t: Float) {

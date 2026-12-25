@@ -5,6 +5,8 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- For the weather, and for nothing else. Until that is switched on, nothing is ever asked for. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.LOCK_APPS" />
     <!-- For the ring round an archived app that is on its way back. -->

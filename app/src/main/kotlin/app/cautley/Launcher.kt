@@ -283,6 +283,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     val top = rememberTop(apps.dock, pressed, taps, stage)
 
+    val forecast = remember { context.cautley.forecast }
+    val air = visit.air
+    Moving(air, visit, choices, forecast, stage)
+
     /** The last thing said. */
     var told by remember { mutableStateOf<Note?>(null) }
     fun tell(what: String) {
@@ -659,7 +663,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 Modifier.fillMaxSize().seen(behind),
             ) {
                 Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
-                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices, visit.arrivals)
+                Far(air, stage, clockPalette)
+                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices, visit.arrivals, air)
+                Near(air, stage, clockPalette)
                 if (working) Glow(stage, page, apps.workPaused, searching::value)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
                     AppList(found, top, pressed, typed, !atWork, searching::value, list, stretch, stage, page, taps)
@@ -694,6 +700,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
             }
             Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
+            Settled(air, stage)
             TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
