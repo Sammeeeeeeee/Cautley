@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -150,6 +151,23 @@ class SuggestTest : Rig() {
             listOf("maps from 0 to 65 home", "notes from 65 to 90", "browser from 90 to 120 home", "browser from 300 to 310"),
             seen.map { "${it.id} from ${(it.at - NOW) / 1000} to ${(it.until - NOW) / 1000}${if (it.home) " home" else ""}" },
         )
+    }
+
+    @Test
+    fun `it knows what was just open even if Android is late`() = runBlocking {
+        val habits = Habits(app)
+        val before = List(25) { Moment("app.maps/.Main0", NOW - DAY + it * 60_000, NOW - DAY + it * 60_000 + 30_000) }
+        habits.wake()
+        habits.arrive()
+        habits.add("app.notes/.Main0")
+        SystemClock.setCurrentTimeMillis(NOW + 40_000)
+        habits.arrive()
+        habits.learn { before }
+        assertEquals(0, written("notes"))
+        assertTrue("app.notes/.Main0" in habits.suggest(emptySet()))
+        habits.learn { listOf(Moment("app.notes/.Main0", NOW, NOW + 40_010)) }
+        habits.learn { emptyList() }
+        assertEquals(1, written("notes"))
     }
 
     @Test

@@ -43,8 +43,9 @@ class Habits(private val context: Context) {
     suspend fun wake() {
         val now = System.currentTimeMillis()
         known = withContext(disk) {
-            hunch
             runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read).filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
+                // The first time is slow, so it is not left to the moment when the home screen comes.
+                .also { foresee(hunch, it, Moment("", now)) }
         }
         on = true
     }
@@ -80,7 +81,8 @@ class Habits(private val context: Context) {
         }
         if (!on) return@withContext
         known = (known + new).takeLast(MANY)
-        own = own - over.toSet()
+        // Android can be a little late, and then the last one is still to come.
+        own = own.filter { it !in over || it.until - 1000 > (known.lastOrNull()?.until ?: 0) }
     }
 
     suspend fun forget(ids: Set<String>) {

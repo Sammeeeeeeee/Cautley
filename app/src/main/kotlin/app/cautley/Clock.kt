@@ -50,6 +50,7 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** What the clock stands on with the dock this much higher, and as far up as it may go. */
@@ -116,7 +117,7 @@ private fun wish(now: Long, choices: Choices): Wish {
 }
 
 @Composable
-fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, choices: Choices, arrivals: Int) {
+fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, choices: Choices, arrivals: Int, air: Air) {
     val context = LocalContext.current
     val motion = stage.motion
     val wish = wish(now, choices)
@@ -181,6 +182,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val stopped = shown(form.rest.disc != null)
     val weave = remember { Weave() }
     val shade = remember { Path() }
+    val falls = remember { Falls() }
+    val lies = remember(wish, form) { HashMap<Any, Edges>() }
     // Every weight it goes through takes a moment to make.
     LaunchedEffect(wish.cut.type, seconds) { if (seconds == Seconds.Weight) withContext(Dispatchers.Default) { for (i in 0..WEIGHTS) Cut.of(context, wish.cut.type, wish.cut.type.at(i)) } }
     // The number is punched into the biggest figure there is, the last of them if there are more.
@@ -213,6 +216,33 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         val aside = -motion.lateOut(0f) * motion.side * size.width * 1.15f
         val level = stage.spot(Offset(0f, lerp(min(rest.box.bottom, -30 * dp), rest.box.top, part))).y + moved
 
+        val weather = air.now
+        val touched = weather.touches
+        air.hits.clock.clear()
+
+        fun lies(edge: Edge) {
+            falls.run { coat(edge, weather, stage.airy) }
+            air.hits.clock += edge
+        }
+
+        /** Lets the weather lie on a figure that has just been drawn. It falls off what begins to move by itself. */
+        fun stands(figure: Figure, place: Mark, says: String, path: Path, back: Boolean, fat: Float?) {
+            if (!touched) return
+            val box = RectF().also { path.computeBounds(it, false) }
+            val still = if (says == DIAL) hands.still else 0f
+            // The same wherever it is and however big, as long as it has the same shape.
+            val edges = lies.getOrPut(listOf(place.slot, says, still, fat?.let { (it * WEIGHTS).roundToInt() })) {
+                val shape = when {
+                    still == null -> Path().apply { addOval(box, Path.Direction.CW) }
+                    // Not on the hand that goes on.
+                    says == DIAL && seconds == Seconds.Full -> figure.lay(drawn(says, wish.cut.type, hands, null, fat)!!)
+                    else -> path
+                }
+                Edges.of(shape, dp)
+            }
+            lies(Edge(edges, box.left / dp, box.top / dp, box.width() / dp / edges.wide, back, (place.size / (300 * dp)).coerceAtMost(1f).pow(.6f).coerceAtLeast(.12f)))
+        }
+
         fun draw(back: Boolean) = figures.forEachIndexed { i, figure ->
             val place = (if (figure.started) figure.now else places[i]) ?: return@forEachIndexed
             val under = behind[place.slot].value
@@ -227,7 +257,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
             if (says.isEmpty()) return@forEachIndexed
             val fat = if (seconds == Seconds.Weight) part else null
             val sky = says == SUN || says == MOON
-            val path = figure.draw(place, says, stage, letters, (if (figure.leaves) null else turns.shape(place, says, letters, stage, places)) ?: place.shape ?: drawn(says, wish.cut.type, hands, if (seconds == Seconds.Full) beat.passed / 60 else null, fat))
+            val turned = if (figure.leaves) null else turns.shape(place, says, letters, stage, places)
+            val path = figure.draw(place, says, stage, letters, turned ?: place.shape ?: drawn(says, wish.cut.type, hands, if (seconds == Seconds.Full) beat.passed / 60 else null, fat))
             val ink = colours.ink(place.hue)
             val inks = if (sky && colours.inks.isNotEmpty()) colours.inks.distinct() else listOf(ink)
             fun fill(how: Fill = style, alpha: Float = 1f) {
@@ -236,7 +267,10 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                 if (window && bare() < 1) fill(path, inks, Fill.Solid, colours, stage, brush, alpha * (1 - bare()), place.size)
             }
             // Small letters are only ever plain.
-            if (place.shape != null) return@forEachIndexed small(path, ink, 1f, colours.halo)
+            if (place.shape != null) {
+                small(path, ink, 1f, colours.halo)
+                return@forEachIndexed stands(figure, place, says, path, under > .5f, fat)
+            }
             faded(much, path, 40 * dp) {
                 // The sun sets behind the dock, not below it.
                 clipRect(bottom = if (sky) stage.dock else size.height) {
@@ -266,6 +300,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
                     }
                     if (seconds == Seconds.Full && sky) rays(figure.point(Offset(0f, -.5f)), place.size / 2, stage.shrunk, second, says == MOON, ink, dp)
                 }
+                if (turned == null) stands(figure, place, says, path, under > .5f, fat)
                 if (seconds == Seconds.Punched && place.slot == target?.slot) {
                     val ground = if (style == Fill.Solid || style == Fill.Window) colours.ground else colours.text
                     val usual = when (says) {
@@ -284,21 +319,36 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         change.before?.picture?.let { haze(it, high * (1 - come)) }
         picture?.let { haze(it, high * come) }
         draw(back = true)
+        if (touched) falls.run { touch(weather, stage.airy, air, air.hits.clock.filter { it.back }, colours.dark) }
         change.before?.front(this, stage, front * (1 - come))
         brush.front(this, stage, front * come)
         draw(back = false)
+
+        val foot = stage.spot(Offset.Zero) + Offset(aside, moved)
+        val by = stage.shrunk
+        val later = ArrayList<Edge>()
+        /** The same for a letter of this [size], or a disc that big, with its foot or its middle at [at]. */
+        fun letter(text: String, at: Offset, size: Float) {
+            if (!touched) return
+            val disc = text == DISCS
+            val edges = lies.getOrPut(text to size) { Edges.of(if (disc) Path().apply { addCircle(0f, 0f, size, Path.Direction.CW) } else Path(small[text].path).apply { transform(Matrix().apply { setScale(size, size) }) }, dp) }
+            val box = if (disc) RectF(-size, -size, size, size) else RectF().also { small[text].path.computeBounds(it, false) }.run { RectF(left * size, top * size, right * size, bottom * size) }
+            later += Edge(edges, (foot.x + (at.x + box.left) * by) / dp, (foot.y + (at.y + box.top) * by) / dp, by, large = if (disc) .22f else .12f)
+        }
 
         withTransform({
             stage.spot(Offset.Zero).let { translate(it.x + aside, it.y + moved) }
             scale(stage.shrunk, stage.shrunk, Offset.Zero)
         }) {
-            rest.tape?.let { tape(beat, it, small, colours, dp, taped.value) }
-            rest.week?.let { week(week, it, small, colours, dp, weekly.value) }
+            rest.tape?.let { tape(beat, it, small, colours, dp, taped.value) { text, at, size -> if (taped.value > .5f) letter(text, at, size) } }
+            rest.week?.let { week(week, it, small, colours, dp, weekly.value) { text, at, size -> if (weekly.value > .5f) letter(text, at, size) } }
             rest.disc?.invoke(part)?.let { at ->
                 drawCircle(colours.ink, DISC * dp * stopped.value, at)
+                if (stopped.value > .5f) letter(DISCS, at, DISC * dp)
                 count(small, second, at + Offset(0f, 5.8f * dp), 16 * dp, colours.ground, alpha = stopped.value)
             }
         }
+        later.forEach(::lies)
     }
 }
 

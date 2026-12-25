@@ -65,7 +65,8 @@ abstract class Hourly : Rig() {
             pass(2500)
             choices.hourly = true
             says(24 + hour, 0)
-            pass(640)
+            // All are gone by 592, and the first is back at 656. A busy machine can be a frame out.
+            pass(608)
             if (choices.face == Face.Stacked) assertEquals("$name, before", 0, ink())
             val moved = (1..10).count { pass(224); differ(rest, seen()) > 60 }
             assertTrue("$name moved $moved times", moved > 4)

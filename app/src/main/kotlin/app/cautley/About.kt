@@ -113,8 +113,8 @@ private fun Mark() {
 /** Something somebody else made that Cautley is made with. */
 class Work(val name: String, val by: String, val terms: Terms, val link: String, @FontRes val font: Int = 0, val weight: Int? = null)
 
-/** What comes without the words of a licence only has a page of its own. */
-enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Free }
+/** What is in the public domain has no licence to read, only a page of its own. */
+enum class Terms(@RawRes val text: Int = 0) { Apache(R.raw.apache), Ofl(R.raw.ofl), Free, By }
 
 /** The names and years are those written in the fonts themselves. */
 private val FONTS = listOf(
@@ -136,8 +136,10 @@ private val CODE = listOf(
     Work("Guava ListenableFuture", "The Guava Authors", Terms.Apache, "https://github.com/google/guava"),
     Work("JSpecify", "The JSpecify Authors", Terms.Apache, "https://github.com/jspecify/jspecify"),
     Work("Depth Anything V2", "Lihe Yang and others", Terms.Apache, "https://github.com/DepthAnything/Depth-Anything-V2"),
+    // By itself, and by its licence, which asks to be told of along with it.
+    Work("Open-Meteo, CC BY 4.0", "Open-Meteo.com", Terms.By, "https://open-meteo.com/en/licence"),
     Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
-    Work("LiveLab", "Clayton Shepard, Ahmad Rahmati, Chad Tossell, Lin Zhong and Phillip Kortum", Terms.Free, "https://yecl.org/livelab/"),
+    Work("LiveLab", "Clayton Shepard, Ahmad Rahmati, Chad Tossell, Lin Zhong and Phillip Kortum", Terms.By, "https://yecl.org/livelab/"),
     Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )
 

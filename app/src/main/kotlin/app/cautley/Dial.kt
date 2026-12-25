@@ -91,6 +91,9 @@ class Hands(now: Long) {
     private var drawn: Any? = null
     private val path = Path()
 
+    /** Where they rest, or nothing while they move. */
+    val still get() = at.takeUnless { gone.isRunning }
+
     suspend fun turn(now: Long, animate: Boolean) {
         val to = (minutes(now) - first).toFloat()
         if (animate) gone.animateTo(to, spring(.55f, 160f)) else gone.snapTo(to)

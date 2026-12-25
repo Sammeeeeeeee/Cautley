@@ -339,7 +339,7 @@ private fun DrawScope.moon(at: Offset, r: Float, colour: Color) = drawPath(
     colour,
 )
 
-private val DrawScope.pen get() = 1.9f * density
+val DrawScope.pen get() = 1.9f * density
 
 /** A day of the calendar, which fills in. */
 fun DrawScope.diary(colour: Color, t: Float) {
@@ -431,20 +431,4 @@ fun DrawScope.docked(colour: Color, t: Float) {
     val at = center + Offset(0f, r * .4f)
     drawRoundRect(colour, at - Offset(r, half), Size(2 * r, 2 * half), CornerRadius(half), Stroke(pen))
     for (i in -1..1) drawCircle(colour, r * .17f, at + Offset(i * r * .52f, if (i == 1) (t - 1) * r * 1.3f else 0f))
-}
-
-/** A lock, which shuts. */
-fun DrawScope.padlock(colour: Color, t: Float) {
-    val r = 8 * density
-    drawRoundRect(colour, center + Offset(-r * .82f, -r * .1f), Size(r * 1.64f, r * 1.2f), CornerRadius(r * .36f))
-    val up = (1 - t) * r * .34f
-    drawPath(
-        Path().apply {
-            moveTo(center.x - r * .48f, center.y - up * .2f)
-            lineTo(center.x - r * .48f, center.y - r * .5f - up)
-            arcTo(Rect(center.x - r * .48f, center.y - r * 1.02f - up, center.x + r * .48f, center.y - r * .06f - up), 180f, 180f, false)
-            lineTo(center.x + r * .48f, center.y - r * lerp(.42f, .05f, t) - up)
-        },
-        colour, style = Stroke(pen, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
 }

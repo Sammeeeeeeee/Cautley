@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -26,23 +27,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,17 +122,17 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
     val own = Modifier.graphicsLayer { alpha = if (stage.posing) 0f else 1f }
     Layout(
         {
-            if (date != null) Part(date, null, stage, palette) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
+            if (date != null) Part(date, null, stage, palette, visit.air) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
             for (it in lives.take(2)) key(it.key) {
                 val image = rememberSign(it.sign, it)
-                Part(it.first(context, now), it.title, stage, palette, own, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
+                Part(it.first(context, now), it.title, stage, palette, visit.air, own, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
             }
             alarm?.let {
-                Part(context.at(it.triggerTime), null, stage, palette, own.semantics { contentDescription = "Alarm" }, sign = DrawScope::bell) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+                Part(context.at(it.triggerTime), null, stage, palette, visit.air, own.semantics { contentDescription = "Alarm" }, sign = DrawScope::bell) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
             }
             next.forEachIndexed { i, it ->
                 Part(
-                    it.at?.let(context::at), it.title, stage, palette, if (it.task) own.semantics { contentDescription = "Task" } else own,
+                    it.at?.let(context::at), it.title, stage, palette, visit.air, if (it.task) own.semantics { contentDescription = "Task" } else own,
                     quiet = i > 0, sign = if (it.task) DrawScope::ring else null,
                 ) { context.go(it.open) }
             }
@@ -159,24 +167,47 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
 /** One thing on the line: [first] what matters most, then what it is [about], with a [sign] in front. */
 @Composable
 private fun Part(
-    first: String?, about: String?, stage: Stage, palette: () -> Palette, modifier: Modifier = Modifier, quiet: Boolean = false,
+    first: String?, about: String?, stage: Stage, palette: () -> Palette, air: Air, modifier: Modifier = Modifier, quiet: Boolean = false,
     sign: (DrawScope.(Color, Float) -> Unit)? = null, act: () -> Unit,
 ) {
     val halo by remember { derivedStateOf { palette().halo } }
     fun colour() = palette().run { if (quiet) this.quiet else text }
     Row(modifier.clickable(null, null, onClick = act).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (sign != null) Canvas(Modifier.padding(end = 6.dp).size(15.dp)) {
+        if (sign != null) Canvas(Modifier.padding(end = 6.dp).size(15.dp).edged(air, stage, about) { CanvasDrawScope().draw(this, layoutDirection, Canvas(it), size) { sign(Color.White, 0f) } }) {
             sign(halo.copy(alpha = .3f), 3 * density)
             sign(colour(), 0f)
         }
+        var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
         BasicText(
             buildAnnotatedString {
                 if (first != null) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(first) }
                 if (first != null && about != null) append("  ")
                 if (about != null) append(about)
             },
+            Modifier.edged(air, stage, laid) { laid?.multiParagraph?.paint(Canvas(it), Color.White, Shadow.None) }, onTextLayout = { laid = it },
             style = Label.copy(shadow = Shadow(halo, blurRadius = HALO * stage.dp)), overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, color = ::colour,
         )
+    }
+}
+
+/** Has edges for the weather, too: those of what [draw] draws, for as long as that is about [what]. */
+@Composable
+private fun Modifier.edged(air: Air, stage: Stage, what: Any?, draw: DrawScope.(android.graphics.Canvas) -> Unit): Modifier {
+    val own = remember { Any() }
+    val falls = remember { Falls() }
+    val edges = remember(what) { arrayOfNulls<Edges>(1) }
+    val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(air) { onDispose { air.hits.words -= own } }
+    return onPlaced { at[0] = it }.drawWithContent {
+        drawContent()
+        val it = air.now
+        if (!it.touches) {
+            air.hits.words -= own
+            return@drawWithContent
+        }
+        val mine = edges[0] ?: Edges.of(size.width, size.height, density) { draw(this) }.also { edges[0] = it }
+        air.hits.words[own] = mine to { at[0]?.takeIf { it.isAttached }?.positionInRoot() }
+        falls.run { coat(Edge(mine, 0f, 0f, large = .12f), it, stage.airy) }
     }
 }
 

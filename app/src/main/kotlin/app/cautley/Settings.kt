@@ -80,7 +80,7 @@ import kotlinx.coroutines.launch
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
+enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,6 +143,7 @@ fun Settings(
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
+                Line("Weather options", palette, each, if (choices.weather) ({ path += Room.Weather }) else null)
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
                 Line("Hide and lock", palette, each) { path += Room.Hidden }
@@ -166,6 +167,7 @@ fun Settings(
             val room = at.lastOrNull() ?: return@AnimatedContent Spacer(Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(palette.ground).clickable(null, null) {}) {
                 when (room) {
+                    Room.Weather -> WeatherRoom(choices, context.cautley.forecast, palette, ::back)
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back, tell) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
@@ -298,7 +300,7 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
-    Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
+    Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
     Switch("Intelligent dock", choices.suggests, null, palette, each, DrawScope::docked) {
         // Even if the page is left meanwhile.
         scope.launch(NonCancellable) { apps.suggest(it) }

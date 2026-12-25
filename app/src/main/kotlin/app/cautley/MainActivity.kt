@@ -54,6 +54,8 @@ class Visit {
     var called = 0L
     /** Where an app's icon is on the home screen, if it has one there. */
     var where: (ComponentName, UserHandle) -> Rect? = { _, _ -> null }
+    /** What the weather does there. */
+    val air = Air()
 }
 
 class MainActivity : ComponentActivity() {

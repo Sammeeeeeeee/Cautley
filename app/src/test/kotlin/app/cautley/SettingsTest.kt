@@ -5,16 +5,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import java.io.IOException
 
 class SettingsTest : Rig() {
+    private val usual = Forecast.ask
+    @Before fun hush() { Forecast.ask = { throw IOException() } }
+    @After fun leave() { Forecast.ask = usual }
+
     private fun settings() {
         start()
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
@@ -33,8 +41,9 @@ class SettingsTest : Rig() {
 
     @Test
     fun `it all fits on one screen, and every page leads back`() {
+        choices.weather = true
         settings()
-        for (room in listOf("Widgets", "Looks", "Search", "Hide and lock", "Gestures", "Permissions", "About")) {
+        for (room in listOf("Weather options", "Widgets", "Looks", "Search", "Hide and lock", "Gestures", "Permissions", "About")) {
             shows(room)
             press(room)
             shot(room)
@@ -57,6 +66,18 @@ class SettingsTest : Rig() {
         back()
         back()
         rule.onNode(hasText("Settings")).assertDoesNotExist()
+    }
+
+    @Test
+    fun `double tap to lock has no switch, only its permission`() {
+        settings()
+        for (room in listOf("Gestures", "Permissions")) {
+            rule.onNode(hasText("Double tap to lock")).assertDoesNotExist()
+            press(room)
+            rule.onNode(hasText("Double tap to lock") and isToggleable()).assertDoesNotExist()
+            shows("Double tap to lock")
+            back()
+        }
     }
 
     @Test
