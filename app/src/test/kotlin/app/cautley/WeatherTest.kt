@@ -5,6 +5,7 @@ import android.graphics.Path
 import android.os.PowerManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -60,11 +61,10 @@ class WeatherTest : Rig() {
         settle()
     }
 
-    private fun room() {
+    private fun settings() {
         start()
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
         settle()
-        press("Weather")
     }
 
     private fun outside(what: String, only: Set<Element> = Element.entries.toSet()) {
@@ -108,10 +108,10 @@ class WeatherTest : Rig() {
 
     @Test
     fun `nothing goes to the internet before somebody allows it`() {
-        room()
+        settings()
         shot("weather-room-off")
-        rule.onNode(hasContentDescription("Town")).assertDoesNotExist()
-        press("Show the weather")
+        rule.onNode(hasText("Weather options")).assertIsNotEnabled()
+        press("Weather")
         rule.onNode(hasText("Let Cautley use the internet?")).assertIsDisplayed()
         shot("weather-asks")
         assertFalse(choices.weather)
@@ -121,7 +121,7 @@ class WeatherTest : Rig() {
         assertEquals(emptyList<Town>(), done { app.cautley.forecast.find("Leeds") })
         assertEquals(emptyList<String>(), asked)
 
-        press("Show the weather")
+        press("Weather")
         answer("Allow")
         assertTrue(choices.weather)
         rule.waitUntil(20_000) { settle(); app.cautley.forecast.hours.isNotEmpty() }
@@ -129,13 +129,21 @@ class WeatherTest : Rig() {
         // The city of the time zone, to a hundredth of a degree, and nothing about who asks.
         assertEquals(1, asked.size)
         assertTrue(asked[0], asked[0].startsWith("https://api.open-meteo.com/v1/forecast?latitude=51.50&longitude=-0.10&hourly="))
+        press("Weather options")
+        shot("weather-room")
         rule.onNode(hasText("Overcast, 8°C")).assertIsDisplayed()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
 
-        press("Show the weather")
+        press("Weather")
         assertFalse(choices.weather)
         rule.waitUntil(20_000) { settle(); app.cautley.forecast.hours.isEmpty() }
         assertFalse(File(app.cacheDir, "weather.json").exists())
         assertEquals(1, asked.size)
+
+        // It has been allowed, so it only has to be asked for once.
+        press("Weather")
+        assertTrue(choices.weather)
     }
 
     @Test
@@ -165,7 +173,8 @@ class WeatherTest : Rig() {
     @Test
     fun `another town can be typed`() {
         choices.weather = true
-        room()
+        settings()
+        press("Weather options")
         Forecast.ask = {
             synchronized(asked) { asked += it }
             if ("geocoding" in it) """{"results":[{"name":"Leeds","latitude":53.79648,"longitude":-1.54785,"admin1":"England","country":"United Kingdom"}]}""" else says

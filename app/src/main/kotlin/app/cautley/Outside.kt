@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,34 +56,30 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** The weather on the home screen: whether, where, and which. */
+/** The weather on the home screen: where, and which. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WeatherRoom(choices: Choices, forecast: Forecast, palette: Palette, back: () -> Unit) {
-    var asked by remember { mutableStateOf<Unit?>(null) }
-    Box(Modifier.fillMaxSize()) {
-        Hall("Weather", palette, back, if (asked == null) Modifier else Modifier.clearAndSetSemantics {}) {
-            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(ending())) {
-                Switch("Show the weather", choices.weather, null, palette, Modifier.fillMaxWidth(), DrawScope::sleet) { if (it) asked = Unit else choices.weather = false }
-                if (!choices.weather) return@Column
-                Where(choices, forecast, palette)
-                FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
-                    for (kind in Element.entries) Switch(kind.says, kind in choices.kinds, null, palette, Modifier.weight(1f), kind.sign) {
-                        choices.kinds = if (it) choices.kinds + kind else choices.kinds - kind
-                    }
-                    if (Element.entries.size % columns() != 0) Box(Modifier.weight(1f))
-                }
+fun WeatherRoom(choices: Choices, forecast: Forecast, palette: Palette, back: () -> Unit) = Hall("Weather", palette, back) {
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(ending())) {
+        Where(choices, forecast, palette)
+        FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
+            for (kind in Element.entries) Switch(kind.says, kind in choices.kinds, null, palette, Modifier.weight(1f), kind.sign) {
+                choices.kinds = if (it) choices.kinds + kind else choices.kinds - kind
             }
-        }
-        Card(asked, { "Let Cautley use the internet?" }, palette, { asked = null }, {
-            listOf(Answer("Don’t allow") { asked = null }, Answer("Allow") { asked = null; choices.weather = true })
-        }) {
-            BasicText(
-                "Only for the weather. Open-Meteo gets the town, not where you are, and sees your IP address, as any website does.",
-                Modifier.padding(bottom = 22.dp), Label.copy(color = palette.quiet, textAlign = TextAlign.Center),
-            )
+            if (Element.entries.size % columns() != 0) Box(Modifier.weight(1f))
         }
     }
+}
+
+/** Asks for the internet, once, before the weather comes on. */
+@Composable
+fun Online(asked: Unit?, choices: Choices, palette: Palette, close: () -> Unit) = Card(asked, { "Let Cautley use the internet?" }, palette, close, {
+    listOf(Answer("Don’t allow", close), Answer("Allow") { close(); choices.online = true; choices.weather = true })
+}) {
+    BasicText(
+        "Only for the weather. Open-Meteo gets the town, not where you are, and sees your IP address, as any website does.",
+        Modifier.padding(bottom = 22.dp), Label.copy(color = palette.quiet, textAlign = TextAlign.Center),
+    )
 }
 
 /** The town, which can be typed over, and what the weather there is now. */
@@ -107,7 +102,7 @@ private fun Where(choices: Choices, forecast: Forecast, palette: Palette) {
     }
     BasicTextField(
         typed, { typed = it },
-        Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 52.dp).semantics { contentDescription = "Town" },
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = "Town" },
         textStyle = Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold), singleLine = true, cursorBrush = SolidColor(palette.ink),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words),
         decorationBox = { field ->

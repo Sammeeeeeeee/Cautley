@@ -553,10 +553,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val pull = remember(stage) { Pull(stage, stretch) { keyboard?.hide() } }
     val lock = {
         feel.press()
-        if (!Lock.now()) {
-            chosen = Page(room = Room.Access)
-            motion.moveSettings(true)
-        }
+        Lock.now()
+        Unit
     }
 
     /** Only asked for while something moves. At rest the screen may slow down as it likes. */
@@ -682,14 +680,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                                 indication = null,
                                 onLongClickLabel = "Settings",
                                 onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
-                                onDoubleClick = lock.takeIf { choices.lock },
+                                onDoubleClick = lock.takeIf { Lock.allowed },
                                 onClick = motion::hideLetters,
                             )
                             .semantics {
                                 customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
                             },
                     )
-                    ClockTarget(now, stage, lock.takeIf { choices.lock }) {
+                    ClockTarget(now, stage, lock.takeIf { Lock.allowed }) {
                         feel.lift()
                         motion.moveLook(true)
                     }

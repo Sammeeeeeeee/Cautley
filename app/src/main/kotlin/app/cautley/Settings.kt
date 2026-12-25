@@ -104,6 +104,7 @@ fun Settings(
     ) { if (page.app != null) Wardrobe(page.app, apps, choices, palette) { motion.moveSettings(false) } else Shelves(widgets, apps, palette) }
 
     val path = remember(page) { mutableStateListOf<Room>().apply { page.room?.let(::add) } }
+    var asked by remember { mutableStateOf<Unit?>(null) }
     var licence by remember { mutableStateOf<Work?>(null) }
     val grants = rememberGrants(apps, choices, pictures, music, visits)
     val inner by animateFloatAsState(if (path.isEmpty()) 0f else 1f, spring(.9f, 320f))
@@ -116,7 +117,7 @@ fun Settings(
         Column(
             Modifier.fillMaxSize()
                 .graphicsLayer { translationX = -inner * motion.settings * size.width * .3f }
-                .then(if (path.isEmpty()) Modifier else Modifier.clearAndSetSemantics {})
+                .then(if (path.isEmpty() && asked == null) Modifier else Modifier.clearAndSetSemantics {})
                 .verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
                 .padding(start = MARGIN.dp, end = MARGIN.dp, top = 8.dp),
         ) {
@@ -137,11 +138,11 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(choices, grants, stage.turns, palette, Modifier.rising(stage, 1))
+            Switches(choices, grants, stage.turns, palette, Modifier.rising(stage, 1)) { asked = Unit }
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
-                Line("Weather", palette, each) { path += Room.Weather }
+                Line("Weather options", palette, each, if (choices.weather) ({ path += Room.Weather }) else null)
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
                 Line("Hide and lock", palette, each) { path += Room.Hidden }
@@ -186,6 +187,7 @@ fun Settings(
                 }
             }
         }
+        Online(asked, choices, palette) { asked = null }
     }
 }
 
@@ -288,7 +290,7 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Palette, modifier: Modifier) = FlowRow(
+private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Palette, modifier: Modifier, ask: () -> Unit) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val each = Modifier.weight(1f)
@@ -297,7 +299,7 @@ private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Pa
     Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
-    Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
+    Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { if (it && !choices.online) ask() else choices.weather = it }
     Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
         choices.hourly = it
         if (it) turns.asked++ else turns.stop()
