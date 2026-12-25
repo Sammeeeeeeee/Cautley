@@ -148,10 +148,7 @@ data class Town(val name: String, val north: Double, val east: Double) {
 
 val Choices.somewhere get() = Town.of(place)
 
-/**
- * The only part of Cautley that uses the internet, and only while the weather is switched on.
- * Android asks nobody about that, so Cautley does before it switches on.
- */
+/** The only part of Cautley that uses the internet, and only while the weather is switched on. */
 class Forecast(private val context: Context, private val choices: Choices) {
     private val file = File(context.cacheDir, "weather.json")
     private val turn = Mutex()

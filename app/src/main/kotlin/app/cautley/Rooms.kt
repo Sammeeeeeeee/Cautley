@@ -351,12 +351,12 @@ private fun First(asked: Swap?, palette: Palette, close: () -> Unit, choose: (Sw
 private fun Whole(asked: Look?, palette: Palette, close: () -> Unit, choose: (Look, Boolean) -> Unit) =
     Card(asked, { "Include your hidden apps?" }, palette, close, { listOf(Answer("Leave out") { choose(it, false) }, Answer("Include") { choose(it, true) }) }) {}
 
-class Answer(val says: String, val act: () -> Unit)
+private class Answer(val says: String, val act: () -> Unit)
 
 /** Comes up from below with a question about something, [asked], and stays while it goes away again. The last of the [answers] is the one to expect. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun <T : Any> Card(
+private fun <T : Any> Card(
     asked: T?, question: (T) -> String, palette: Palette, close: () -> Unit, answers: (T) -> List<Answer>, about: @Composable (T) -> Unit,
 ) {
     val up by animateFloatAsState(if (asked == null) 0f else 1f, spring(.86f, 420f))

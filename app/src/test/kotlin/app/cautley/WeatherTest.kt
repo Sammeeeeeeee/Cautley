@@ -56,11 +56,6 @@ class WeatherTest : Rig() {
         settle()
     }
 
-    private fun answer(text: String) {
-        rule.onNode(hasText(text) and hasClickAction()).performClick()
-        settle()
-    }
-
     private fun settings() {
         start()
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
@@ -107,25 +102,18 @@ class WeatherTest : Rig() {
     }
 
     @Test
-    fun `nothing goes to the internet before somebody allows it`() {
+    fun `nothing goes to the internet unless it is on`() {
         settings()
-        shot("weather-room-off")
+        shot("weather-off")
         rule.onNode(hasText("Weather options")).assertIsNotEnabled()
-        press("Weather")
-        rule.onNode(hasText("Let Cautley use the internet?")).assertIsDisplayed()
-        shot("weather-asks")
-        assertFalse(choices.weather)
-        answer("Don’t allow")
         assertFalse(choices.weather)
         done { app.cautley.forecast.look(NOON) }
         assertEquals(emptyList<Town>(), done { app.cautley.forecast.find("Leeds") })
         assertEquals(emptyList<String>(), asked)
 
         press("Weather")
-        answer("Allow")
         assertTrue(choices.weather)
         rule.waitUntil(20_000) { settle(); app.cautley.forecast.hours.isNotEmpty() }
-        shot("weather-room-on")
         // The city of the time zone, to a hundredth of a degree, and nothing about who asks.
         assertEquals(1, asked.size)
         assertTrue(asked[0], asked[0].startsWith("https://api.open-meteo.com/v1/forecast?latitude=51.50&longitude=-0.10&hourly="))
@@ -140,10 +128,6 @@ class WeatherTest : Rig() {
         rule.waitUntil(20_000) { settle(); app.cautley.forecast.hours.isEmpty() }
         assertFalse(File(app.cacheDir, "weather.json").exists())
         assertEquals(1, asked.size)
-
-        // It has been allowed, so it only has to be asked for once.
-        press("Weather")
-        assertTrue(choices.weather)
     }
 
     @Test

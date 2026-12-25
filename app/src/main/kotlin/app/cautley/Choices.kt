@@ -56,8 +56,6 @@ class Choices(context: Context) {
     var hourly by flag("hourly")
     /** Whether the weather shows, for which Cautley uses the internet, what of it, and where. */
     var weather by flag("weather", false)
-    /** Whether the person has allowed that. */
-    var online by flag("online", false)
     var kinds by text("kinds", { all -> Element.entries.filter { it.name in all.split(' ') }.toSet() }, Element.entries.joinToString(" ")) { it.joinToString(" ") }
     var place by text("place", "")
     var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }

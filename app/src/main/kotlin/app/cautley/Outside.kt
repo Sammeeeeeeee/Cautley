@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -69,17 +68,6 @@ fun WeatherRoom(choices: Choices, forecast: Forecast, palette: Palette, back: ()
             if (Element.entries.size % columns() != 0) Box(Modifier.weight(1f))
         }
     }
-}
-
-/** Asks for the internet, once, before the weather comes on. */
-@Composable
-fun Online(asked: Unit?, choices: Choices, palette: Palette, close: () -> Unit) = Card(asked, { "Let Cautley use the internet?" }, palette, close, {
-    listOf(Answer("Don’t allow", close), Answer("Allow") { close(); choices.online = true; choices.weather = true })
-}) {
-    BasicText(
-        "Only for the weather. Open-Meteo gets the town, not where you are, and sees your IP address, as any website does.",
-        Modifier.padding(bottom = 22.dp), Label.copy(color = palette.quiet, textAlign = TextAlign.Center),
-    )
 }
 
 /** The town, which can be typed over, and what the weather there is now. */
