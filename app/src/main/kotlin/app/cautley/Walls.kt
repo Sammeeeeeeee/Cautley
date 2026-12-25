@@ -198,7 +198,7 @@ fun Walls(
     }
 
     val start = stage.glass.left
-    val end = stage.place(PLACES - 1) - 24 * dp
+    val end = stage.place(PLACES - 1) - 28 * dp
     val scroll = rememberScrollState(remember { if (kind.ordinal > 3) Int.MAX_VALUE else 0 })
     Row(
         Modifier
@@ -231,10 +231,7 @@ fun Walls(
             )
         }
     }
-    Place(PLACES - 1, "Clock", stage, Modifier, {
-        feel.press()
-        clock()
-    }) { clock(palette.quiet) }
+    Other("Clock", stage, palette, clock) { clock(it) }
     Finish(stage, palette)
 }
 

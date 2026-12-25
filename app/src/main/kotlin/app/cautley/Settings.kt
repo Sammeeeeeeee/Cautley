@@ -69,6 +69,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -297,20 +299,20 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     val scope = rememberCoroutineScope()
     val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
+    // What does nothing while the phone saves its battery.
+    val rests = if (Thrift.on) "Disabled by power saving" else null
+    fun explain(why: String) = tell(Note(why))
     Switch("Calendar", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
     Switch("Alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
-    Switch("Dynamic Lighting", choices.sun, null, palette, each, DrawScope::sunset) {
+    Switch("Dynamic Lighting", choices.sun, null, palette, each, DrawScope::sunset, why = rests, tell = ::explain) {
         choices.sun = it
-        if (it) {
-            stage.evenings++
-            needsPhoto()
-        }
+        if (it) needsPhoto()
     }
-    if (tilts) Switch("Depth Tilt", choices.tilt, null, palette, each, DrawScope::layers) {
+    if (tilts) Switch("Depth Tilt", choices.tilt, null, palette, each, DrawScope::layers, why = rests, tell = ::explain) {
         choices.tilt = it
         if (it) needsPhoto()
     }
@@ -321,11 +323,14 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     }
 }
 
-/** Without leave it is wanted all the same, and comes on as soon as Android allows it. As long as it makes no difference it is not [able] to change, and grey. */
+/** Without leave it is wanted all the same, and comes on as soon as Android allows it. As long as it makes no difference it is not [able] to change, and grey. If there is a reason [why], a tap tells it. */
 @Composable
-fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, able: Boolean = true, choose: (Boolean) -> Unit) {
+fun Switch(
+    name: String, on: Boolean, grant: Grant?, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit,
+    able: Boolean = true, why: String? = null, tell: (String) -> Unit = {}, choose: (Boolean) -> Unit,
+) {
     val barred = grant?.given == false
-    Switch(name, on && !barred, able, palette, modifier, sign) {
+    Switch(name, on && !barred, able, why, tell, palette, modifier, sign) {
         choose(it || barred)
         if (barred) grant.ask()
     }
@@ -333,17 +338,20 @@ fun Switch(name: String, on: Boolean, grant: Grant?, palette: Palette, modifier:
 
 /** All of it is the switch: the knob crosses over and the words change sides. */
 @Composable
-private fun Switch(name: String, on: Boolean, able: Boolean, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, change: (Boolean) -> Unit) {
+private fun Switch(
+    name: String, on: Boolean, able: Boolean, why: String?, tell: (String) -> Unit, palette: Palette, modifier: Modifier, sign: DrawScope.(Color, Float) -> Unit, change: (Boolean) -> Unit,
+) {
     val feel = LocalFeel.current
     val at by animateFloatAsState(if (on) 1f else 0f, spring(.68f, 380f))
-    val clear by animateFloatAsState(if (able) 1f else .4f, spring(1f, 500f))
+    val clear by animateFloatAsState(if (able && why == null) 1f else .4f, spring(1f, 500f))
     val ink = lerp(palette.text, palette.ink, ((clear - .4f) / .6f).coerceIn(0f, 1f))
     val over = ink.over
     Box(
         modifier.heightIn(min = 52.dp).graphicsLayer { alpha = clear }
+            .semantics { if (why != null) stateDescription = why }
             .toggleable(on, null, null, able, Role.Switch) {
-                feel.turn(it)
-                change(it)
+                feel.turn(it && why == null)
+                if (why == null) change(it) else tell(why)
             }
             .drawBehind { drawRoundRect(lerp(palette.text.copy(alpha = .07f), ink, at.coerceIn(0f, 1f)), cornerRadius = CornerRadius(26.dp.toPx())) },
         Alignment.CenterStart,

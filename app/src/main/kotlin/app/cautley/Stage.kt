@@ -29,8 +29,6 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     val turns = Turns()
     val tilt = Tilt()
-    /** Goes up when somebody is to see what the light does in the evening. */
-    var evenings by mutableIntStateOf(0)
 
     var letters by mutableStateOf(emptyList<Char>())
 

@@ -162,7 +162,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
     val depth = depth(choices, picture, stage)
-    val light = light(now, choices, picture?.sharp != null && !choices.bare(picture), stage)
+    val light = light(now, choices, picture?.sharp != null && !choices.bare(picture))
     val dusk by remember(light) { derivedStateOf { light.value.dusk } }
     val colours = colours(picture, choices, dusk)
     val palette = colours.home

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with a photo from a gallery, and with a work profile.
-# usage: start.sh <last.apk> <new.apk>
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
+# usage: start.sh <last.apk> <new.apk> <tester.apk>
 set -u
 home=app.cautley/.MainActivity
 prefs=/data/data/app.cautley/shared_prefs/home.xml
@@ -123,13 +123,13 @@ keep sun=true "place=$(where 17.8)"; stays sunset
 keep "place=$(where 24)"; stays night
 keep tilt=true; stays straight; adb exec-out screencap > straight.raw
 for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0 > /dev/null; sleep .4; done
-# How far the grass went to one side. The sky and the ridge hardly do, and without a graphics chip the first such picture takes its time.
+# How far the grass in the middle went to one side. The sky and the ridge hardly do, and without a graphics chip the first such picture takes its time.
 far() { python3 - <<'P'
 a, b = (open(it + '.raw', 'rb').read() for it in ('straight', 'tilted'))
 wide = int.from_bytes(a[:4], 'little')
 def row(it, y): return it[16 + y * wide * 4 + 1:16 + (y + 1) * wide * 4:4]
-def off(by): return sum(abs(row(a, y)[x] - row(b, y)[x + by]) for y in range(2325, 2385, 6) for x in range(60, 360))
-print(abs(min(range(-50, 51), key=lambda by: (off(by), abs(by)))))
+def off(by): return sum(abs(row(a, y)[x] - row(b, y)[x + by]) for y in range(2320, 2350, 3) for x in range(360, 660))
+print(abs(min(range(-110, 111), key=lambda by: (off(by), abs(by)))))
 P
 }
 for i in $(seq 1 10); do sleep 3; adb exec-out screencap > tilted.raw; [ "$(far)" -ge 10 ] && break; done
@@ -162,6 +162,20 @@ echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
 adb shell cut -f5 "$files/habits" | sort | uniq -c
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 keep suggests=
+
+# What goes on in another app stands with the clock: one that asks the way Android wants, a timer, and one in Samsung's own way. A timer counts.
+adb install -g "$3" > /dev/null
+adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
+for kind in Delivery Timer Samsung; do
+  adb shell am start -W -n app.cautley.tester/.Main --es send $kind > /dev/null; sleep 4; adb exec-out screencap -p > "sends-$kind.png"
+  open; sleep 6; adb exec-out screencap -p > "shows-$kind.png"
+  sleep 3; adb exec-out screencap -p > later.png
+  adb shell dumpsys notification --noredact | grep -A12 "NotificationRecord.*app.cautley.tester" | grep -o "flags=[A-Z_|]*" | sort -u
+  [ $kind != Delivery ] || adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "5 min" || { echo "== $kind: NOT SHOWN"; bad=1; }
+  [ $kind = Delivery ] || ! cmp -s "shows-$kind.png" later.png || { echo "== $kind: DOES NOT COUNT"; bad=1; }
+  adb shell am force-stop app.cautley.tester; sleep 2
+done
+rm later.png
 
 # "Set as" in a gallery only lets it read that one photo.
 adb push app/src/main/res/raw/horse.webp /sdcard/Pictures/given.webp > /dev/null

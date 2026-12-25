@@ -42,7 +42,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 
 /** How far the farthest thing in a photo ever goes, in dp. */
-private const val REACH = 16
+private const val REACH = 32
 
 /** How far to one side somebody looks at the photo from. However the phone is held, before long that is straight on. */
 class Tilt {
@@ -87,7 +87,7 @@ class Tilt {
 
     companion object {
         /** So many radians are a lot, and after so many seconds most of it is forgotten. */
-        private const val FULL = .3f
+        private const val FULL = .2f
         private const val FORGETS = 2.4f
 
         fun sensor(context: Context): Sensor? = context.getSystemService(SensorManager::class.java).getDefaultSensor(Sensor.TYPE_GYROSCOPE)

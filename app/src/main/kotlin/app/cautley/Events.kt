@@ -125,7 +125,7 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
             if (date != null) Part(date, null, stage, palette, visit.air) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
             for (it in lives.take(2)) key(it.key) {
                 val image = rememberSign(it.sign, it)
-                Part(it.first(context, now), it.title, stage, palette, visit.air, own, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
+                Part(it.first(now), it.title, stage, palette, visit.air, own, ticks = it.ticks, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
             }
             alarm?.let {
                 Part(context.at(it.triggerTime), null, stage, palette, visit.air, own.semantics { contentDescription = "Alarm" }, sign = DrawScope::bell) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
@@ -167,7 +167,7 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
 /** One thing on the line: [first] what matters most, then what it is [about], with a [sign] in front. */
 @Composable
 private fun Part(
-    first: String?, about: String?, stage: Stage, palette: () -> Palette, air: Air, modifier: Modifier = Modifier, quiet: Boolean = false,
+    first: String?, about: String?, stage: Stage, palette: () -> Palette, air: Air, modifier: Modifier = Modifier, quiet: Boolean = false, ticks: Boolean = false,
     sign: (DrawScope.(Color, Float) -> Unit)? = null, act: () -> Unit,
 ) {
     val halo by remember { derivedStateOf { palette().halo } }
@@ -180,7 +180,7 @@ private fun Part(
         var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
         BasicText(
             buildAnnotatedString {
-                if (first != null) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(first) }
+                if (first != null) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (ticks) "tnum" else null)) { append(first) }
                 if (first != null && about != null) append("  ")
                 if (about != null) append(about)
             },

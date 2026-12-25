@@ -222,10 +222,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
             }
         }
     }
-    Place(PLACES - 1, "Wallpaper", stage, Modifier, {
-        feel.press()
-        wallpaper()
-    }) { landscape(palette.quiet) }
+    Other("Wallpaper", stage, palette, wallpaper) { landscape(it) }
     Finish(stage, palette)
 }
 
@@ -276,6 +273,21 @@ fun Shelf(stage: Stage, content: @Composable () -> Unit) = Box(
             alpha = smooth(.35f, .8f, stage.motion.look)
         },
 ) { content() }
+
+/** From the clock to the wallpaper or back. A line stands between that and what there is to change here. */
+@Composable
+fun Other(says: String, stage: Stage, palette: Palette, tap: () -> Unit, draw: DrawScope.(Color) -> Unit) {
+    val feel = LocalFeel.current
+    Place(PLACES - 1, says, stage, Modifier, {
+        feel.press()
+        tap()
+    }) {
+        val x = center.x - min((stage.place(1) - stage.place(0)) / 2, 22 * density)
+        val half = 11 * density
+        drawLine(palette.quiet, Offset(x, center.y - half), Offset(x, center.y + half), 1.5f * density, StrokeCap.Round, alpha = .6f)
+        draw(palette.quiet)
+    }
+}
 
 @Composable
 fun Finish(stage: Stage, palette: Palette) {
