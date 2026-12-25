@@ -206,7 +206,7 @@ class TurnsTest : Hourly() {
         rule.mainClock.autoAdvance = false
         pass(1000)
         assertStill("before")
-        rule.onNode(hasText("Show on the hour")).performScrollTo().performClick()
+        rule.onNode(hasText("Hourly animation")).performScrollTo().performClick()
         pass(1500)
         assertTrue(choices.hourly)
         shot("switched")
