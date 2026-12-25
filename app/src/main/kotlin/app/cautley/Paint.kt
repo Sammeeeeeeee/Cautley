@@ -56,6 +56,7 @@ class Brushes(val picture: Picture?) {
         val image = (if (blurred) picture?.soft else picture?.sharp) ?: return false
         val shader = (if (blurred) soft else sharp) ?: return false
         fun draw(image: ImageBitmap, shader: BitmapShader, alpha: Float) {
+            if (!blurred && picture!!.bent.draw(scope, image, scope.size.under(image.asAndroidBitmap(), stage.zoom), stage, picture.stands(out), alpha, path = path)) return
             shader.setLocalMatrix(lay(image, scope.size, stage))
             paint.shader = shader
             paint.alpha = (alpha * 255).roundToInt()
@@ -82,6 +83,7 @@ class Brushes(val picture: Picture?) {
         cuts.keys.retainAll(fronts.map { it.first.shape }.toSet())
         for ((front, much) in fronts) {
             val shape = front.shape
+            if (picture.bent.draw(scope, image, area, stage, picture.stands(out), alpha * much, shape)) continue
             val (mask, cut) = cuts.getOrPut(shape) { shader(shape).let { it to ComposeShader(photo, it, PorterDuff.Mode.DST_IN) } }
             mask.setLocalMatrix(Matrix().apply { setRectToRect(RectF(0f, 0f, shape.width.toFloat(), shape.height.toFloat()), area, Matrix.ScaleToFit.FILL) })
             paint.shader = cut

@@ -291,6 +291,8 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Palette, modifier: Modifier) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
+    val context = LocalContext.current
+    val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
     Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
@@ -298,6 +300,7 @@ private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Pa
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
+    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) { choices.tilt = it }
     Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
         choices.hourly = it
         if (it) turns.asked++ else turns.stop()

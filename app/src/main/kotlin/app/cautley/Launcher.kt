@@ -286,6 +286,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val forecast = remember { context.cautley.forecast }
     val air = visit.air
     Moving(air, visit, choices, forecast, stage)
+    Tilting(stage.tilt, visit, choices, picture, stage)
 
     /** The last thing said. */
     var told by remember { mutableStateOf<Note?>(null) }
@@ -299,8 +300,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val unfolded = animateFloatAsState(if (stage.more) 1f else 0f, spring(.8f, 380f))
     SideEffect { stage.unfolded = unfolded::value }
     val may = motion.lookOpen || !Thrift.on
-    LaunchedEffect(picture, choices.behind || motion.lookOpen, may, visit.arrivals) {
-        if (choices.behind || motion.lookOpen) pictures.seek(night, may)
+    val deep = choices.behind || choices.tilt || motion.lookOpen
+    LaunchedEffect(picture, deep, may, visit.arrivals) {
+        if (deep) pictures.seek(night, may)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }

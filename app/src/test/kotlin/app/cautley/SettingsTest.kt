@@ -1,6 +1,8 @@
 package app.cautley
 
 import android.app.UiModeManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -16,12 +18,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSensor
 import java.io.IOException
 
 class SettingsTest : Rig() {
     private val usual = Forecast.ask
     @Before fun hush() { Forecast.ask = { throw IOException() } }
     @After fun leave() { Forecast.ask = usual }
+
+    /** With all the switches there can be. */
+    override fun prepare() = shadowOf(app.getSystemService(SensorManager::class.java)).addSensor(ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE))
 
     private fun settings() {
         start()

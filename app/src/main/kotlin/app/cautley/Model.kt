@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill as DrawnFill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -127,7 +129,7 @@ fun Model(stage: Stage, palette: Palette, home: GraphicsLayer, picture: Picture?
     val whole = stage.size
     if (whole.height == 0f) return
     val dp = stage.dp
-    val tall = min(whole.height * .315f, 340 * dp)
+    val tall = min(whole.height * .275f, 340 * dp)
     val small = tall / whole.height
     val corner = LocalView.current.let { view ->
         remember(view) { view.rootWindowInsets?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f }
@@ -436,4 +438,15 @@ fun DrawScope.star(colour: Color, t: Float) = rotate(72 * t) {
     }
     drawPath(shape, colour, alpha = t.coerceIn(0f, 1f))
     drawPath(shape, colour, style = Stroke(pen, join = StrokeJoin.Round))
+}
+
+/** One sheet over another, which come apart. */
+fun DrawScope.layers(colour: Color, t: Float) {
+    val r = 7 * density
+    val off = Offset(r, -r) * (.18f + .2f * t)
+    fun sheet(at: Offset, style: DrawStyle, alpha: Float = 1f) = drawRoundRect(colour, center + at - Offset(r, r) * .68f, Size(r, r) * 1.36f, CornerRadius(r * .4f), style, alpha)
+    sheet(off, Stroke(pen))
+    drawRoundRect(Color.White, center - off - Offset(r, r) * .68f - Offset(pen, pen), Size(r * 1.36f + 2 * pen, r * 1.36f + 2 * pen), CornerRadius(r * .4f + pen))
+    sheet(-off, Stroke(pen))
+    sheet(-off, DrawnFill, t.coerceIn(0f, 1f))
 }

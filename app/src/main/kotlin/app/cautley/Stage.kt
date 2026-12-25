@@ -28,6 +28,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var posing by mutableStateOf(false)
 
     val turns = Turns()
+    val tilt = Tilt()
 
     var letters by mutableStateOf(emptyList<Char>())
 
