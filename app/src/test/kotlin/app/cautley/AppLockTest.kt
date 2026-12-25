@@ -107,7 +107,7 @@ class AppLockTest : Rig() {
         can(lock = true, locked = true)
         start()
         val apps = own<Apps>("apps")
-        assertTrue(apps.dock.any { it.name == "Browser" })
+        rule.waitUntil(20_000) { settle(); apps.dock.any { it.name == "Browser" } }
         done { apps.suggest(true) }
         for (name in listOf("Browser", "Phone")) rule.runOnUiThread { apps.open(apps.all.first { it.name == name }, Rect(), null) }
         val file = File(app.filesDir, "habits")

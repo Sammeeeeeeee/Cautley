@@ -4,11 +4,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
@@ -195,23 +191,5 @@ class TurnsTest : Hourly() {
         pass(48)
         assertTrue(Thrift.on)
         hour(16, "saving power")
-    }
-
-    @Test
-    fun `whoever switches it on sees it`() {
-        choices.hourly = false
-        start()
-        rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
-        settle()
-        rule.mainClock.autoAdvance = false
-        pass(1000)
-        assertStill("before")
-        rule.onNode(hasText("Hourly animation")).performScrollTo().performClick()
-        pass(1500)
-        assertTrue(choices.hourly)
-        shot("switched")
-        assertPlays("switched on")
-        pass(5000)
-        assertStill("after")
     }
 }

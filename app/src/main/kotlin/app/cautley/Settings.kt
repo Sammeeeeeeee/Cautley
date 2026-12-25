@@ -139,7 +139,7 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(apps, choices, grants, stage.turns, tell, palette, Modifier.rising(stage, 1))
+            Switches(apps, choices, grants, tell, palette, Modifier.rising(stage, 1))
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
@@ -288,7 +288,7 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(apps: Apps, choices: Choices, grants: Grants, turns: Turns, tell: (Note) -> Unit, palette: Palette, modifier: Modifier) = FlowRow(
+private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) -> Unit, palette: Palette, modifier: Modifier) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val scope = rememberCoroutineScope()
@@ -299,11 +299,7 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, turns: Turns,
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
-    Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
-        choices.hourly = it
-        if (it) turns.asked++ else turns.stop()
-    }
-    Switch("Suggested apps", choices.suggests, null, palette, each, DrawScope::docked) {
+    Switch("Intelligent dock", choices.suggests, null, palette, each, DrawScope::docked) {
         // Even if the page is left meanwhile.
         scope.launch(NonCancellable) { apps.suggest(it) }
         if (it && apps.full) tell(Note("Your favourites fill the dock"))

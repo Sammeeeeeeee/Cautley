@@ -52,6 +52,11 @@ class SuggestTest : Rig() {
         event(at, "app.$name")
     }
 
+    private fun begin() {
+        start()
+        rule.waitUntil(20_000) { settle(); apps.dock.isNotEmpty() }
+    }
+
     private fun suggest(on: Boolean) {
         done { apps.suggest(on) }
         settle()
@@ -73,7 +78,7 @@ class SuggestTest : Rig() {
 
     @Test
     fun `it knows the last few days at once, and the dock follows the time only while nobody looks`() {
-        start()
+        begin()
         assertFalse(file.exists())
         suggest(true)
         assertTrue("${dock()}", "Maps" in dock())
@@ -93,7 +98,7 @@ class SuggestTest : Rig() {
 
     @Test
     fun `off, it writes nothing down and forgets nothing`() {
-        start()
+        begin()
         suggest(true)
         tapped("Notes")
         assertEquals(1, written("notes"))
@@ -111,7 +116,7 @@ class SuggestTest : Rig() {
 
     @Test
     fun `what is hidden is forgotten and not suggested`() {
-        start()
+        begin()
         suggest(true)
         done { apps.hide(apps.all.first { it.name == "Maps" }, true) }
         repeat(3) { settle(); Thread.sleep(50) }
@@ -124,7 +129,7 @@ class SuggestTest : Rig() {
 
     @Test
     fun `favourites keep their places`() {
-        start()
+        begin()
         done { apps.favourite(apps.all.first { it.name == "Notes" }) }
         val place = dock().indexOf("Notes")
         suggest(true)
@@ -136,11 +141,11 @@ class SuggestTest : Rig() {
 
     @Test
     fun `the switch says when favourites leave no room`() {
-        start()
+        begin()
         done { for (name in listOf("Phone", "Messages", "Browser", "Camera")) if (apps.all.first { it.name == name }.id !in choices.favourites) apps.favourite(apps.all.first { it.name == name }) }
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
         settle()
-        val switch = rule.onNode(hasText("Suggested apps") and isToggleable())
+        val switch = rule.onNode(hasText("Intelligent dock") and isToggleable())
         switch.assertIsOff()
         rule.mainClock.autoAdvance = false
         switch.performScrollTo().performClick()

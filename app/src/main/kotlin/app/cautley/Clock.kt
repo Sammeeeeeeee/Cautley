@@ -157,7 +157,6 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         if (lately || withTimeoutOrNull(600) { snapshotFlow { motion.telling }.first { it } } != null) turns.play(wish.said, after = if (lately) 3 * NEXT + SINKS else 0)
         else turns.drop()
     }
-    LaunchedEffect(turns.asked) { if (turns.asked > 0 && turns.knows(wish.said)) turns.play(wish.said, there = true) }
     LaunchedEffect(now) { hands.turn(now, lately) }
     LaunchedEffect(form) { if (form.places.isNotEmpty()) settling.become(form.rest, lately) }
     val places = remember(form) { List(figures.size) { i -> form.places.find { it.slot == i } } }

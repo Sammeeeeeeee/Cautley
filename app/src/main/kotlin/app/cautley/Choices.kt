@@ -55,7 +55,7 @@ class Choices(context: Context) {
         .by("blur") { it.toIntOrNull()?.takeIf { it in 0..BLURS } }
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
-    /** Whether the digits do something when an hour begins, and which hour was the last that began. */
+    /** Whether the digits do something when an hour begins, and which hour was the last that began. Only 0.8 had a switch for it, and who turned it off there still has it off. */
     var hourly by flag("hourly")
     var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
