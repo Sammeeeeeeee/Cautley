@@ -1,7 +1,6 @@
 package app.cautley
 
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Matrix
