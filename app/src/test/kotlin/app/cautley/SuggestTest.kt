@@ -136,9 +136,12 @@ class SuggestTest : Rig() {
             }
         }
         assertEquals(before, dock())
+        // While it was on it may just have had the time to write down what Android remembers. Nothing comes after that.
+        val had = file.readText()
         tapped("Notes")
         back(NOW + 60_000)
-        assertEquals("", file.readText())
+        assertEquals(had, file.readText())
+        assertEquals(0, written("notes"))
     }
 
     @Test
