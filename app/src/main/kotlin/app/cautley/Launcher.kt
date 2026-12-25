@@ -152,12 +152,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val system = isSystemInDarkTheme()
     val night = hanging?.takeIf { it || pictures.night != null } ?: system
     val picture = pictures.of(night)
-    val colours = colours(picture, choices)
-    val palette = colours.home
-    val page = colours.list
     val now = visit.now
-    val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
-    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -166,6 +161,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val stage = remember(density) {
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
+    val depth = depth(choices, picture, stage)
+    val light = light(now, choices, picture?.sharp != null && !choices.bare(picture), stage)
+    val dusk by remember(light) { derivedStateOf { light.value.dusk } }
+    val colours = colours(picture, choices, dusk)
+    val palette = colours.home
+    val page = colours.list
+    val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
+    val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
     val behind = rememberGraphicsLayer()
     val home = rememberGraphicsLayer()
     val stretch = remember { Stretch() }
@@ -286,6 +289,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val forecast = remember { context.cautley.forecast }
     val air = visit.air
     Moving(air, visit, choices, forecast, stage)
+    Tilting(stage.tilt, visit, choices, picture, stage)
 
     /** The last thing said. */
     var told by remember { mutableStateOf<Note?>(null) }
@@ -294,13 +298,13 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         told = Note(what)
     }
     val change = change(picture)
-    val depth = depth(choices, picture, stage)
     val out = shown(depth.out)
     val unfolded = animateFloatAsState(if (stage.more) 1f else 0f, spring(.8f, 380f))
     SideEffect { stage.unfolded = unfolded::value }
     val may = motion.lookOpen || !Thrift.on
-    LaunchedEffect(picture, choices.behind || motion.lookOpen, may, visit.arrivals) {
-        if (choices.behind || motion.lookOpen) pictures.seek(night, may)
+    val deep = choices.behind || choices.tilt || choices.sun || motion.lookOpen
+    LaunchedEffect(picture, deep, may, visit.arrivals) {
+        if (deep) pictures.seek(night, may)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }
@@ -660,9 +664,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Box(
                 Modifier.fillMaxSize().seen(behind),
             ) {
-                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value)
+                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value, light::value)
                 Far(air, stage, clockPalette)
-                Clock(now, stage, clockPalette, picture, change, bare::value, depth, choices, visit.arrivals, air)
+                Clock(now, stage, clockPalette, picture, change, bare::value, depth, light::value, choices, visit.arrivals, air)
                 Near(air, stage, clockPalette)
                 if (working) Glow(stage, page, apps.workPaused, searching::value)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
@@ -739,7 +743,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     if (Muzei.hangs(context)) follow() else runCatching { offered.launch(Muzei.offer(context)!!) }.onFailure { tell("Muzei can’t be opened") }
                 },
             ) { hanging = null }
-            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, ::tell) { hanging = system && pictures.night != null }
+            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
                     .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }

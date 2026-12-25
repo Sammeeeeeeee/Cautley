@@ -117,7 +117,8 @@ fun Moving(air: Air, visit: Visit, choices: Choices, forecast: Forecast, stage: 
     }
 }
 
-private val moving get() = !Thrift.on && ValueAnimator.areAnimatorsEnabled()
+/** Whether anything may move that nobody has touched. */
+val moving get() = !Thrift.on && ValueAnimator.areAnimatorsEnabled()
 
 /** How much of the weather is to be seen: none over a list. */
 val Stage.airy get() = 1 - max(paged, smooth(0f, .6f, motion.open))

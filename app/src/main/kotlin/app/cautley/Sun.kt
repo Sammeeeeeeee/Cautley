@@ -30,8 +30,8 @@ fun daylight(day: Int, latitude: Double, longitude: Double): ClosedFloatingPoint
 fun Context.city(zone: String) = resources.openRawResource(R.raw.places).bufferedReader().useLines { all -> all.find { it.startsWith("$zone ") } }
     ?.split(' ')?.let { (_, north, east) -> north.toDouble() to east.toDouble() }
 
-/** The sun over the city that the phone's time zone is named after. Close enough, and it asks for no permission. */
-class Sky(private val context: Context) {
+/** The sun over the town chosen for the weather, or else the city that the phone's time zone is named after. Close enough, and it asks for no permission. */
+class Sky(private val context: Context, private val choices: Choices) {
     private var zone = ""
     private var place: Pair<Double, Double>? = null
 
@@ -41,7 +41,7 @@ class Sky(private val context: Context) {
             zone = here.id
             place = context.city(zone)
         }
-        val (north, east) = place ?: (40.0 to here.rawOffset / 240_000.0)
+        val (north, east) = choices.somewhere?.let { it.north to it.east } ?: place ?: (40.0 to here.rawOffset / 240_000.0)
         return sky(now / 60_000.0, north, east)
     }
 }
