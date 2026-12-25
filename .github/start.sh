@@ -77,6 +77,66 @@ echo "== the last one"; adb shell cat $prefs; adb shell ls "$files"
 adb exec-out screencap -p > last.png
 
 adb install -r -g "$2" || exit 1
+keep behind=true; stays behind
+# Somewhere on the equator where the sun says it is this hour.
+where() { python3 -c "import time; now = time.gmtime(); east = round(($1 - now.tm_hour - now.tm_min / 60) * 15); print(f'$1 h\\t0.0\\t{(east + 180.0) % 360 - 180}')"; }
+# Has it believe in this weather there: a code, millimetres of rain, centimetres of snow, degrees.
+sky() {
+  python3 - "$@" > weather.json <<'P'
+import json, sys, time
+place, code, rain, snow, warm = sys.argv[1], *map(float, sys.argv[2:])
+now = int(time.time())
+hours = dict(time=[now - now % 3600 + 3600 * i for i in range(-12, 24)], weather_code=[code] * 36, rain=[rain] * 36, snowfall=[snow] * 36, temperature_2m=[warm] * 36,
+             relative_humidity_2m=[95] * 36, cloud_cover=[100] * 36, visibility=[3000] * 36, wind_speed_10m=[6] * 36, wind_gusts_10m=[12] * 36, wind_direction_10m=[250] * 36)
+print(json.dumps(dict(place=place, at=now * 1000, said=json.dumps(dict(hourly=hours)))))
+P
+  adb shell "mkdir -p $cache; cat > $cache/weather.json; chown -R \$(stat -c %u:%g /data/data/app.cautley) $cache; restorecon -RF $cache" < weather.json
+}
+cache=/data/data/app.cautley/cache
+spent() { adb shell cat "/proc/$(alive)/stat" | awk '{ print ($14 + $15) * 10 }'; }
+
+keep sun=true "place=$(where 17.8)"; stays sunset
+keep "place=$(where 24)"; stays night
+keep tilt=true; stays straight; adb exec-out screencap > straight.raw
+adb emu sensor status | grep -i gyro; adb shell dumpsys sensorservice | grep -i "gyroscope\|app.cautley" | head -12
+for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0; sleep .4; done; adb exec-out screencap -p > tilted.png
+adb emu sensor get gyroscope
+adb exec-out screencap > tilted.raw
+python3 -c "
+a, b = (open(it + '.raw', 'rb').read() for it in ('straight', 'tilted'))
+wide = int.from_bytes(a[:4], 'little') * 4
+sky = slice(300 * wide, 850 * wide)
+raise SystemExit(a[sky] == b[sky])" && echo "== tilted: moves" || { echo "== tilted: NOTHING MOVES"; bad=1; }
+adb emu sensor set gyroscope 0:0:0 > /dev/null
+[ "$(alive)" = "$two" ] || { echo "== tilted: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
+at=$(where 24); keep weather=true "place=$at"; sky "$at" 99 20 0 14; stays storm
+a=$(spent); sleep 10; b=$(spent); adb shell am start -W -a android.settings.SETTINGS > /dev/null; sleep 4; c=$(spent); sleep 10; d=$(spent)
+echo "== ten seconds of a storm: $((b - a)) ms of processor time, and out of sight $((d - c)) ms"
+[ $((d - c)) -lt 1500 ] || { echo "== storm: GOES ON out of sight"; bad=1; }
+at=$(where 12); keep "place=$at"; sky "$at" 75 0 3 -6; stays snow
+# The service turns away addresses that many share, so no answer is no fault.
+adb shell am force-stop app.cautley; adb shell rm -f $cache/weather.json; keep "place=$(printf 'London\t51.51\t-0.13')"
+open; sleep 12; echo "== forecast: $(adb shell cat $cache/weather.json 2>&1 | head -c 200)"
+keep sun= tilt= weather= place=
+
+# It learns from what Android has seen, and says so in the dock.
+adb shell appops set app.cautley GET_USAGE_STATS allow
+adb shell cmd package set-home-activity $home; open; sleep 5
+for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.deskclock com.google.android.contacts com.android.chrome; do
+  adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 1.5; adb shell input keyevent HOME; sleep 1
+done; done
+# The home app starts again at once when it is closed, and would write back what it knows.
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=true; adb shell cmd package set-home-activity $home; stays dock
+adb shell cat $prefs | grep suggests
+adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
+echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
+[ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
+adb shell cut -f5 "$files/habits" | sort | uniq -c
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=
+
+exit $bad
 keep behind=false; stays front
 keep behind=true; stays behind
 # Only a real phone can draw the first three.
@@ -103,7 +163,7 @@ adb shell ls "$files/day.near" || bad=1
 adb shell am force-stop app.cautley; stays photo
 
 # Somewhere on the equator where the sun says it is this hour.
-where() { python3 -c "import time; east = ($1 - time.gmtime().tm_hour) * 15.0; print(f'$1 h\\t0.0\\t{(east + 180) % 360 - 180}')"; }
+where() { python3 -c "import time; now = time.gmtime(); east = round(($1 - now.tm_hour - now.tm_min / 60) * 15); print(f'$1 h\\t0.0\\t{(east + 180.0) % 360 - 180}')"; }
 # Has it believe in this weather there: a code, millimetres of rain, centimetres of snow, degrees.
 sky() {
   python3 - "$@" > weather.json <<'P'
@@ -119,10 +179,13 @@ P
 cache=/data/data/app.cautley/cache
 spent() { adb shell cat "/proc/$(alive)/stat" | awk '{ print ($14 + $15) * 10 }'; }
 
-keep sun=true "place=$(where 18)"; stays sunset
+keep sun=true "place=$(where 17.8)"; stays sunset
 keep "place=$(where 24)"; stays night
-keep tilt=true; stays straight
-for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0 > /dev/null; sleep .4; done; adb exec-out screencap -p > tilted.png
+keep tilt=true; stays straight; adb exec-out screencap > straight.raw
+adb emu sensor status | grep -i gyro; adb shell dumpsys sensorservice | grep -i "gyroscope\|app.cautley" | head -12
+for i in 1 2 3; do adb emu sensor set gyroscope 0:0.7:0; sleep .4; done; adb exec-out screencap -p > tilted.png
+adb emu sensor get gyroscope
+[ "$(python3 -c "from PIL import Image, ImageChops; a, b = (Image.open(it).convert('RGB').crop((0, 300, 1080, 2000)) for it in ('straight.png', 'tilted.png')); print(ImageChops.difference(a, b).getbbox() is not None)")" = True ] || { echo "== tilted: NOTHING MOVES"; bad=1; }
 adb emu sensor set gyroscope 0:0:0 > /dev/null
 [ "$(alive)" = "$two" ] || { echo "== tilted: CRASHES"; adb logcat -b crash -d | head -60; bad=1; }
 at=$(where 24); keep weather=true "place=$at"; sky "$at" 99 20 0 14; stays storm
@@ -137,11 +200,14 @@ keep sun= tilt= weather= place=
 
 # It learns from what Android has seen, and says so in the dock.
 adb shell appops set app.cautley GET_USAGE_STATS allow
-adb shell cmd package set-home-activity $home
+adb shell cmd package set-home-activity $home; open; sleep 5
 for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.deskclock com.google.android.contacts com.android.chrome; do
   adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 1.5; adb shell input keyevent HOME; sleep 1
 done; done
-keep suggests=true; stays dock
+# The home app starts again at once when it is closed, and would write back what it knows.
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=true; adb shell cmd package set-home-activity $home; stays dock
+adb shell cat $prefs | grep suggests
 adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
 echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
 [ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
