@@ -339,7 +339,7 @@ private fun DrawScope.moon(at: Offset, r: Float, colour: Color) = drawPath(
     colour,
 )
 
-private val DrawScope.pen get() = 1.9f * density
+val DrawScope.pen get() = 1.9f * density
 
 /** A day of the calendar, which fills in. */
 fun DrawScope.diary(colour: Color, t: Float) {
@@ -436,20 +436,4 @@ fun DrawScope.star(colour: Color, t: Float) = rotate(72 * t) {
     }
     drawPath(shape, colour, alpha = t.coerceIn(0f, 1f))
     drawPath(shape, colour, style = Stroke(pen, join = StrokeJoin.Round))
-}
-
-/** A lock, which shuts. */
-fun DrawScope.padlock(colour: Color, t: Float) {
-    val r = 8 * density
-    drawRoundRect(colour, center + Offset(-r * .82f, -r * .1f), Size(r * 1.64f, r * 1.2f), CornerRadius(r * .36f))
-    val up = (1 - t) * r * .34f
-    drawPath(
-        Path().apply {
-            moveTo(center.x - r * .48f, center.y - up * .2f)
-            lineTo(center.x - r * .48f, center.y - r * .5f - up)
-            arcTo(Rect(center.x - r * .48f, center.y - r * 1.02f - up, center.x + r * .48f, center.y - r * .06f - up), 180f, 180f, false)
-            lineTo(center.x + r * .48f, center.y - r * lerp(.42f, .05f, t) - up)
-        },
-        colour, style = Stroke(pen, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
 }
