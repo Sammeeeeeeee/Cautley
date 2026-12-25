@@ -17,6 +17,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,15 +110,35 @@ class SuggestTest : Rig() {
         assertEquals(1, written("notes"))
         suggest(false)
         tapped("Notes")
+        open(NOW + 70_000, "maps")
+        event(NOW + 90_000, "app.desk")
         back(NOW + 120_000)
         assertEquals(1, written("notes"))
         assertEquals(3, written("maps"))
         suggest(true)
-        assertEquals(1, written("notes"))
         assertTrue("Maps" in dock())
         restart()
         rule.waitUntil(20_000) { settle(); apps.dock.isNotEmpty() }
         assertTrue("Maps" in dock())
+        back(NOW + 180_000)
+        assertEquals(1, written("notes"))
+        assertEquals(3, written("maps"))
+    }
+
+    @Test
+    fun `on and straight off again is off`() {
+        begin()
+        val before = dock()
+        done {
+            coroutineScope {
+                launch(start = CoroutineStart.UNDISPATCHED) { apps.suggest(true) }
+                apps.suggest(false)
+            }
+        }
+        assertEquals(before, dock())
+        tapped("Notes")
+        back(NOW + 60_000)
+        assertEquals("", file.readText())
     }
 
     @Test

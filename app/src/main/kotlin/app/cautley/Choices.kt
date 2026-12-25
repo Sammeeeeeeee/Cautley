@@ -37,6 +37,8 @@ class Choices(context: Context) {
     var blinds by flag("blinds", false)
     /** Whether the dock has the apps that are likeliest to be opened next. */
     var suggests by flag("suggests", false)
+    /** From when on what was opened counts for that, or 0 if it was never wanted. */
+    var since by Kept(prefs.getLong("since", 0)) { prefs.edit { putLong("since", it) } }
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)

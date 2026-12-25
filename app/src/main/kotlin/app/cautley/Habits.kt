@@ -69,6 +69,7 @@ class Habits(private val context: Context) {
 
     /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. */
     suspend fun learn(seen: (Long) -> List<Moment>?) = withContext(NonCancellable) {
+        if (!on) return@withContext
         val since = known.lastOrNull()?.until ?: 0
         val over = own.filter { it.until != OPEN }
         val new = withContext(disk) {

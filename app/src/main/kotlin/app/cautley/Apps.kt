@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 import kotlin.math.pow
 
 const val TOP = 4
@@ -89,6 +90,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** The likeliest first, if that is wanted. */
     private var suggested = emptyList<String>()
     private var arrived = 0L
+    private val learning = Mutex()
     private val employer = Employer(context)
     /** Counted for every app that comes, goes or changes. The list is only made again after one of those. */
     private var changes = 0
@@ -219,10 +221,13 @@ class Apps(private val context: Context, private val choices: Choices) {
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
         opens.start(ranked.filter { !it.work && (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
         usageAllowed = allowed
-        if (choices.suggests && !habits.on) learn()
+        val first = choices.suggests && !habits.on
+        if (first) remember()
         workPaused = found.find(App::work)?.let { app -> withContext(Dispatchers.IO) { employer.isPaused(app.info.user) } } == true
         sort()
         draw()
+        // What was missed meanwhile can wait, and counts from the next time the home screen comes.
+        if (first) learn()
     }
 
     private fun list(people: List<UserHandle>): List<App> {
@@ -268,14 +273,21 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Work, and what is hidden or locked, is nobody's business: it is neither remembered nor suggested. */
     private fun fits(app: App) = !app.work && app.id !in choices.hidden && locks[app.id] != true
 
+    private suspend fun remember() = learning.withLock {
+        if (habits.on) return@withLock
+        if (!sure) seeLocks()
+        habits.wake()
+        // It can be turned off meanwhile.
+        if (!choices.suggests) habits.rest()
+    }
+
     private suspend fun learn() {
-        if (!habits.on) {
-            if (!sure) seeLocks()
-            habits.wake()
+        remember()
+        learning.withLock {
+            habits.forget(choices.hidden + named.filterNot(::fits).map(App::id))
+            // To save the battery it is content with what was opened from here. Android remembers the rest for some days.
+            if (!usageAllowed || !Thrift.on) habits.learn { seen(max(it, choices.since)) }
         }
-        habits.forget(choices.hidden + named.filterNot(::fits).map(App::id))
-        // To save the battery it is content with what was opened from here. Android remembers the rest for some days.
-        if (!usageAllowed || !Thrift.on) habits.learn(::seen)
     }
 
     private fun guess() {
@@ -285,6 +297,8 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     /** Whether the dock suggests apps. What it has learnt stays for the next time. */
     suspend fun suggest(on: Boolean) {
+        // The first time it starts with what Android remembers. After that, what was opened while it was off is left out.
+        if (on && !choices.suggests) choices.since = if (choices.since == 0L) 1 else System.currentTimeMillis()
         choices.suggests = on
         if (on) learn() else habits.rest()
         guess()
