@@ -35,6 +35,10 @@ class Choices(context: Context) {
     var extras by flag("extras")
     var counts by flag("counts")
     var blinds by flag("blinds", false)
+    /** Whether the dock has the apps that are likeliest to be opened next. */
+    var suggests by flag("suggests", false)
+    /** From when on what was opened counts for that, or 0 if it was never wanted. */
+    var since by Kept(prefs.getLong("since", 0)) { prefs.edit { putLong("since", it) } }
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)
@@ -52,7 +56,7 @@ class Choices(context: Context) {
         .by("blur") { it.toIntOrNull()?.takeIf { it in 0..BLURS } }
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
-    /** Whether the digits do something when an hour begins, and which hour was the last that began. */
+    /** Whether the digits do something when an hour begins, and which hour was the last that began. Only 0.8 had a switch for it, and who turned it off there still has it off. */
     var hourly by flag("hourly")
     /** Whether the photo stands in the light of the sun outside, and of the clock after dark. */
     var sun by flag("sun", false)

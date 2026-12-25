@@ -179,7 +179,7 @@ private operator fun Sheet.plus(other: Sheet) = sheet(many, wide, tall) { i, x, 
 /** Without what is below 0. */
 private fun Sheet.bent() = sheet(many, wide, tall) { i, x, y -> max(this[i, x, y], 0f) }
 
-private fun ByteBuffer.floats(n: Int) = FloatArray(n) { float }
+fun ByteBuffer.floats(n: Int) = FloatArray(n) { float }
 
 /** Makes [many] pictures out of [of] others: each pixel is a weighted sum of the same one in all of them, and with a [side] of 3 of those around it. If [bare], there are only the weights. */
 private class Lens(from: ByteBuffer, of: Int, private val many: Int, private val side: Int = 1, private val stride: Int = 1, bare: Boolean = false) {

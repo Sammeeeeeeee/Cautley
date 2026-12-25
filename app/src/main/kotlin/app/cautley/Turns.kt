@@ -2,13 +2,11 @@ package app.cautley
 
 import android.graphics.Path
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -47,8 +45,6 @@ class Turns {
     /** Whether the digits have to be gone first, or are at it. */
     val waits get() = turn != null && time.value == 0f
     val acts get() = turn != null && time.value > 0
-    /** Counted each time somebody wants to see it now. */
-    var asked by mutableIntStateOf(0)
     private val one = MutatorMutex()
 
     /** Whether there is one for this hour. It goes by how that is written, so there is none in other digits than ours. */
@@ -60,19 +56,16 @@ class Turns {
         touched = false
     }
 
-    /** Begins [after] so many milliseconds. Digits that are [there] already first go where they come from. */
-    suspend fun play(said: List<String>, after: Long = 0, there: Boolean = false) = one.mutate {
+    /** Begins [after] so many milliseconds. */
+    suspend fun play(said: List<String>, after: Long = 0) = one.mutate {
         ready(said)
         val lasts = turn?.lasts ?: return@mutate
         try {
             time.snapTo(0f)
-            calm.snapTo(if (there) 1f else 0f)
+            calm.snapTo(0f)
             delay(after)
             coroutineScope {
-                val playing = launch {
-                    if (there) calm.animateTo(0f, tween(420, easing = FastOutLinearInEasing))
-                    time.animateTo(lasts, tween((lasts * 1000).toInt(), easing = LinearEasing))
-                }
+                val playing = launch { time.animateTo(lasts, tween((lasts * 1000).toInt(), easing = LinearEasing)) }
                 val ending = launch {
                     snapshotFlow { touched }.first { it }
                     playing.cancel()

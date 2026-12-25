@@ -139,6 +139,7 @@ private val CODE = listOf(
     // By itself, and by its licence, which asks to be told of along with it.
     Work("Open-Meteo, CC BY 4.0", "Open-Meteo.com", Terms.By, "https://open-meteo.com/en/licence"),
     Work("tz database", "IANA", Terms.Free, "https://www.iana.org/time-zones"),
+    Work("LiveLab", "Clayton Shepard, Ahmad Rahmati, Chad Tossell, Lin Zhong and Phillip Kortum", Terms.By, "https://yecl.org/livelab/"),
     Work("NOAA Solar Calculator", "NOAA", Terms.Free, "https://gml.noaa.gov/grad/solcalc/"),
 )
 

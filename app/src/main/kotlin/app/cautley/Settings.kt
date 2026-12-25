@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
@@ -137,7 +139,7 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(choices, grants, stage, palette, Modifier.rising(stage, 1)) { if (pictures.of(night)?.sharp == null) tell(Note(Depth.NO_PHOTO)) }
+            Switches(apps, choices, grants, tell, stage, palette, Modifier.rising(stage, 1)) { if (pictures.of(night)?.sharp == null) tell(Note(Depth.NO_PHOTO)) }
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
@@ -288,10 +290,11 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(choices: Choices, grants: Grants, stage: Stage, palette: Palette, modifier: Modifier, needsPhoto: () -> Unit) = FlowRow(
+private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) -> Unit, stage: Stage, palette: Palette, modifier: Modifier, needsPhoto: () -> Unit) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
     Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
@@ -311,9 +314,10 @@ private fun Switches(choices: Choices, grants: Grants, stage: Stage, palette: Pa
         choices.tilt = it
         if (it) needsPhoto()
     }
-    Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
-        choices.hourly = it
-        if (it) stage.turns.asked++ else stage.turns.stop()
+    Switch("Intelligent dock", choices.suggests, null, palette, each, DrawScope::docked) {
+        // Even if the page is left meanwhile.
+        scope.launch(NonCancellable) { apps.suggest(it) }
+        if (it && apps.full) tell(Note("Your favourites fill the dock"))
     }
 }
 

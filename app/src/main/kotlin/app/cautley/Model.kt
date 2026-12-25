@@ -426,18 +426,13 @@ fun DrawScope.exchange(colour: Color, t: Float) {
     }
 }
 
-/** A star, which spins and fills. */
-fun DrawScope.star(colour: Color, t: Float) = rotate(72 * t) {
-    val r = 8.6f * density
-    val shape = Path().apply {
-        for (i in 0 until 10) {
-            val at = center + Offset(sin(i * PI.toFloat() / 5), -cos(i * PI.toFloat() / 5)) * if (i % 2 == 0) r else r * .5f
-            if (i == 0) moveTo(at.x, at.y) else lineTo(at.x, at.y)
-        }
-        close()
-    }
-    drawPath(shape, colour, alpha = t.coerceIn(0f, 1f))
-    drawPath(shape, colour, style = Stroke(pen, join = StrokeJoin.Round))
+/** A dock, into which an app drops. */
+fun DrawScope.docked(colour: Color, t: Float) {
+    val r = 8.8f * density
+    val half = r * .52f
+    val at = center + Offset(0f, r * .4f)
+    drawRoundRect(colour, at - Offset(r, half), Size(2 * r, 2 * half), CornerRadius(half), Stroke(pen))
+    for (i in -1..1) drawCircle(colour, r * .17f, at + Offset(i * r * .52f, if (i == 1) (t - 1) * r * 1.3f else 0f))
 }
 
 /** One sheet over another, which come apart. */
