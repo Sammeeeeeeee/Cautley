@@ -41,12 +41,12 @@ class SuggestTest : Rig() {
             open(NOW - day * DAY, "maps")
             for (hour in 2..12) listOf("phone", "messages", "browser", "camera").forEachIndexed { i, name -> open(NOW - day * DAY + hour * HOUR + i * 600_000, name) }
         }
-        // Radio only ever comes out of another app.
+        // Radio only ever comes out of another app, which is worth knowing. But from here nobody opens it.
         for (day in 1..3) event(NOW - day * DAY + 1000, "app.radio")
     }
 
-    private fun event(at: Long, name: String) = shadowOf(app.getSystemService(UsageStatsManager::class.java))
-        .addEvent(EventBuilder.buildEvent().setTimeStamp(at).setPackage(name).setEventType(UsageEvents.Event.ACTIVITY_RESUMED).build())
+    private fun event(at: Long, name: String, what: Int = UsageEvents.Event.ACTIVITY_RESUMED) = shadowOf(app.getSystemService(UsageStatsManager::class.java))
+        .addEvent(EventBuilder.buildEvent().setTimeStamp(at).setPackage(name).setEventType(what).build())
     private fun open(at: Long, name: String) {
         event(at - 1000, "app.desk")
         event(at, "app.$name")
@@ -84,7 +84,8 @@ class SuggestTest : Rig() {
         assertTrue("${dock()}", "Maps" in dock())
         shot("suggested")
         assertEquals(3, written("maps"))
-        assertEquals(0, written("radio"))
+        assertEquals(3, written("radio"))
+        assertFalse("Radio" in dock())
         SystemClock.setCurrentTimeMillis(NOW + 7 * HOUR)
         done { apps.refresh() }
         assertTrue("Maps" in dock())
@@ -101,9 +102,11 @@ class SuggestTest : Rig() {
         begin()
         suggest(true)
         tapped("Notes")
+        back(NOW + 60_000)
         assertEquals(1, written("notes"))
         suggest(false)
         tapped("Notes")
+        back(NOW + 120_000)
         assertEquals(1, written("notes"))
         assertEquals(3, written("maps"))
         suggest(true)
@@ -112,6 +115,16 @@ class SuggestTest : Rig() {
         restart()
         rule.waitUntil(20_000) { settle(); apps.dock.isNotEmpty() }
         assertTrue("Maps" in dock())
+    }
+
+    @Test
+    fun `on a new phone it also remembers apps that are still to come`() {
+        file.writeText("${NOW - DAY}\t${NOW - DAY + 1000}\t1\t60\tapp.later/.Main0\n")
+        begin()
+        suggest(true)
+        back(NOW + 60_000)
+        assertEquals(1, written("later"))
+        assertFalse("Later" in dock())
     }
 
     @Test
@@ -125,6 +138,18 @@ class SuggestTest : Rig() {
         tapped("Phone")
         back(NOW + DAY)
         assertFalse("Maps" in dock())
+    }
+
+    @Test
+    fun `it goes by what Android has seen`() {
+        for ((at, name) in listOf(0 to "desk", 5 to "maps", 65 to "notes", 90 to "desk", 91 to "camera", 91 to "browser", 120 to "", 300 to "browser", 310 to "desk", 400 to "phone")) {
+            if (name.isEmpty()) event(NOW + at * 1000, "android", UsageEvents.Event.SCREEN_NON_INTERACTIVE) else event(NOW + at * 1000, "app.$name")
+        }
+        val seen = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk"), listOf("maps", "notes", "camera", "browser", "phone").associate { "app.$it" to it })
+        assertEquals(
+            listOf("maps from 0 to 65 home", "notes from 65 to 90", "browser from 90 to 120 home", "browser from 300 to 310"),
+            seen.map { "${it.id} from ${(it.at - NOW) / 1000} to ${(it.until - NOW) / 1000}${if (it.home) " home" else ""}" },
+        )
     }
 
     @Test

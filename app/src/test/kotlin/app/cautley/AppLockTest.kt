@@ -109,9 +109,12 @@ class AppLockTest : Rig() {
         val apps = own<Apps>("apps")
         rule.waitUntil(20_000) { settle(); apps.dock.any { it.name == "Browser" } }
         done { apps.suggest(true) }
-        for (name in listOf("Browser", "Phone")) rule.runOnUiThread { apps.open(apps.all.first { it.name == name }, Rect(), null) }
+        for (name in listOf("Browser", "Phone")) {
+            rule.runOnUiThread { apps.open(apps.all.first { it.name == name }, Rect(), null) }
+            for (state in listOf(Lifecycle.State.CREATED, Lifecycle.State.RESUMED)) rule.activityRule.scenario.moveToState(state)
+        }
         val file = File(app.filesDir, "habits")
-        rule.waitUntil(20_000) { "app.phone" in file.readText() }
+        rule.waitUntil(20_000) { settle(); "app.phone" in file.readText() }
         assertFalse("app.browser" in file.readText())
         assertFalse(apps.dock.any { it.name == "Browser" })
     }

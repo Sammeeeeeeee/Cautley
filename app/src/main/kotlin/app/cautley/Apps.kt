@@ -2,7 +2,6 @@ package app.cautley
 
 import android.app.ActivityOptions
 import android.app.AppOpsManager
-import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -89,6 +88,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     private val habits = Habits(context)
     /** The likeliest first, if that is wanted. */
     private var suggested = emptyList<String>()
+    private var arrived = 0L
     private val employer = Employer(context)
     /** Counted for every app that comes, goes or changes. The list is only made again after one of those. */
     private var changes = 0
@@ -197,6 +197,11 @@ class Apps(private val context: Context, private val choices: Choices) {
     }
 
     suspend fun refresh() {
+        if (habits.on) {
+            learn()
+            // Whatever was open still covers the home screen.
+            if (SystemClock.uptimeMillis() - arrived < 100) again()
+        }
         val seen = changes
         val (people, found) = withContext(Dispatchers.Default) {
             launcher.profiles.let { it to if (seen == listed && it == profiles) named else list(it) }
@@ -214,7 +219,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         // The dock starts as it was: with what the phone says is used most. From there, only openings count.
         opens.start(ranked.filter { !it.work && (time[it.packageName] ?: 0) > 0 }.distinctBy(App::packageName).take(8).map(App::id))
         usageAllowed = allowed
-        if (choices.suggests && habits.past == null) learn()
+        if (choices.suggests && !habits.on) learn()
         workPaused = found.find(App::work)?.let { app -> withContext(Dispatchers.IO) { employer.isPaused(app.info.user) } } == true
         sort()
         draw()
@@ -251,7 +256,6 @@ class Apps(private val context: Context, private val choices: Choices) {
         val (unseen, seen) = named.partition { it.id in choices.hidden }
         hidden = unseen
         all = seen
-        if (seen.isNotEmpty()) habits.keep(seen.filter(::fits).map(App::id).toSet())
         if (suggested.isEmpty()) guess()
         val shown = ranked.filter { it.id !in choices.hidden }
         used = shown.filter { !it.work }
@@ -265,15 +269,18 @@ class Apps(private val context: Context, private val choices: Choices) {
     private fun fits(app: App) = !app.work && app.id !in choices.hidden && locks[app.id] != true
 
     private suspend fun learn() {
-        if (!sure) seeLocks()
-        habits.wake(::missed)
+        if (!habits.on) {
+            if (!sure) seeLocks()
+            habits.wake()
+        }
+        habits.forget(choices.hidden + named.filterNot(::fits).map(App::id))
+        // To save the battery it is content with what was opened from here. Android remembers the rest for some days.
+        if (!usageAllowed || !Thrift.on) habits.learn(::seen)
     }
 
     private fun guess() {
-        val past = habits.past
-        suggested = if (past == null) emptyList() else all.filter(::fits).map(App::id).toSet().let { ids ->
-            suggest(past, Moment("", System.currentTimeMillis()), opens.all.filterKeys(ids::contains), slots.toSet()).filter(ids::contains)
-        }
+        val ids = all.filter(::fits).map(App::id).toSet()
+        suggested = if (habits.on) habits.suggest(slots.toSet()).filter(ids::contains) else emptyList()
     }
 
     /** Whether the dock suggests apps. What it has learnt stays for the next time. */
@@ -287,27 +294,24 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     /** Suggests again, just before the home screen can be seen. From then on nothing in the dock moves by itself. */
     fun arrive() {
-        if (habits.past == null || all.isEmpty()) return
+        arrived = SystemClock.uptimeMillis()
+        habits.arrive()
+        again()
+    }
+
+    private fun again() {
+        if (!habits.on || all.isEmpty()) return
         guess()
         arrange()
     }
 
-    /** What was opened from any home screen [since] then, as far back as Android remembers. That is only a few days. */
-    private fun missed(since: Long): List<Moment> = runCatching {
+    /** Which apps were in use [since] then, as far as Android remembers and may tell. */
+    private fun seen(since: Long): List<Moment>? = if (!usageAllowed) null else runCatching {
         // Android has one of its own for when there is no other.
         val homes = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).filter { it.priority >= 0 }.map { it.activityInfo.packageName }.toSet()
-        val known = named.filter { fits(it) && it.packageName !in homes }.associateBy(App::packageName)
-        val events = context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis())
-        val event = UsageEvents.Event()
-        var before = ""
-        buildList {
-            while (events.getNextEvent(event)) {
-                if (event.eventType != UsageEvents.Event.ACTIVITY_RESUMED) continue
-                if (before in homes) known[event.packageName]?.let { add(Moment(it.id, event.timeStamp)) }
-                before = event.packageName
-            }
-        }
-    }.getOrDefault(emptyList())
+        val ids = named.filter { fits(it) && it.packageName !in homes }.associate { it.packageName to it.id }
+        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids)
+    }.getOrNull()
 
     /** What the dock had last, even before a restart. */
     private val slots get() = prefs.getString("top", null)?.split('\n').orEmpty()
@@ -315,7 +319,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Favourites first, then what is suggested, then whatever is opened most from here. Work only comes home as a favourite. Android is only asked for the usual ones if those are too few. */
     private fun arrange() {
         val favourites = choices.favourites.mapNotNull { id -> all.find { it.id == id } }
-        fun may(app: App) = habits.past == null || fits(app)
+        fun may(app: App) = !habits.on || fits(app)
         val ranked = sequence {
             yieldAll(favourites)
             yieldAll(suggested.mapNotNull { id -> all.find { it.id == id } })
@@ -441,7 +445,10 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     suspend fun hide(app: App, away: Boolean) {
         choices.hidden = if (away) choices.hidden + app.id else choices.hidden - app.id
-        if (away) choices.favourites -= app.id
+        if (away) {
+            choices.favourites -= app.id
+            habits.forget(setOf(app.id))
+        }
         sort()
         draw()
     }
@@ -520,8 +527,6 @@ private class Opens(private val prefs: SharedPreferences) {
         val (count, at) = counts[id] ?: return 0f
         return count * .5f.pow((System.currentTimeMillis() - at).coerceAtLeast(0) / 1_209_600_000f)
     }
-
-    val all get() = counts.keys.associateWith(::of)
 
     fun add(id: String, count: Float = 1f) {
         counts[id] = of(id) + count to System.currentTimeMillis()

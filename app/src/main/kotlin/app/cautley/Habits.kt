@@ -1,20 +1,21 @@
 package app.cautley
 
+import android.app.usage.UsageEvents
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.pow
 
-/** An app opened [at] some time, with the clock there and then [ahead] of UTC by so many minutes. */
-class Moment(val id: String, val at: Long, val ahead: Int = TimeZone.getDefault().getOffset(at) / 60_000) {
+/** An app in use from the time [at] which it could be chosen [until] it was left. It was opened from the [home] screen or not, with the clock there and then [ahead] of UTC by so many minutes. */
+class Moment(val id: String, val at: Long, val until: Long = at, val home: Boolean = true, val ahead: Int = TimeZone.getDefault().getOffset(at) / 60_000) {
     private val local = Math.floorDiv(at, 60_000L) + ahead
     val day = Math.floorDiv(local, 1440L)
     val minute = Math.floorMod(local, 1440L).toInt()
@@ -23,55 +24,84 @@ class Moment(val id: String, val at: Long, val ahead: Int = TimeZone.getDefault(
 
     /** How far apart two times of the day are, whatever the day. */
     fun apart(other: Moment) = abs(minute - other.minute).let { min(it, 1440 - it) }
-    fun days(since: Moment) = (at - since.at).coerceAtLeast(0) / 86_400_000f
 }
 
-/** What was opened from here and when, for as long as that says something. It never leaves the phone, and a look knows nothing of it. */
-class Habits(context: Context) {
+/** Which app was in use when, for as long as that says something about what comes next. A look knows nothing of it. */
+class Habits(private val context: Context) {
     private val file = File(context.filesDir, "habits")
-    private val work = context.cautley.work
     private val disk = Dispatchers.IO.limitedParallelism(1)
-
-    /** The oldest first, or null as long as nobody wants to know. */
-    var past: List<Moment>? = null
+    private val hunch by lazy { Hunch(ByteBuffer.wrap(context.resources.openRawResource(R.raw.hunch).use { it.readBytes() })) }
+    /** What is written down, and what was opened from here since. The oldest first. */
+    private var known = emptyList<Moment>()
+    private var own = emptyList<Moment>()
+    /** Since when the home screen is there. */
+    private var here = System.currentTimeMillis()
+    var on = false
         private set
 
-    /** Remembers, and has [missed] say what else was opened since a time. */
-    suspend fun wake(missed: (Long) -> List<Moment>) {
+    /** Remembers. */
+    suspend fun wake() {
         val now = System.currentTimeMillis()
-        past = withContext(disk) {
-            val known = runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read)
-            // Android takes a moment to say what we already know.
-            val all = known + missed(known.lastOrNull()?.let { it.at + 60_000 } ?: 0)
-            all.sortedBy(Moment::at).filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
+        known = withContext(disk) {
+            hunch
+            runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read).filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
         }
+        on = true
     }
 
     /** Nothing more is written down, and nothing is lost. */
     fun rest() {
-        past = null
+        on = false
+        known = emptyList()
+        own = emptyList()
+    }
+
+    /** The home screen is back, so what was opened from it is over. */
+    fun arrive() {
+        here = System.currentTimeMillis()
+        own = own.map { if (it.until == OPEN) Moment(it.id, it.at, here, true, it.ahead) else it }
     }
 
     fun add(id: String) {
-        val moment = Moment(id, System.currentTimeMillis())
-        past = (past ?: return).plus(moment).takeLast(MANY)
-        work.launch(disk) { runCatching { file.appendText(line(moment)) } }
+        if (on) own = own + Moment(id, here, OPEN)
     }
 
-    /** Forgets every app but these. */
-    fun keep(ids: Set<String>) {
-        val all = past ?: return
-        val kept = all.filter { it.id in ids }
-        if (kept.size == all.size) return
-        past = kept
-        work.launch(disk) { write(kept) }
+    /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. */
+    suspend fun learn(seen: (Long) -> List<Moment>?) = withContext(NonCancellable) {
+        val since = known.lastOrNull()?.until ?: 0
+        val over = own.filter { it.until != OPEN }
+        val new = withContext(disk) {
+            val all = seen(since)?.ifEmpty { null }?.map {
+                // An app can have several icons, and only here it is known which it was.
+                val mine = over.find { own -> own.id.substringBefore('/') == it.id.substringBefore('/') && abs(own.at - it.at) < 5000 }
+                if (mine == null) it else Moment(mine.id, it.at, it.until, it.home, it.ahead)
+            }
+            (all ?: over).filter { it.at >= since }.also { runCatching { file.appendText(it.joinToString("", transform = ::line)) } }
+        }
+        if (!on) return@withContext
+        known = (known + new).takeLast(MANY)
+        own = own - over.toSet()
     }
 
-    private fun line(it: Moment) = "${it.at}\t${it.ahead}\t${it.id}\n"
+    suspend fun forget(ids: Set<String>) {
+        own = own.filter { it.id !in ids }
+        val kept = known.filter { it.id !in ids }
+        if (kept.size == known.size) return
+        known = kept
+        withContext(NonCancellable + disk) { write(kept) }
+    }
+
+    /** The likeliest first, or nothing as long as too little is known. */
+    fun suggest(dock: Set<String>): List<String> {
+        val past = known + own.filter { it.until != OPEN }
+        return if (past.size < FEW) emptyList() else suggest(foresee(hunch, past, Moment("", here)), dock, here - past.last().at < 600_000)
+    }
+
+    private fun line(it: Moment) = "${it.at}\t${it.until}\t${if (it.home) 1 else 0}\t${it.ahead}\t${it.id}\n"
 
     private fun read(line: String): Moment? {
-        val (at, ahead, id) = line.split('\t').takeIf { it.size == 3 } ?: return null
-        return Moment(id, at.toLongOrNull() ?: return null, ahead.toIntOrNull() ?: return null)
+        val (at, until, home, ahead, id) = line.split('\t').takeIf { it.size == 5 } ?: return null
+        return Moment(id, at.toLongOrNull() ?: return null, until.toLongOrNull() ?: return null, home == "1", ahead.toIntOrNull() ?: return null)
     }
 
     private fun write(all: List<Moment>) {
@@ -83,106 +113,91 @@ class Habits(context: Context) {
     }
 
     private companion object {
+        /** Until when an app is in use that still is. */
+        const val OPEN = Long.MAX_VALUE
         val LONG = TimeUnit.DAYS.toMillis(56)
         const val MANY = 2000
+        const val FEW = 20
     }
 }
 
-/** What there is to say for one app, each a sum over its openings of which the older ones count for less. */
-private class Tally {
-    var often = 0f
-    var ever = 0f
-    var lately = 0f
-    /** At this time of the day, on the same kind of day: a workday or the weekend. */
-    var kind = 0f
-    /** At this time of the day, on the same day of the week. */
-    var weekday = 0f
-    /** After the app that was opened last, as long after it as it is now. */
-    var after = 0f
-    var last: Moment? = null
-    /** On how many of the last days like this it was opened around now, the latest counting most. */
-    var due = 0f
-    var seen = Long.MIN_VALUE
+/** What Android has seen, one app after the other. What is none of these [ids], by their packages, only ends the one before. */
+fun UsageEvents.moments(homes: Set<String>, ids: Map<String, String>): List<Moment> = buildList {
+    val event = UsageEvents.Event()
+    var front = ""
+    var since = 0L
+    /** When the home screen came from which it was opened. */
+    var home = 0L
+    while (getNextEvent(event)) {
+        val next = when (event.eventType) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> event.packageName
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.DEVICE_SHUTDOWN -> ""
+            else -> continue
+        }
+        val now = event.timeStamp
+        if (next == front) continue
+        // Some apps only pass on to another.
+        if (front in homes || front == "" || now - since >= 1000) {
+            ids[front]?.let { add(Moment(it, if (home > 0) home else since, now, home > 0)) }
+            home = if (front in homes && next !in homes) since else 0
+        }
+        front = next
+        since = now
+    }
 }
 
 /**
- * How likely each app is to be the next one opened, after the [past], and how [often] each was opened before anybody kept count of when.
+ * How likely each app is to be the next one opened from the home screen, after the [past].
  *
- * Every clue is a guess of its own: the share an app had of the openings that were like now. They are weighed against each other as in a
- * regression (a conditional logit), with weights learnt from a year of 34 people's phones:
- * Shepard, Rahmati, Tossell, Zhong and Kortum, "LiveLab: measuring wireless networks and smartphone users in the field",
- * ACM SIGMETRICS Performance Evaluation Review 38(3), 2010.
- *
- * What is opened at one time of the day and seldom otherwise would never win against what is opened all day. So a habit counts on top of that,
- * until it has been followed. Its weight is not learnt, but chosen so that three mornings in a row are enough for the fourth.
+ * What is opened at one time of the day and seldom otherwise is a habit, and what the [hunch] makes of it depends on the rest. So it counts on top, until it has been followed:
+ * three mornings in a row are enough for the fourth. A habit of workdays is none for the weekend, nor the other way round. How much that counts is not learnt, but chosen.
  */
-fun foresee(past: List<Moment>, now: Moment, often: Map<String, Float>): Map<String, Float> {
-    val all = HashMap<String, Tally>()
-    for (id in often.keys) all[id] = Tally()
-    val sum = Tally()
-    val latest = past.lastOrNull()
-    fun gap(from: Moment, to: Moment) = ln(to.days(from) + MINUTE)
-    past.forEachIndexed { i, it ->
-        val age = now.days(it)
-        val near = bell(it.apart(now) / 45f)
-        val month = half(age / 30)
-        val follows = if (i > 0 && past[i - 1].id == latest!!.id) month * bell(gap(past[i - 1], it) - gap(latest, now)) else 0f
-        for (tally in arrayOf(all.getOrPut(it.id, ::Tally), sum)) {
-            tally.often += half(age / 14)
-            tally.ever += month
-            tally.lately += half(age / 2)
-            if (it.weekend == now.weekend) tally.kind += month * near
-            if (it.weekday == now.weekday) tally.weekday += half(age / 60) * near
-            tally.after += follows
-            tally.last = it
+fun foresee(hunch: Hunch, past: List<Moment>, now: Moment): Map<String, Float> {
+    val due = past.habits(now, now.weekend)
+    val other = past.habits(now, !now.weekend)
+    val last = past.filter(Moment::home).associate { it.id to it.at }
+    return hunch.chances(past, now).mapValues { (id, chance) ->
+        val habit = due[id]
+        when {
+            habit == null -> chance * (1 - (other[id] ?: 0f)).pow(2)
+            now.at - last.getValue(id) < 2 * AROUND * 60_000 -> chance
+            else -> chance + .8f * habit * habit
         }
     }
+}
+
+/** What was opened around this time on the last days of a kind: on how many of them, and how seldom otherwise. All of that is 1. */
+private fun List<Moment>.habits(now: Moment, weekend: Boolean): Map<String, Float> {
+    val ever = HashMap<String, Float>()
+    val here = HashMap<String, Float>()
+    val due = HashMap<String, Float>()
+    val seen = HashSet<Pair<String, Long>>()
+    var day = Long.MIN_VALUE
     var days = 0
     var weight = 1f
-    for (it in past.asReversed()) {
-        if (it.weekend != now.weekend || it.day >= now.day || it.apart(now) > AROUND) continue
-        if (it.day != sum.seen) {
-            sum.seen = it.day
+    var sum = .5f
+    for (it in asReversed()) {
+        if (!it.home) continue
+        val month = half((now.at - it.at) / 86_400_000f / 30)
+        ever.merge(it.id, month, Float::plus)
+        if (it.weekend != weekend) continue
+        here.merge(it.id, month * bell(it.apart(now) / 45f), Float::plus)
+        if (it.day >= now.day || it.apart(now) > AROUND) continue
+        if (it.day != day) {
+            day = it.day
             weight = half(days++ / 3f)
-            sum.due += weight
+            sum += weight
         }
-        val tally = all.getValue(it.id)
-        if (tally.seen == it.day) continue
-        tally.seen = it.day
-        tally.due += weight
+        if (seen.add(it.id to day)) due.merge(it.id, weight, Float::plus)
     }
-
-    // As long as the past is short, what is known from before it stands in for some of it.
-    val before = GUESSED / often.values.sum().coerceAtLeast(1f)
-    val scores = all.mapValues { (id, it) ->
-        val share = (it.often + before * (often[id] ?: 0f) + RARE) / (sum.often + before * often.values.sum() + RARE * all.size)
-        /** How much bigger its share was at times like this. With little to go by, it is taken to be the same. */
-        fun lift(mine: Float, of: Float) = ln((mine + 4 * share) / (of + 4)) - ln(share)
-        .755f * ln(share) + .52f * lift(it.lately, sum.lately) + .2f * lift(it.kind, sum.kind) + .19f * lift(it.weekday, sum.weekday) +
-            .39f * lift(it.after, sum.after) - .1f * ln((it.last?.let(now::days) ?: 56f) + MINUTE)
-    }
-    val most = scores.values.maxOrNull() ?: return emptyMap()
-    val whole = scores.values.sumOf { exp(it - most).toDouble() }.toFloat()
-    return all.mapValues { (id, it) ->
-        val followed = it.last?.let(now::days)?.let { it < 2 * AROUND * MINUTE } != false
-        val habit = if (followed) 0f else it.due / (sum.due + .5f) * it.kind / it.ever
-        exp(scores.getValue(id) - most) / whole + .8f * habit * habit
-    }
+    return due.mapValues { (id, it) -> it / sum * here.getValue(id) / ever.getValue(id) }
 }
 
-/** The same, with the likeliest first. What is in the [dock] stays there unless something else is clearly likelier: in one sitting much more so than after a break. */
-fun suggest(past: List<Moment>, now: Moment, often: Map<String, Float>, dock: Set<String>): List<String> {
-    val stays = if (past.isNotEmpty() && now.days(past.last()) < 10 * MINUTE) 3.3f else 1.35f
-    return foresee(past, now, often).entries.sortedByDescending { (id, it) -> if (id in dock) it * stays else it }.map { it.key }
-}
+/** The likeliest first. What is in the [dock] only goes for something clearly likelier, in one [sitting] more so than after a break, or twice as likely. */
+fun suggest(chances: Map<String, Float>, dock: Set<String>, sitting: Boolean) =
+    chances.entries.sortedByDescending { (id, chance) -> if (id in dock) min(chance + if (sitting) .05f else .02f, 2 * chance + .003f) else chance }.map { it.key }
 
-/** In days. */
-private const val MINUTE = 1 / 1440f
 /** In minutes: how far from now still is around now. */
 private const val AROUND = 40
-/** For how many openings it counts what is only known by its number. */
-private const val GUESSED = 20f
-/** What an app that was never opened counts for. */
-private const val RARE = .02f
-private fun half(lives: Float) = .5f.pow(lives)
-private fun bell(x: Float) = exp(-x * x / 2)
+fun half(lives: Float) = .5f.pow(lives)
+fun bell(x: Float) = exp(-x * x / 2)
