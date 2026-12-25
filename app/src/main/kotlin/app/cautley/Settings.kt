@@ -296,7 +296,7 @@ private fun Switches(choices: Choices, grants: Grants, turns: Turns, palette: Pa
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Double tap to lock", choices.lock, grants.lock, palette, each, DrawScope::padlock) { choices.lock = it }
-    Switch("Show on the hour", choices.hourly, null, palette, each, DrawScope::star) {
+    Switch("Hourly animation", choices.hourly, null, palette, each, DrawScope::star) {
         choices.hourly = it
         if (it) turns.asked++ else turns.stop()
     }

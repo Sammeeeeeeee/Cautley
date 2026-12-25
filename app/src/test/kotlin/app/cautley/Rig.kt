@@ -39,6 +39,7 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.WindowInsets
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -73,6 +74,7 @@ import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.abs
 
 /** A phone with the launcher on it, for a test to tap and to look at. It is instrumented so that its time is the phone's. */
@@ -124,6 +126,7 @@ abstract class Rig {
 
     @get:Rule(order = 0) val phone = object : ExternalResource() {
         override fun before() {
+            unblock()
             TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
             SystemClock.setCurrentTimeMillis(NOON)
             Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
@@ -146,6 +149,8 @@ abstract class Rig {
         override fun after() {
             ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
         }
+        /** The same goes for what comes between two tests, from work still going on in the background. Robolectric has thrown that away, but Compose goes on waiting for it. */
+        private fun unblock() = ReflectionHelpers.getField<Runnable>(AndroidUiDispatcher.Main[ContinuationInterceptor], "dispatchCallback").run()
     }
 
     /** A calendar with two things in it. */

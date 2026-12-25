@@ -451,7 +451,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val behindBars = (if (motion.settingsOpen || asking) colours.page else page).dark
     val above = if (paged) behindBars else colours.high.dark
     val below = if (paged) behindBars else palette.dark
-    LaunchedEffect(above, below) {
+    // Android sets them again whenever the phone turns, or goes dark or light.
+    LaunchedEffect(above, below, LocalConfiguration.current) {
         val window = (view.context as android.app.Activity).window
         androidx.core.view.WindowCompat.getInsetsController(window, view).run {
             isAppearanceLightStatusBars = !above
