@@ -15,6 +15,7 @@
 - The clock no longer shows over the open app list, and shows the right time as soon as you come back
 - Wallpapers and widgets come along to a new phone
 - Hidden apps stay hidden when they change their icon, and stay out of looks you share with "Leave out"
+- The status bar stays readable when your phone switches between light and dark mode
 - A look you add from a file always shows in Looks
 - A look that can't be opened no longer stops Cautley from opening
 - A widget is no longer lost while you set it up
