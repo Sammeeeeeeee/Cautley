@@ -79,6 +79,9 @@ class Looks(private val app: Cautley) {
         private set
     private fun kept() = place.listFiles().orEmpty().filter { it.name.toLongOrNull() != null && it.name !in gone && File(it, NAME).exists() }.sortedBy { it.name.toLong() }.map { Look(it, File(it, NAME).readText()) }
 
+    /** Only the main thread changes them: a page that is being laid out as another does so may never show it. */
+    private suspend fun become(now: () -> List<Look>) = withContext(Dispatchers.Main) { all = now() }
+
     private fun fresh() = generateSequence(all.size + 1) { it + 1 }.map { "Look $it" }.first { new -> all.none { it.name == new } }
 
     /** The one that was put on last, by its number. It may have been changed since. */
@@ -94,7 +97,7 @@ class Looks(private val app: Cautley) {
         val folder = generateSequence(System.currentTimeMillis()) { it + 1 }.map { File(place, "$it") }.first { !it.exists() }
         val name = if (forNow) BEFORE else fresh()
         if (!write(folder, image, name, forNow)) return@withContext false
-        all += Look(folder, name)
+        become { all + Look(folder, name) }
         if (!forNow) wears(folder.name)
         publish()
         true
@@ -110,7 +113,7 @@ class Looks(private val app: Cautley) {
             return@withContext false
         }
         old.deleteRecursively()
-        all = all.map { if (it.id == look.id) Look(it.folder, it.name) else it }
+        become { all.map { if (it.id == look.id) Look(it.folder, it.name) else it } }
         wears(look.id)
         true
     } }
@@ -238,7 +241,8 @@ class Looks(private val app: Cautley) {
                     look.renameTo(it)
                 }
             }
-            all = kept().map { look -> all.find { it.id == look.id && it.id !in new } ?: look }
+            val kept = kept()
+            become { kept.map { look -> all.find { it.id == look.id && it.id !in new } ?: look } }
             publish()
         } finally { folder.deleteRecursively() }
     } }

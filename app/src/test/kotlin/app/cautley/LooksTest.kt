@@ -14,7 +14,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -126,7 +125,7 @@ class LooksTest : Rig() {
         hang(Wall.Fuji)
         looks()
         look()
-        repeat(12) { runBlocking { app.cautley.looks.save(null) } }
+        repeat(12) { done { app.cautley.looks.save(null) } }
         settle()
         shot("many looks")
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Save this look"))
