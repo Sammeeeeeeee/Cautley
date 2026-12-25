@@ -44,13 +44,14 @@ jobs:
           gh release download -p '*.apk' -O last.apk
           base64 -di <<< "$KEYSTORE" > cautley.jks
           printf 'file=cautley.jks\nalias=cautley\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
-          ./gradlew assembleRelease --console=plain -q
+          ./gradlew :app:assembleRelease :tester:assembleDebug --console=plain -q
           mv app/build/outputs/apk/release/app-release.apk new.apk
+          mv tester/build/outputs/apk/debug/tester-debug.apk tester.apk
 
       - name: Start
         run: |
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
-          .github/start.sh last.apk new.apk
+          .github/start.sh last.apk new.apk tester.apk
 
       - name: Cost
         if: github.event_name == 'workflow_dispatch'

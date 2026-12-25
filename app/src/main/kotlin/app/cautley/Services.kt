@@ -63,7 +63,7 @@ class Notices : NotificationListenerService() {
     }
 
     private fun note(it: StatusBarNotification) {
-        val live = if (cautley.choices.live) Live.of(it) else null
+        val live = if (cautley.choices.live) Live.of(it, this) else null
         if (live == null) going -= it.key else going[it.key] = live
         val rank = Ranking()
         val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)

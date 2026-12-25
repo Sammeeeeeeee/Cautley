@@ -94,7 +94,7 @@ class LampTest : Hourly() {
     }
 
     @Test
-    fun `whoever switches it on by day sees one evening go by`() {
+    fun `whoever switches it on by day sees one sunset go by, and no night`() {
         begins(Wall.Horse)
         says(13, 0)
         rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
@@ -106,7 +106,7 @@ class LampTest : Hourly() {
         rule.onNode(hasText("Dynamic Lighting")).performClick()
         assertTrue(choices.sun)
         val seen = List(60) { Thread.sleep(20); pass(160); bright(seen(), sky) }
-        assertTrue("$day, ${seen.min()}", seen.min() < day * .4)
+        assertTrue("$day, ${seen.min()}", seen.min() in day * .5..day * .9)
         assertEquals(day, seen.last(), day * .05)
     }
 

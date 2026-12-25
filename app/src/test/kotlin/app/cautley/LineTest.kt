@@ -5,12 +5,17 @@ import android.app.PendingIntent
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Resources
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import android.widget.RemoteViews
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
@@ -22,9 +27,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowContentResolver
 
 /** What stands in the line with the clock: tasks from other apps, and what is going on right now. */
@@ -177,6 +185,59 @@ class LineTest : Rig() {
         settle()
         rule.onNode(hasText("Washing", true)).assertDoesNotExist()
         ears.onListenerDisconnected()
+    }
+
+    /** As Samsung's clock sends it: Android does not mark it, and the time is in a view of its own. */
+    private fun timer(does: String) = Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle("Timer").setOngoing(true)
+        .addAction(Notification.Action.Builder(null, "Cancel", null).build()).addAction(Notification.Action.Builder(null, does, null).build())
+        .addExtras(Bundle().apply {
+            putInt("android.ongoingActivityNoti.style", 1)
+            fun own(name: String, kind: String) = Resources.getSystem().getIdentifier(name, kind, "android")
+            putParcelable("android.ongoingActivityNoti.chronometerRemoteView", RemoteViews(app.packageName, own("notification_template_part_chronometer", "layout")).apply {
+                setChronometer(own("chronometer", "id"), SystemClock.elapsedRealtime() + 272_900, null, true)
+                setChronometerCountDown(own("chronometer", "id"), true)
+            })
+        }).build()
+
+    @Test
+    fun `the timer of a Samsung phone counts down`() {
+        val ears = Robolectric.buildService(Notices::class.java).create().get()
+        val group = timer("Pause").apply { flags = flags or Notification.FLAG_GROUP_SUMMARY }
+        shadowOf(ears).run {
+            addActiveNotification(from("app.clock", 1, group))
+            addActiveNotification(from("app.clock", 2, timer("Pause")))
+        }
+        start()
+        ears.onListenerConnected()
+        comes("Timer")
+        shot("timer")
+        assertEquals(1, Notices.lives.size)
+        fun left() = rule.onNode(hasText("Timer", true)).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        val first = left()
+        assertTrue(first, first.matches(Regex("04:3[0-2]  Timer")))
+        rule.waitUntil(5_000) { settle(); left() != first }
+        assertTrue(left(), left().matches(Regex("04:[23][0-9]  Timer")))
+        // While it stands still, nobody knows for how long.
+        ears.onNotificationPosted(from("app.clock", 2, timer("Resume")))
+        settle()
+        assertEquals("Timer", left())
+        ears.onListenerDisconnected()
+    }
+
+    @Test
+    fun `what counts is said by the second, and what Samsung holds back is shown`() {
+        fun counts(down: Boolean, at: Long) = Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle("Egg").setOngoing(true)
+            .setUsesChronometer(true).setChronometerCountDown(down).setWhen(Visit().now + at).build()
+        fun live(what: Notification) = Live.of(from("app.clock", 1, what), app)
+        val asked = counts(true, 60_000).apply { extras.putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) }
+        assertNull(live(asked))
+        ShadowBuild.setManufacturer("samsung")
+        assertEquals("Egg", live(asked)?.title)
+        assertNull(live(counts(true, 60_000)))
+        fun said(down: Boolean, by: Long) = Count(Visit().now + by, down).said()
+        assertEquals("01:05", said(true, 65_900))
+        assertEquals("1:01:05", said(false, -3_665_900))
+        assertNull(said(true, -1_000))
     }
 
     @Test

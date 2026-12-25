@@ -54,7 +54,7 @@ jobs:
 
       - name: Build
         if: steps.version.outputs.new
-        run: ./gradlew testDebugUnitTest assembleRelease --console=plain
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
 
       - name: Release
         if: steps.version.outputs.new

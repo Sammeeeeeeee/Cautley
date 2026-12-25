@@ -83,14 +83,14 @@ fun light(now: Long, choices: Choices, see: Boolean, stage: Stage): State<Light>
     val high = remember(now, choices.sun, choices.somewhere) { if (choices.sun) sky.at(now).let { (up, through) -> high(up, through) } else 1f }
     val on = shown(choices.sun && see && !Thrift.on)
     val falls = remember { Animatable(0f) }
-    // By day there is nothing to see of it. So whoever switches it on sees one evening go by.
+    // By day there is nothing to see of it. So whoever switches it on sees one sunset go by.
     LaunchedEffect(stage.evenings) {
-        if (stage.evenings == 0 || high < -.3f || withTimeoutOrNull(10_000) { snapshotFlow { on.value }.first { it > 0 } } == null) return@LaunchedEffect
+        if (stage.evenings == 0 || high <= 0 || withTimeoutOrNull(10_000) { snapshotFlow { on.value }.first { it > 0 } } == null) return@LaunchedEffect
         falls.animateTo(1f, tween(1400))
         delay(2600)
         falls.animateTo(0f, tween(1400))
     }
-    return remember(high) { derivedStateOf { if (on.value == 0f) Light() else light(lerp(high, min(high, -.5f), falls.value)).by(on.value) } }
+    return remember(high) { derivedStateOf { if (on.value == 0f) Light() else light(lerp(high, min(high, 0f), falls.value)).by(on.value) } }
 }
 
 /** How something of this colour [shines] on others: with all of its colour, or that of a bulb if it has none. And how it [looks] itself. */
