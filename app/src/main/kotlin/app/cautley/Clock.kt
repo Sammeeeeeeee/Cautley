@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -43,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -77,8 +79,14 @@ val Stage.clock: Rect
 /** Anything that stands on the clock goes wherever its top line goes. */
 fun Stage.withClock(layer: GraphicsLayerScope) = with(layer) {
     translationX = -motion.lateOut(0f) * motion.side * this@withClock.size.width * 1.15f
-    translationY = arriving(false) - motion.clockOpen() * travel * 1.18f
+    translationY = arriving(false) - up(true)
 }
+
+/** How far up the list sends the clock: until nothing of it is left, no shadow and no ray of the sun. The top line goes a little further. */
+private fun Stage.up(top: Boolean) = motion.clockOpen() * (max(travel * 1.15f, dockY + 24 * dp + rest().box.bottom.coerceAtLeast(0f)) + if (top) .03f * travel else 0f)
+
+/** Whether the clock is where it belongs, and not out of the way of something else. */
+private val Motion.telling get() = arrived > .5f && clockOpen() < .5f && lateOut(0f) < .5f
 
 /** The digits come up from behind the dock whenever the home screen does, the lower ones first. */
 private fun Stage.arriving(lower: Boolean) = (1 - motion.arrived) * (if (lower) 34 else 74) * dp
@@ -125,8 +133,8 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val figures = remember { List(8) { Figure() } }
     val hands = remember { Hands(now) }
     val last = remember { longArrayOf(now) }
-    // To save the battery, a new minute is simply there.
-    val lately = now - last[0] in 0..if (Thrift.on) 0 else 61_000
+    // To save the battery, a new minute is simply there. So is one that came while nobody could see the clock.
+    val lately = now - last[0] in 0..(if (Thrift.on) 0 else 61_000) && Snapshot.withoutReadObservation { motion.telling }
     LaunchedEffect(now) { last[0] = now }
     LaunchedEffect(now) { hands.turn(now, lately) }
     LaunchedEffect(form) { if (form.places.isNotEmpty()) settling.become(form.rest, lately) }
@@ -178,7 +186,7 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
         val part = if (seconds == Seconds.None) 0f else beat.part
         val letters = if (seconds == Seconds.Weight) Cut.of(context, wish.cut.type, wish.cut.type.at((part * WEIGHTS).roundToInt())) else wish.cut
         val rest = stage.rest()
-        val moved = stage.arriving(false) - motion.clockOpen() * stage.travel * 1.15f
+        val moved = stage.arriving(false) - stage.up(false)
         val aside = -motion.lateOut(0f) * motion.side * size.width * 1.15f
         val level = stage.spot(Offset(0f, lerp(min(rest.box.bottom, -30 * dp), rest.box.top, part))).y + moved
 
@@ -382,10 +390,11 @@ private class Figure {
         val motion = stage.motion
         val small = stage.shrunk
         val foot = Offset(stage.size.width / 2, stage.foot)
-        val stand = foot.y + at.at.y
+        val stand = foot.y + at.at.y * small
         val late = if (at.lower) 0f else 1f
-        val y = at.at.y + depth.value * depth(stand, at.size, stage.size.height) -
-            motion.clockOpen() * stage.travel * (1.15f + .03f * late) + stage.arriving(at.lower)
+        // Off the top already, it must not sink back into view.
+        val sunk = depth.value * (1 - motion.clockOpen().coerceIn(0f, 1f)) * depth(stand, at.size * small, stage.size.height) / small
+        val y = at.at.y + sunk - stage.up(!at.lower) + stage.arriving(at.lower)
         val x = at.at.x - motion.lateOut(.04f * (1 - late)) * motion.side * stage.size.width * 1.15f
         // Words that keep changing stay where they begin.
         val from = if (at.says == SPELT) cut[says].wide / 2 * at.size else 0f

@@ -18,7 +18,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.core.graphics.createBitmap
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -141,7 +140,7 @@ class BehindTest : Rig() {
         }
         val photo = File(app.cacheDir, "box.png")
         photo.outputStream().use { box(Color.BLUE, Color.LTGRAY).compress(Bitmap.CompressFormat.PNG, 100, it) }
-        runBlocking { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
+        done { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
         choices.face = Face.Stacked
         /** How many pixels of each figure change with the colour of the clock. */
         fun seen(): List<Int> {
@@ -198,17 +197,17 @@ class BehindTest : Rig() {
         choices.behind = true
         val photo = File(app.cacheDir, "photo.jpg")
         photo.outputStream().use { Wall.Dune.paint(app, false, 1080, 2340).compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        runBlocking { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
+        done { pictures.choose(Uri.fromFile(photo), false, 1080, 2340) }
         wait { pictures.day!!.near != null }
         val near = pictures.day!!.near!!
         val look = File(app.cacheDir, "look").apply { mkdirs() }
-        runBlocking { pictures.save(look) }
+        done { pictures.save(look) }
         for (old in listOf(null, "", "0.1 0.2 0.8 0.9\nPNG")) {
             if (old != null) File(look, "day.near").writeText(old)
             hang(Wall.Horse)
             wait { pictures.day!!.near != null }
             assertFalse(near.sameAs(pictures.day!!.near!!))
-            runBlocking { pictures.wear(look) }
+            done { pictures.wear(look) }
             wait { pictures.day!!.near != null }
             // Not the horse.
             assertTrue(near.sameAs(pictures.day!!.near!!))

@@ -20,7 +20,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -115,7 +114,7 @@ class MuzeiTest : Rig() {
         muzei()
         restart()
         hang(Wall.Dune)
-        runBlocking { pictures.share(false) }
+        done { pictures.share(false) }
         edit()
         tap("Wallpaper")
         shot("offer")
@@ -140,7 +139,7 @@ class MuzeiTest : Rig() {
         sees(COLOURS[2])
 
         // It stays the phone's wallpaper, or nothing new would come.
-        runBlocking { pictures.share(false) }
+        done { pictures.share(false) }
         assertTrue(live)
     }
 
@@ -164,7 +163,7 @@ class MuzeiTest : Rig() {
         // What dark mode has to itself is another matter.
         assertEquals(Wall.Moon, pictures.wall(true))
         hang(Wall.Moon)
-        runBlocking { pictures.share(false) }
+        done { pictures.share(false) }
         assertFalse(live)
         come()
         assertEquals(Wall.Moon, pictures.wall(false))
@@ -177,17 +176,17 @@ class MuzeiTest : Rig() {
         restart()
         sees(COLOURS[1])
         val folder = File(app.cacheDir, "look").apply { mkdirs() }
-        runBlocking { pictures.save(folder) }
+        done { pictures.save(folder) }
         hang(Wall.Dune)
         work = 2
-        runBlocking { pictures.wear(folder) }
+        done { pictures.wear(folder) }
         assertNull(pictures.day)
         come()
         sees(COLOURS[2])
 
         live = false
         number++
-        runBlocking { pictures.wear(folder) }
+        done { pictures.wear(folder) }
         assertNotNull(pictures.day)
         assertNull(pictures.wall(false))
     }
