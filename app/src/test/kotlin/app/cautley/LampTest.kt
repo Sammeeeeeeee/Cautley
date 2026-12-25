@@ -103,7 +103,7 @@ class LampTest : Hourly() {
         val sky = (130..150).flatMap { y -> (40..90).map { y * 360 + it } }
         val day = bright(seen(), sky)
         rule.mainClock.autoAdvance = false
-        rule.onNode(hasText("Follow the sun")).performClick()
+        rule.onNode(hasText("Dynamic Lighting")).performClick()
         assertTrue(choices.sun)
         val seen = List(60) { Thread.sleep(20); pass(160); bright(seen(), sky) }
         assertTrue("$day, ${seen.min()}", seen.min() < day * .4)

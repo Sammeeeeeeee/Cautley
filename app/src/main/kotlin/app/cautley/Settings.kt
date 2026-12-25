@@ -266,7 +266,7 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
             if (!context.go(context.own(Settings.ACTION_USAGE_ACCESS_SETTINGS))) context.go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         },
         Grant("Notifications", music.allowed, guarded = true, context::askForNotices),
-        Grant("Calendar events", mayRead) {
+        Grant("Calendar", mayRead) {
             if (mayRead) context.details() else calendar.launch(Manifest.permission.READ_CALENDAR)
         },
         if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
@@ -297,20 +297,20 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     val scope = rememberCoroutineScope()
     val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
-    Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
+    Switch("Calendar", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
-    Switch("Next alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
+    Switch("Alarm", choices.alarm, null, palette, each, DrawScope::alarm) { choices.alarm = it }
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
-    Switch("Follow the sun", choices.sun, null, palette, each, DrawScope::sunset) {
+    Switch("Dynamic Lighting", choices.sun, null, palette, each, DrawScope::sunset) {
         choices.sun = it
         if (it) {
             stage.evenings++
             needsPhoto()
         }
     }
-    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) {
+    if (tilts) Switch("Depth Tilt", choices.tilt, null, palette, each, DrawScope::layers) {
         choices.tilt = it
         if (it) needsPhoto()
     }
