@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
         widgets.start()
         music.start()
         visit.arrivals++
+        apps.arrive()
         cautley.seen = ::load
         load()
         if (!Notices.bound && music.allowed) lifecycleScope.launch { Notices.wake(applicationContext) }

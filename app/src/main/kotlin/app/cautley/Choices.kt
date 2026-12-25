@@ -36,6 +36,8 @@ class Choices(context: Context) {
     var counts by flag("counts")
     var lock by flag("lock")
     var blinds by flag("blinds", false)
+    /** Whether the dock has the apps that are likeliest to be opened next. */
+    var suggests by flag("suggests", false)
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)

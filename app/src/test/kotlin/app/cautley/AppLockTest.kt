@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.graphics.Rect
 import android.os.Build
 import android.os.Process
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +34,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 
 /** Locking is up to Android: Cautley only asks for it, and only where Android can. */
 @Config(sdk = [37], shadows = [AppLockTest.Phone::class])
@@ -97,6 +100,20 @@ class AppLockTest : Rig() {
         shot("unlock")
         press("Unlock")
         assertEquals("app.browser" to false, asked())
+    }
+
+    @Test
+    fun `what is locked is neither written down nor suggested`() {
+        can(lock = true, locked = true)
+        start()
+        val apps = own<Apps>("apps")
+        assertTrue(apps.dock.any { it.name == "Browser" })
+        done { apps.suggest(true) }
+        for (name in listOf("Browser", "Phone")) rule.runOnUiThread { apps.open(apps.all.first { it.name == name }, Rect(), null) }
+        val file = File(app.filesDir, "habits")
+        rule.waitUntil(20_000) { "app.phone" in file.readText() }
+        assertFalse("app.browser" in file.readText())
+        assertFalse(apps.dock.any { it.name == "Browser" })
     }
 
     @Test

@@ -438,6 +438,15 @@ fun DrawScope.star(colour: Color, t: Float) = rotate(72 * t) {
     drawPath(shape, colour, style = Stroke(pen, join = StrokeJoin.Round))
 }
 
+/** A dock, into which an app drops. */
+fun DrawScope.docked(colour: Color, t: Float) {
+    val r = 8.8f * density
+    val half = r * .52f
+    val at = center + Offset(0f, r * .4f)
+    drawRoundRect(colour, at - Offset(r, half), Size(2 * r, 2 * half), CornerRadius(half), Stroke(pen))
+    for (i in -1..1) drawCircle(colour, r * .17f, at + Offset(i * r * .52f, if (i == 1) (t - 1) * r * 1.3f else 0f))
+}
+
 /** A lock, which shuts. */
 fun DrawScope.padlock(colour: Color, t: Float) {
     val r = 8 * density

@@ -542,11 +542,11 @@ class LookFileTest : Rig() {
         assertEquals("nothing was blurred then", .5f to 0, choices.hides to choices.blur)
         assertEquals("they stay there", listOf(look.folder), Looks(app.cautley).all.map(Look::folder))
 
-        // The cloud has no room for them. From phone to phone there are no rules, which leaves nothing out.
+        // The cloud has no room for them, and no business with what was opened when. From phone to phone there are no rules, which leaves nothing out.
         val rules = app.resources.getXml(R.xml.copies)
         val said = generateSequence { rules.next().takeIf { it != XmlPullParser.END_DOCUMENT } }.filter { it == XmlPullParser.START_TAG }
             .map { listOfNotNull(rules.name, rules.getAttributeValue(null, "domain"), rules.getAttributeValue(null, "path")) }.toList()
-        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks")), said)
+        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks"), listOf("exclude", "file", "habits")), said)
     }
 
     @Test
