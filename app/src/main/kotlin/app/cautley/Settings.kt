@@ -139,7 +139,7 @@ fun Settings(
                 },
                 Part("Icons") { path += Room.Icons },
             )
-            Switches(apps, choices, grants, tell, palette, Modifier.rising(stage, 1))
+            Switches(apps, choices, grants, tell, stage, palette, Modifier.rising(stage, 1)) { if (pictures.of(night)?.sharp == null) tell(Note(Depth.NO_PHOTO)) }
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
@@ -290,10 +290,12 @@ fun columns() = if (LocalDensity.current.fontScale < 1.3f) 2 else 1
 /** Everything that is simply there or not. The model above shows what it does. What this phone has no use for is left out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) -> Unit, palette: Palette, modifier: Modifier) = FlowRow(
+private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) -> Unit, stage: Stage, palette: Palette, modifier: Modifier, needsPhoto: () -> Unit) = FlowRow(
     modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns(),
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val tilts = remember { Tilt.sensor(context) != null }
     val each = Modifier.weight(1f)
     Switch("Calendar events", choices.events, grants.calendar, palette, each, DrawScope::diary) { choices.events = it }
     if (grants.tasks != null) Switch("Tasks", choices.tasks, grants.tasks, palette, each, DrawScope::ticked) { choices.tasks = it }
@@ -301,6 +303,17 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
     if (Live.there) Switch("Live updates", choices.live, grants.notices, palette, each, DrawScope::underway) { choices.live = it }
     Switch("Notification badges", choices.counts, grants.notices, palette, each, DrawScope::bubble) { choices.counts = it }
     Switch("Weather", choices.weather, null, palette, each, DrawScope::sleet) { choices.weather = it }
+    Switch("Follow the sun", choices.sun, null, palette, each, DrawScope::sunset) {
+        choices.sun = it
+        if (it) {
+            stage.evenings++
+            needsPhoto()
+        }
+    }
+    if (tilts) Switch("Tilt for depth", choices.tilt, null, palette, each, DrawScope::layers) {
+        choices.tilt = it
+        if (it) needsPhoto()
+    }
     Switch("Intelligent dock", choices.suggests, null, palette, each, DrawScope::docked) {
         // Even if the page is left meanwhile.
         scope.launch(NonCancellable) { apps.suggest(it) }

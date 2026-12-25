@@ -96,12 +96,32 @@ class Finder(private val context: Context) {
     }
 }
 
+/** Which way everything in a photo leans, by how [near] it is: how fast it comes nearer to the right, as red, and downwards, as green. */
+fun leaning(near: Bitmap): Bitmap {
+    val wide = 160
+    val tall = (160f * near.height / near.width).roundToInt()
+    val pixels = IntArray(wide * tall).also { near.readable().scale(wide, tall).getPixels(it, 0, wide, 0, 0, wide, tall) }
+    val even = sheet(1, wide, tall) { _, x, y -> (pixels[y * wide + x] and 255) / 255f }.around(4).around(4)
+    fun part(it: Float) = (it * 255).roundToInt().coerceIn(0, 255)
+    return picture(wide, tall) { x, y ->
+        val right = (even.at(x + 1, y) - even.at(x - 1, y)) / 2 * wide / STEEP
+        val down = (even.at(x, y + 1) - even.at(x, y - 1)) / 2 * wide / STEEP
+        (255 shl 24) or (part(.5f + right) shl 16) or (part(.5f + down) shl 8)
+    }
+}
+
 private inline fun picture(wide: Int, tall: Int, of: (x: Int, y: Int) -> Int) =
     createBitmap(wide, tall).apply { setPixels(IntArray(wide * tall) { of(it % wide, it / wide) }, 0, wide, 0, 0, wide, tall) }
 
+/** How near everything is, but what is near reaches a little beyond its edge, so that all of the edge moves with it. */
+fun Bitmap.relief(): Bitmap {
+    val all = copy(Bitmap.Config.ARGB_8888, false).sheet(width, height).most((min(width, height) * .022f).roundToInt(), ::max).around(1)
+    return picture(width, height) { x, y -> (all[0, x, y] * 255).roundToInt() * 0x010101 or (255 shl 24) }
+}
+
 /** Where a [photo] is when it covers this much. */
-fun Size.under(photo: Bitmap): RectF {
-    val by = max(width / photo.width, height / photo.height)
+fun Size.under(photo: Bitmap, zoom: Float = 1f): RectF {
+    val by = max(width / photo.width, height / photo.height) * zoom
     val left = (width - photo.width * by) / 2
     val top = (height - photo.height * by) / 2
     return RectF(left, top, width - left, height - top)

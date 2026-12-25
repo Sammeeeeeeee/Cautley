@@ -84,11 +84,11 @@ class Colours(val home: Palette, val high: Palette, val list: Palette, val page:
 
 /** The wallpaper picks the hue, unless the person does; lightness and strength are ours, so it never goes muddy. */
 @Composable
-fun colours(picture: Picture?, choices: Choices): Colours {
+fun colours(picture: Picture?, choices: Choices, dusk: Boolean = false): Colours {
     val night = isSystemInDarkTheme()
     val context = LocalContext.current
     // The phone's own colours change with its settings.
-    return remember(picture, night, choices.tint, choices.fill, choices.hue, choices.face, LocalConfiguration.current) { choices.colours(context, picture, night, choices.tint) }
+    return remember(picture, night, choices.tint, choices.fill, choices.hue, choices.face, dusk, LocalConfiguration.current) { choices.colours(context, picture, night, choices.tint, dusk) }
 }
 
 /** Whether the wallpaper is only seen through the clock. */
@@ -97,8 +97,8 @@ fun Choices.window(picture: Picture?) = fill == Fill.Window && picture?.sharp !=
 /** Whether it makes way for plain ground. */
 fun Choices.bare(picture: Picture?) = tint == Tint.Block || window(picture)
 
-/** What everything would look like with this [tint]. */
-fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: Tint): Colours {
+/** What everything would look like with this [tint]. At [dusk] any photo is dark. */
+fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: Tint, dusk: Boolean = false): Colours {
     val first = picture?.accent ?: Color(context.getColor(android.R.color.system_accent1_500))
     val second = picture?.second ?: second(first, listOf(Color(context.getColor(android.R.color.system_accent3_500))), night, photo = false)
     val base = when (tint) {
@@ -125,7 +125,7 @@ fun Choices.colours(context: Context, picture: Picture?, night: Boolean, tint: T
         }
         return of(base).copy(inks = inks.map { of(it).ink }).working()
     }
-    return Colours(on(picture?.dark ?: night), on(picture?.high ?: night), palette(base, night || picture?.dark == true && !bare(picture)).working(), palette(base, night).working())
+    return Colours(on(dusk || picture?.dark ?: night), on(dusk || picture?.high ?: night), palette(base, night || (dusk || picture?.dark == true) && !bare(picture)).working(), palette(base, night).working())
 }
 
 private val FOUR = listOf(263f, 330f, 20f, 200f).map { oklch(.6f, .15f, it) }

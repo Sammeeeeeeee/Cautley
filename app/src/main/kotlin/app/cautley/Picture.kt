@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -71,6 +72,10 @@ class Picture(
         private set
     private var last by mutableStateOf<Front?>(null)
     private val come = Animatable(1f)
+    val bent by lazy { Bent() }
+
+    /** How near the clock is, from 0 to 1. With nothing in front of it, or as long as that is not [out], it is nearer than anything. */
+    fun stands(out: Float) = lerp(1f, fronts().fold(0f) { all, (front, much) -> max(all, front.than * much) }.let { if (it == 0f) 1f else it / 255 }, out)
 
     /** Puts something else in front of the clock. */
     suspend fun show(next: Front) {
@@ -494,14 +499,14 @@ fun change(picture: Picture?): Change {
 
 /** Behind everything: the wallpaper or, as far as it is [bare], the [ground]. It goes quiet behind a list, in the light or the dark of the [page]. */
 @Composable
-fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette, out: () -> Float) = Drawing(Modifier.fillMaxSize()) {
+fun Backdrop(picture: Picture?, change: Change, ground: () -> Palette, bare: () -> Float, stage: Stage, page: Palette, out: () -> Float, light: () -> Light) = Drawing(Modifier.fillMaxSize()) {
     val come = change.come.value
-    if (come < 1) change.before?.picture?.sharp?.let { scene(it, stage, 1f) }
-    behind(picture, bare(), stage, page, come, out())
+    if (come < 1) change.before?.picture?.run { sharp?.let { scene(this, it, stage, 1f, out()) } }
+    behind(picture, bare(), stage, page, come, out(), light().far)
     if (bare() > 0) drawRect(ground().ground, alpha = bare() * (1 - stage.quiet))
 }
 
-private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float, out: Float) {
+private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page: Palette, come: Float, out: Float, tone: Color) {
     val quiet = stage.quiet
     if (bare == 1f) return drawRect(page.ground)
     val sharp = picture?.sharp
@@ -510,12 +515,11 @@ private fun DrawScope.behind(picture: Picture?, bare: Float, stage: Stage, page:
         if (picture != null) drawRect(if (picture.dark) Color.Black else Color.White, alpha = picture.veil)
         return drawRect(page.ground, alpha = (if (page.dark && picture != null) picture.shade else .92f) * quiet)
     }
-    if (quiet < 1) scene(sharp, stage, come)
-    if (quiet < 1 && out > 0) for ((far, much) in picture.fars()) scene(far, stage, come * out * much)
-    if (quiet > 0) translate(0f, -stage.lift) {
-        cover(soft, size, stage.zoom, quiet)
-        drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet)
-    }
+    if (quiet < 1) scene(picture, sharp, stage, come, out)
+    if (quiet < 1 && out > 0) for ((far, much) in picture.fars()) scene(picture, far, stage, come * out * much, out)
+    if (quiet > 0) translate(0f, -stage.lift) { cover(soft, size, stage.zoom, quiet) }
+    if (tone != Color.White) drawRect(tone, blendMode = BlendMode.Modulate)
+    if (quiet > 0) translate(0f, -stage.lift) { drawRect(page.ground, alpha = (if (page.dark) picture.shade else if (picture.dark) .86f else .55f) * quiet) }
 }
 
 /** The veil high up on [picture], for the smallest clock. */
@@ -525,8 +529,9 @@ fun DrawScope.haze(picture: Picture, alpha: Float) {
 }
 
 /** While the clock is being changed the whole scene stands higher. Its reflection fills the gap. */
-private fun DrawScope.scene(image: ImageBitmap, stage: Stage, alpha: Float) {
+private fun DrawScope.scene(picture: Picture, image: ImageBitmap, stage: Stage, alpha: Float, out: Float) {
     val up = stage.lift
+    if (up == 0f && picture.bent.draw(this, image, size.under(image.asAndroidBitmap(), stage.zoom), stage, picture.stands(out), alpha)) return
     translate(0f, -up) { cover(image, size, stage.zoom, alpha) }
     if (up > 0) clipRect(top = size.height - up) {
         withTransform({
