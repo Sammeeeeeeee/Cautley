@@ -53,6 +53,9 @@ class Choices(context: Context) {
         .by("blur") { it.toIntOrNull()?.takeIf { it in 0..BLURS } }
     var seconds by pick("seconds", Seconds.entries)
     var day by pick("day", Day.entries)
+    /** Whether the digits do something when an hour begins, and which hour was the last that began. */
+    var hourly by flag("hourly")
+    var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
     /** Where to take what is typed, when it is no app. */
     var elsewhere by text("elsewhere", { it.split('\n').filter(String::isNotEmpty) }, "$USUAL\n$CLAUDE") { it.joinToString("\n") }
