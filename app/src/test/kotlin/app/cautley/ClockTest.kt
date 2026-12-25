@@ -113,12 +113,12 @@ class ClockTest : Rig() {
             says(10, 30)
             pass(48)
             home()
-            return List(60) { pass(16); pixels() }
+            return List(62) { pass(16); pixels() }
         }
         /** One may set off a frame or two after the other. */
         fun same(away: () -> Unit, home: () -> Unit) {
             val (usual, new) = listOf(0, -1).map { film(it, away, home) }
-            new.forEachIndexed { i, one -> assertTrue("${i * 16} ms", usual.subList(maxOf(0, i - 2), minOf(60, i + 3)).any { differ(it, one) < 100 }) }
+            for (i in 0 until 60) assertTrue("${i * 16} ms", usual.subList(maxOf(0, i - 2), i + 3).any { differ(it, new[i]) < 100 })
         }
         same({ list(); pass(2000) }, ::back)
         val app = rule.activityRule.scenario
