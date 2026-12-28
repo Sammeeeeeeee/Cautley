@@ -1,7 +1,7 @@
 **New**
 - **Earlier wallpapers:** the wallpaper picker has the ones that were up before, to put up again
 - **Muzei:** the wallpaper picker shows where to get it, for new art every day
-- **Suggested actions:** what you are likely to do next stands above the search bar, such as a chat to answer, the way home or a call to join. What is all but certain stands above the dock for a while: whoever you nearly always answer, a call that begins, or a code to copy. Switch it on in Settings
+- **Intelligent actions:** what you are likely to do next stands above the search bar, such as a chat to answer, the way home or a call to join. What is all but certain stands above the dock for a while: whoever you nearly always answer, a call that begins, or a code to copy. Switch it on in Settings
 
 **Changed**
 - **Intelligent dock:** it is right more often, goes on learning at night while the phone charges, and in the app list its four are followed by what just missed them

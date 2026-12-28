@@ -1,5 +1,11 @@
 package app.cautley
 
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsNotDisplayed
 import android.content.ClipboardManager
 import android.content.ClipDescription
@@ -269,6 +275,25 @@ class ErrandsTest : Rig() {
         ears.onNotificationRemoved(says("Kim"), null, NotificationListenerService.REASON_CANCEL)
         back(NOON + 120_000)
         assertFalse(file.readLines().any { it.startsWith("did") && "Kim" in it })
+    }
+
+    @Test
+    fun `it is switched on and off in the settings`() {
+        before("Robin", List(12) { true })
+        begin(says("Robin"))
+        rule.mainClock.advanceTimeBy(1500)
+        settle()
+        find("Robin, Messages").assertIsDisplayed()
+        rule.onRoot().performTouchInput { longClick(Offset(centerX, height * .15f)) }
+        settle()
+        val switch = rule.onNode(hasText("Intelligent actions") and isToggleable())
+        switch.performScrollTo().assertIsOn()
+        shot("intelligent-actions")
+        switch.performClick()
+        rest()
+        switch.assertIsOff()
+        assertEquals(emptyList<String>(), names())
+        assertFalse(apps.certain(NOON).any())
     }
 
     @Test
