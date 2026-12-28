@@ -131,6 +131,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     var sure by mutableStateOf(false)
     var usageAllowed by mutableStateOf(true)
         private set
+    /** Muzei, if it is on the phone. */
+    val muzei get() = (all + hidden).find { it.packageName == Muzei.APP && !it.work }
     /** The last one to be opened, until the home screen is back. */
     var latest: App? = null
 

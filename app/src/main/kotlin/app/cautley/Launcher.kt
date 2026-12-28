@@ -716,8 +716,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 closed = { dismissed = music.playing },
             )
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
-            val muzei = (apps.all + apps.hidden).find { it.packageName == Muzei.APP && !it.work }
-            if (changing && hanging != null) Walls(hanging == true, pictures, muzei, fitting, stage, palette, night, ::tell) { hanging = null }
+            if (changing && hanging != null) Walls(hanging == true, pictures, apps.muzei, fitting, stage, palette, night, ::tell) { hanging = null }
             else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
