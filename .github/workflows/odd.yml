@@ -1,0 +1,60 @@
+name: Odd
+
+on:
+  push:
+    branches: [claude/friendly-gates-vkoyvb]
+    paths: [.github/odd.py, .github/workflows/odd.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  odd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [race, flows, odd]
+    env:
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-36;google_apis;x86_64"
+          yes 2> /dev/null | $tools/sdkmanager --licenses > /dev/null || true
+          $tools/sdkmanager emulator platform-tools "$image" > /dev/null
+          echo no | $tools/avdmanager create avd -n phone -k "$image" -d pixel_7
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.txt 2>&1 &
+          sleep 8
+          pgrep -f 'avd phone' > /dev/null || { cat emulator.txt; exit 1; }
+      - name: App
+        run: |
+          pip install --quiet --break-system-packages pillow
+          keytool -genkeypair -keystore odd.jks -storepass oddoddodd -keypass oddoddodd -alias odd -keyalg RSA -validity 2 -dname CN=odd
+          printf 'file=odd.jks\nalias=odd\npassword=oddoddodd\n' > keystore.properties
+          ./gradlew :app:assembleRelease --console=plain -q
+      - name: Odd
+        run: |
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
+          sleep 20
+          python3 .github/odd.py app/build/outputs/apk/release/app-release.apk ${{ matrix.what }}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: odd-${{ matrix.what }}
+          path: odd/
+          retention-days: 3
