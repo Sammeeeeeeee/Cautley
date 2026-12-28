@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
@@ -104,8 +105,16 @@ fun AppList(
     stage: Stage,
     palette: Palette,
     taps: Taps,
+    hits: Catch,
 ) {
     val open = stage.motion.listOpen && here
+    fun LazyListScope.rows(all: List<Hit>, from: Int) = itemsIndexed(all, key = { _, it -> it.id }) { i, it ->
+        HitRow(
+            it, palette, if (from + i > 0) palette.quiet else palette.text,
+            Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(.8f, 500f)).graphicsLayer { translationY = stage.rowShift(list.top(it.id), stretch) },
+            stage, open, hits.open,
+        )
+    }
     LazyColumn(
         Modifier.fillMaxSize().then(if (open) Modifier else Modifier.clearAndSetSemantics {}),
         state = list,
@@ -127,11 +136,12 @@ fun AppList(
                 }
             }
         }
+        rows(hits.first, 0)
         itemsIndexed(apps, key = { _, it -> it.app.id }) { i, (app, copy) ->
             AppRow(
                 app,
                 palette,
-                if (typed && i > 0) palette.quiet else palette.text,
+                if (typed && hits.first.size + i > 0) palette.quiet else palette.text,
                 Modifier
                     .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(.8f, 500f))
                     .graphicsLayer { translationY = stage.rowShift(list.top(app.id), stretch) },
@@ -142,6 +152,7 @@ fun AppList(
                 copy = copy,
             )
         }
+        rows(hits.last, hits.first.size + apps.size)
     }
 }
 

@@ -63,6 +63,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -79,21 +82,25 @@ private val GRACE = TimeUnit.MINUTES.toMillis(15)
 /** How long what the calendar said is good for, as long as it does not say that something has changed. */
 private val AGAIN = TimeUnit.MINUTES.toMillis(15)
 
-/** What is in the calendar, up to a day ahead of the time when it is next asked. */
-private fun Context.events(now: Long): List<Next> = runCatching {
+/** For the search, everything counts that is in the calendar for the year to come. */
+const val YEAR = 365L
+fun Context.planned(now: Long) = if (may(Manifest.permission.READ_CALENDAR)) events(now, YEAR) else emptyList()
+
+/** What is in the calendar, up to so many days [ahead] of the time when it is next asked. What takes a whole day has no hour, and only counts if there is more than one. */
+private fun Context.events(now: Long, ahead: Long = 1): List<Next> = runCatching {
     val from = now - GRACE
     val span = CalendarContract.Instances.CONTENT_URI.buildUpon()
         .also { ContentUris.appendId(it, from) }
-        .also { ContentUris.appendId(it, now + AGAIN + TimeUnit.DAYS.toMillis(1)) }
+        .also { ContentUris.appendId(it, now + AGAIN + TimeUnit.DAYS.toMillis(ahead)) }
         .build()
     contentResolver.query(
         span,
         arrayOf(
             CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE,
             CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
-            CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.DESCRIPTION,
+            CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.DESCRIPTION, CalendarContract.Instances.ALL_DAY,
         ),
-        "${CalendarContract.Instances.ALL_DAY}=0 AND ${CalendarContract.Instances.VISIBLE}=1 AND " +
+        (if (ahead > 1) "" else "${CalendarContract.Instances.ALL_DAY}=0 AND ") + "${CalendarContract.Instances.VISIBLE}=1 AND " +
             "${CalendarContract.Instances.BEGIN}>=$from AND ${CalendarContract.Instances.SELF_ATTENDEE_STATUS}!=" +
             CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
         null, CalendarContract.Instances.BEGIN,
@@ -102,7 +109,9 @@ private fun Context.events(now: Long): List<Next> = runCatching {
             while (row.moveToNext()) {
                 val title = row.getString(1)?.trim().orEmpty()
                 val begin = row.getLong(2)
-                if (title.isNotEmpty()) add(Next(title, begin, begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
+                // That is written down as it is in Greenwich.
+                val day = if (row.getInt(6) == 1) Instant.ofEpochMilli(begin).atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else null
+                if (title.isNotEmpty()) add(Next(title, begin.takeIf { day == null }, day ?: begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
                     .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3)),
                     link = listOf(4, 5).firstNotNullOfOrNull { row.getString(it)?.let(CALLS::find) }?.value?.toUri()))
             }

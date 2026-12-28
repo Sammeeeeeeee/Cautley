@@ -39,6 +39,8 @@ class Choices(context: Context) {
     var since by Kept(prefs.getLong("since", 0)) { prefs.edit { putLong("since", it) } }
     /** Whether what is likely to be done next stands above the search bar. */
     var errands by flag("errands", false)
+    /** Whether the search finds more than apps, for which it may ask the internet. */
+    var smart by flag("smart", false)
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)

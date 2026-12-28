@@ -34,7 +34,7 @@ fun Modifier.seen(layer: GraphicsLayer) = graphicsLayer().drawWithContent {
  */
 @Composable
 fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) {
-    val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + "const int PILLS = $PILLS;" + GLASS) }
+    val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + GLASS) }
     val dock = rememberGraphicsLayer()
     val menu = rememberGraphicsLayer()
     val pill = rememberGraphicsLayer()
@@ -92,7 +92,9 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     val menu = stage.menu
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
     val pills = stage.pills
-    setFloatUniform("pills", FloatArray(2 * PILLS) { i -> pills.getOrNull(i / 2)?.let { if (i % 2 == 0) it.center.x else it.width / 2 } ?: 0f })
+    fun middle(i: Int) = pills.getOrNull(i)?.center?.x ?: -1e5f
+    fun half(i: Int) = pills.getOrNull(i)?.let { it.width / 2 } ?: 0f
+    for (i in 0 until PILLS step 2) setFloatUniform("pills${i / 2}", middle(i), half(i), middle(i + 1), half(i + 1))
     setFloatUniform("row", pills.firstOrNull()?.center?.y ?: 0f, pills.firstOrNull()?.let { it.height / 2 } ?: 0f)
     setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
     setFloatUniform("dp", stage.dp)
@@ -105,7 +107,7 @@ private const val LAVISH = "const int LOOKS = 32; const bool SPLITS = true;"
 private const val THRIFTY = "const int LOOKS = 16; const bool SPLITS = false;"
 
 /** How many pills it can show at a time. */
-const val PILLS = 12
+const val PILLS = 8
 
 private const val GLASS = """
 uniform shader content;
@@ -119,7 +121,10 @@ uniform float shown;
 uniform float bend;
 uniform float4 menu;
 uniform float menuBend;
-uniform float2 pills[PILLS];
+uniform float4 pills0;
+uniform float4 pills1;
+uniform float4 pills2;
+uniform float4 pills3;
 uniform float2 row;
 uniform float photo;
 uniform float milk;
@@ -138,21 +143,24 @@ float pill(float2 p, float4 box, float r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// All in one row, which only counts as far as its shadow falls.
-float pill(float2 p) {
-    float d = 1000.0 * dp;
-    if (row.y <= 0.0 || abs(p.y - row.x) > row.y + 80.0 * dp) return d;
-    for (int i = 0; i < PILLS; i++) {
-        if (pills[i].y <= 0.0) break;
-        d = min(d, pill(p, float4(pills[i].x, row.x, pills[i].y, row.y), min(row.y, pills[i].y)));
-    }
-    return d;
+float2 closer(float x, float2 a, float2 b) {
+    return abs(x - b.x) - b.y < abs(x - a.x) - a.y ? b : a;
 }
 
-float shape(float2 p) {
+// They stand in a row, so only the closest one matters. It is looked for once: a loop over them all, in every shape, was more than an emulator could take.
+float2 closest(float x) {
+    float2 a = closer(x, closer(x, pills0.xy, pills0.zw), closer(x, pills1.xy, pills1.zw));
+    return closer(x, a, closer(x, closer(x, pills2.xy, pills2.zw), closer(x, pills3.xy, pills3.zw)));
+}
+
+float pill(float2 p, float2 one) {
+    return pill(p, float4(one.x, row.x, one.y, row.y), min(row.y, one.y));
+}
+
+float shape(float2 p, float2 one) {
     float d = pill(p, box, bend);
     if (menu.z > 0.0) d = min(d, pill(p, menu, menuBend));
-    d = min(d, pill(p));
+    if (row.y > 0.0) d = min(d, pill(p, one));
     if (shown > 0.01) {
         float2 r = max(drop.zw, 0.01);
         float bead = (length((p - drop.xy) / r) - 1.0) * min(r.x, r.y);
@@ -168,11 +176,12 @@ half4 at(float2 p) {
 half4 main(float2 p) {
     p += from;
     half4 c = at(p);
-    float d = shape(p);
+    float2 one = closest(p.x);
+    float d = shape(p, one);
     // Further out than any shadow falls.
     if (d > 64.0 * dp) return c;
     if (d > 0.0) {
-        float shade = 1.0 - smoothstep(-16.0 * dp, 52.0 * dp, shape(p - float2(0.0, 12.0 * dp)));
+        float shade = 1.0 - smoothstep(-16.0 * dp, 52.0 * dp, shape(p - float2(0.0, 12.0 * dp), one));
         c = mix(c, half4(mix(tint.rgb * 0.25, half3(0.0), half(dark)), 1.0), half(shade * shade * mix(0.11, 0.45, dark)));
     }
     if (d < 1.0) {
@@ -182,7 +191,7 @@ half4 main(float2 p) {
         if (pull > 0.0) {
             // Seen this wide, the glass has no creases where two shapes meet.
             float2 w = float2(7.0 * dp, 0.0);
-            lean = float2(shape(p + w.xy) - shape(p - w.xy), shape(p + w.yx) - shape(p - w.yx)) / (2.0 * w.x);
+            lean = float2(shape(p + w.xy, one) - shape(p - w.xy, one), shape(p + w.yx, one) - shape(p - w.yx, one)) / (2.0 * w.x);
         }
         float2 q = p - lean * pull * 34.0 * dp;
         float2 split = lean * pull * 2.5 * dp;
@@ -208,12 +217,12 @@ half4 main(float2 p) {
         }
         s /= half(total);
         s = mix(s, half4(mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), 1.0), half(mix(mix(0.34, 0.54, photo), 0.16, dark)));
-        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : row.y > 0.0 && pill(p) < 0.0 ? 1.0 : frost;
+        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : row.y > 0.0 && pill(p, one) < 0.0 ? 1.0 : frost;
         s = mix(s, half4(mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), 1.0), half(0.62 * max(max(calm, photo * dark * 0.8), milk) * mix(depth, 1.0, milk * 0.6)));
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);
         if (rim > 0.0) {
             float2 e = float2(1.2 * dp, 0.0);
-            float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
+            float2 n = float2(shape(p + e.xy, one) - shape(p - e.xy, one), shape(p + e.yx, one) - shape(p - e.yx, one));
             n /= max(length(n), 0.0001);
             float light = pow(max(dot(n, normalize(float2(-0.5, -0.85))), 0.0), 2.0)
                 + 0.55 * pow(max(dot(n, normalize(float2(0.5, 0.85))), 0.0), 3.0);

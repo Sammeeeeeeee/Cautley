@@ -374,6 +374,20 @@ class Apps(private val context: Context, private val choices: Choices) {
             .map { Errand("${app.owner}|${it.id}", app, "${it.shortLabel}", shortcut = it) }
     }.getOrDefault(emptyList())
 
+    /** Everything apps offer to do, whatever the search makes of it. */
+    suspend fun offers(): List<Errand> {
+        val mine = all.filter(::fits).groupBy(App::owner)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val ask = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED)
+                launcher.getShortcuts(ask, Process.myUserHandle()).orEmpty().filter { it.isEnabled && !it.shortLabel.isNullOrBlank() }.sortedBy(ShortcutInfo::getRank).mapNotNull {
+                    val app = mine[Notices.owner(it.`package`, it.userHandle)]?.first() ?: return@mapNotNull null
+                    Errand("${app.owner}|${it.id}", app, "${it.shortLabel}", shortcut = it)
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
     fun open(errand: Errand, from: Rect, options: Bundle?): Boolean {
         val open = when {
             errand.shortcut != null -> runCatching { launcher.startShortcut(errand.shortcut, from, options) }.isSuccess

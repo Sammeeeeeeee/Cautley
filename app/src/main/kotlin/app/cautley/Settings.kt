@@ -234,8 +234,12 @@ class Grant(
     val ask: () -> Unit,
 )
 
-class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val lock: Grant, val files: Grant?) {
-    val all get() = listOfNotNull(home, usage, notices, calendar, tasks, lock, files)
+class Grants(
+    val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val people: Grant?, val lock: Grant, val files: Grant?,
+    /** Asks to see who there is, which can be refused. */
+    val meet: () -> Unit,
+) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, tasks, people, lock, files)
 }
 
 @Composable
@@ -254,9 +258,16 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
         choices.tasks = true in it.values
         if (!choices.tasks) context.details()
     }
+    // Somebody who said no to the switch meant it. Here it is asked for by name.
+    var insists by remember { mutableStateOf(false) }
+    val people = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asked++
+        if (!it && insists) context.details()
+    }
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     val isHome = remember(visits, asked) { roles.isRoleHeld(RoleManager.ROLE_HOME) }
     val mayRead = remember(visits, asked) { context.may(Manifest.permission.READ_CALENDAR) }
+    val mayMeet = remember(visits, asked) { context.may(Manifest.permission.READ_CONTACTS) }
     val mayLock = remember(visits, asked, Lock.allowed) { Lock.allowed(context) }
     val lists = remember(visits, asked) { Tasks.here(context).associateWith { context.may(it.leave) } }
     // Only a wallpaper set in Android needs this. One chosen here is ours to read, and Muzei shows its own to anyone.
@@ -275,9 +286,17 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
         if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
             if (true in lists.values) context.details() else tasks.launch(lists.keys.map(Tasks::leave).toTypedArray())
         },
+        if (!choices.smart) null else Grant("Contacts", mayMeet) {
+            insists = true
+            if (mayMeet) context.details() else people.launch(Manifest.permission.READ_CONTACTS)
+        },
         Grant("Double tap to lock", mayLock, guarded = true) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        },
+        meet = {
+            insists = false
+            if (!mayMeet) people.launch(Manifest.permission.READ_CONTACTS)
         },
     )
 }
@@ -323,6 +342,10 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
         if (it && apps.full) tell(Note("Your favourites fill the dock"))
     }
     Switch("Intelligent actions", choices.errands, grants.notices, palette, each, DrawScope::pills) { scope.launch(NonCancellable) { apps.plan(it) } }
+    Switch("Smart search", choices.smart, null, palette, each, DrawScope::seeker) {
+        choices.smart = it
+        if (it) grants.meet()
+    }
 }
 
 /** Without leave it is wanted all the same, and comes on as soon as Android allows it. As long as it makes no difference it is not [able] to change, and grey. If there is a reason [why], a tap tells it. */

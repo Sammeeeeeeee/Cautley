@@ -361,6 +361,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     fun start(it: Errand, from: Rect) {
         if (apps.open(it, from.pixels(), view.opening(from))) visit.gone = true
     }
+    val hits = rememberCatch(apps, choices.smart, visit, query.text, if (sure) found.size else 0, ::start)
     Each({ visit.covered }) { if (!visit.covered) motion.rise() }
     LaunchedEffect(stage) {
         // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
@@ -680,7 +681,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 Near(air, stage, clockPalette)
                 if (working) Glow(stage, page, apps.workPaused, sought)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                    AppList(found, top, pressed, typed, !atWork, sought, list, stretch, stage, page, taps)
+                    AppList(found, top, pressed, typed, !atWork, sought, list, stretch, stage, page, taps, hits)
                     TopApps(top, false, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
                     if (working) WorkList(apps, atWork, visit.isHome, sought, workList, stretch, stage, page, taps)
                 }
@@ -718,7 +719,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, stage, palette, ::start)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
-                (if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app)?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
+                hits.go(if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp), taps)
             }
             Shelf({ apps.errands }, typed, stage, page, ::start)
             SearchTarget(stage, feel)
