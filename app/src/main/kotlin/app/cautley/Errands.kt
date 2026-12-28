@@ -20,8 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Something to be done next, in one tap: a chat, or whatever else an [app] offers. It has the [icon] of that app, unless it has one of its own. */
-class Errand(val id: String, val app: App?, val name: String, val icon: Icon? = null, val shortcut: ShortcutInfo? = null, val call: Call? = null, val intent: PendingIntent? = null, val link: Uri? = null)
+/** Something to be done next, in one tap: a chat, or whatever else an [app] offers. It has the [icon] of that app, unless it has one of its own. What only matters around a certain time says when that is [at]. */
+class Errand(val id: String, val app: App?, val name: String, val icon: Icon? = null, val shortcut: ShortcutInfo? = null, val call: Call? = null, val intent: PendingIntent? = null, val link: Uri? = null, val code: Code? = null, val at: Long? = call?.at ?: code?.at)
 
 /** Somebody waits for an answer: they have written, or called. */
 class Call(val key: String, val id: String, val owner: String, val name: String, val at: Long, val open: PendingIntent?, val offers: List<Notification.Action>, val answered: Boolean) {
@@ -40,6 +40,26 @@ class Call(val key: String, val id: String, val owner: String, val name: String,
                 // Whoever writes back in the notification itself has the last word there.
                 extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }?.lastOrNull()?.let { it.senderPerson == null } == true)
         }
+    }
+}
+
+/** A number that has just come in, to be typed somewhere else. It is never written down. */
+class Code(val key: String, val owner: String, val number: String, val at: Long) {
+    companion object {
+        // Not every Android knows what a word is in other scripts, so it is told.
+        private val SAYS = Regex("(?<!\\p{L})(codes?|otp|pin|passcode|password|codice|código|codigo|kod|kode|koodi|kód|код|пароль|κωδικός)(?!\\p{L})|验证码|驗證碼|認証コード|認証番号|인증번호|인증 코드|رمز|קוד|कोड", RegexOption.IGNORE_CASE)
+        private val NUMBER = Regex("(?<![\\p{L}\\d.,:/+£$€#*-])(?:[A-Z]{1,2}-)?(\\d{3}[ -]\\d{3}|\\d{4,8})(?![\\p{L}\\d%]|[.,:/-]\\d)")
+        private val YEAR = Regex("(19|20)\\d\\d")
+
+        fun of(it: StatusBarNotification): Code? = it.notification.run {
+            if (flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) return null
+            val says = listOf(Notification.EXTRA_TITLE, if (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) != null) Notification.EXTRA_BIG_TEXT else Notification.EXTRA_TEXT).mapNotNull(extras::getCharSequence).joinToString("\n")
+            Code(it.key, Notices.owner(it.packageName, it.user), find(says) ?: return null, it.postTime)
+        }
+
+        /** With two numbers nobody can be certain which it is, and a price or a year is none. */
+        fun find(says: String) = if (SAYS !in says || '%' in says) null
+            else NUMBER.findAll(says).map { it.groupValues[1].filter(Char::isDigit) }.toSet().singleOrNull()?.takeUnless(YEAR::matches)
     }
 }
 

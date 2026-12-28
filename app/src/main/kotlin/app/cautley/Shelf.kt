@@ -1,5 +1,11 @@
 package app.cautley
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -10,7 +16,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -94,29 +99,40 @@ fun Shelf(errands: () -> List<Errand>, typed: Boolean, stage: Stage, palette: Pa
 
 private const val BETWEEN = 8
 
-/** The one thing that is all but certain, above the dock. */
+/** What is all but certain, above the dock, as far as there is room. */
 @Composable
-fun Hint(errand: () -> Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
-    val now = errand()
-    val up = animateFloatAsState(if (now == null) 0f else 1f, spring(.7f, 380f))
-    // It keeps what it said until it has gone.
+fun Hints(errands: () -> List<Errand>, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
+    val now = errands()
+    val up = animateFloatAsState(if (now.isEmpty()) 0f else 1f, spring(.7f, 380f))
+    // They keep what they said until they have gone.
     var last by remember { mutableStateOf(now) }
     SideEffect {
-        if (now != null) last = now
-        stage.hints = now != null
+        if (now.isNotEmpty()) last = now
+        stage.hints = now.isNotEmpty()
         stage.hinted = up::value
     }
     val there by remember { derivedStateOf { stage.above > .01f } }
-    val it = now ?: last
+    val all = now.ifEmpty { last }
     // Nobody can tap what they cannot see.
-    if (it == null || !there) return
-    Box(Modifier.padding(start = Dp(stage.side / stage.dp)).graphicsLayer {
-        transformOrigin = TransformOrigin(0f, .5f)
-        translationY = stage.hintY - size.height / 2
-        alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
-        lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
-    }) {
-        Pill(it, it.app?.home, stage, palette, now != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.widthIn(max = Dp(stage.dockWide / stage.dp)), start)
+    if (all.isEmpty() || !there) return
+    // Whatever joins the others grows out of nothing. The first ones come up together.
+    val first = remember { all.map(Errand::id) }
+    val grown = all.map { key(it.id) { remember { Animatable(if (it.id in first) 1f else 0f) }.also { LaunchedEffect(it) { it.animateTo(1f, spring(.7f, 380f)) } } } }
+    Layout(
+        { all.forEachIndexed { i, it -> key(it.id) { Pill(it, it.app?.home, stage, palette, now.isNotEmpty() && !stage.motion.listOpen, Modifier.graphicsLayer { grown[i].value.let { alpha = it.coerceIn(0f, 1f); scaleX = it; scaleY = it } }, start) } } },
+        Modifier.padding(start = Dp(stage.side / stage.dp)).graphicsLayer {
+            transformOrigin = TransformOrigin(0f, .5f)
+            translationY = stage.hintY - size.height / 2
+            alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
+            lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
+        },
+    ) { pills, _ ->
+        val most = stage.dockWide.roundToInt()
+        val each = pills.map { it.measure(Constraints(maxWidth = most)) }
+        val from = each.runningFold(0f) { x, it -> x + it.width + BETWEEN * stage.dp }
+        val whole = each.indices.takeWhile { from[it] + each[it].width <= most }
+        stage.stood = { whole.map { Offset(from[it] + each[it].width / 2f, each[it].width / 2f * (grown.getOrNull(it)?.value ?: 1f)) } }
+        layout(most, each.maxOf { it.height }) { for (i in whole) each[i].place(from[i].roundToInt(), 0) }
     }
 }
 

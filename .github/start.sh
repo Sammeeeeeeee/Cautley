@@ -164,11 +164,20 @@ adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb sh
 echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
 [ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
 adb shell cut -f5 "$files/habits" | sort | uniq -c
+# A code stands above the dock. From Android 15 only the home app may read one, so with another home app it should not.
+adb install -g "$3" > /dev/null
+code() {
+  adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; sleep 3
+  adb shell am start -W -n app.cautley.tester/.Main --es send Code > /dev/null; sleep 4; open; sleep 12; adb exec-out screencap -p > "code-$1.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Copy 482913"; local got=$?
+  adb shell am force-stop app.cautley.tester; return $got
+}
+code home || { echo "== code: NOT SHOWN"; bad=1; }
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
 keep suggests= errands=
 
 # What goes on in another app stands with the clock: one that asks the way Android wants, and a timer, which counts. What only Samsung's own apps may say does not.
-adb install -g "$3" > /dev/null
 adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
 for kind in Delivery Timer Samsung; do
   adb shell am start -W -n app.cautley.tester/.Main --es send $kind > /dev/null; sleep 4; adb exec-out screencap -p > "sends-$kind.png"

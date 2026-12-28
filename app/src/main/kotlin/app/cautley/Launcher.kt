@@ -356,7 +356,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(choices.live) { Notices.again() }
     val lives by remember { derivedStateOf { apps.lives } }
     // By the time anybody swipes up, they are there.
-    Each({ listOf(visit.arrivals, choices.errands, apps.all, apps.sure, Notices.calls) }) { apps.plan() }
+    Each({ listOf(visit.arrivals, choices.errands, apps.all, apps.sure, Notices.calls, Notices.code) }) { apps.plan() }
     LaunchedEffect(choices.suggests, choices.errands) { Night.plan(context) }
     fun start(it: Errand, from: Rect) {
         if (apps.open(it, from.pixels(), view.opening(from))) visit.gone = true
@@ -715,7 +715,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Settled(air, stage)
             TopApps(top, true, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
-            Hint({ if (lesson == null) apps.certain(visit.now) else null }, stage, palette, ::start)
+            Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, stage, palette, ::start)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
                 (if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app)?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }

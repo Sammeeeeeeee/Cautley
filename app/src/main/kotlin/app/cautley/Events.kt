@@ -150,7 +150,7 @@ private fun rememberTasks(visit: Visit, choices: Choices): List<Next> {
 /** The way into what is about to begin, or just has, if that is a call. */
 suspend fun Context.meeting(now: Long, choices: Choices): Errand? = withContext(Dispatchers.IO) {
     if (!choices.events || !may(Manifest.permission.READ_CALENDAR)) null
-    else events(now).firstOrNull { it.link != null && it.by - now < GRACE }?.let { Errand("meeting", null, "Join ${it.title}", link = it.link) }
+    else events(now).firstOrNull { it.link != null && it.by - now < GRACE }?.let { Errand("meeting", null, "Join ${it.title}", link = it.link, at = it.by) }
 }
 
 /** Where people meet: Meet, Zoom, Teams, Webex, Whereby and Jitsi. */

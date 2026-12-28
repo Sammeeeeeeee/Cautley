@@ -47,6 +47,10 @@ import kotlin.math.max
 import kotlin.math.pow
 
 const val TOP = 4
+
+/** How long before something begins, and how long after it began or came in, it is all but certain to be done next. */
+private const val SOON = 120_000L
+private const val LATELY = 600_000L
 private const val ARCHIVE = "app.cautley.ARCHIVE"
 /** Work comes, goes, is paused and is resumed. */
 private val SHIFTS = listOf(Intent.ACTION_MANAGED_PROFILE_ADDED, Intent.ACTION_MANAGED_PROFILE_REMOVED, Intent.ACTION_MANAGED_PROFILE_AVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
@@ -131,6 +135,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** What is likely to be done next, the likeliest first. */
     var errands by mutableStateOf(emptyList<Errand>())
         private set
+    /** The last call that was joined from here, by when it began. */
+    private var joined by mutableStateOf<Long?>(null)
     /** Whoever is all but certain to get an answer next, while they wait. */
     private var proven by mutableStateOf(emptySet<String>())
     /** Every app that Android can lock, and whether it has. */
@@ -347,15 +353,17 @@ class Apps(private val context: Context, private val choices: Choices) {
             val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting } }
             chances.mapNotNull { id -> known[id] ?: waiting[id]?.let { Errand(id, mine.getValue(it.owner).first(), it.name, call = it) } }.flatMap { listOf(it) + it.hints() } + more
         }
-        errands = listOfNotNull(context.meeting(System.currentTimeMillis(), choices)) + offers.distinctBy(Errand::id).take(3 * TOP)
+        val now = System.currentTimeMillis()
+        val code = Notices.code?.takeIf { it.owner in mine && now - it.at < LATELY }?.let { Errand("code", mine.getValue(it.owner).first(), "Copy ${it.number}", code = it) }
+        errands = listOfNotNull(context.meeting(now, choices), code) + offers.distinctBy(Errand::id).take(3 * TOP)
         proven = done.proven()
     }
 
     /** What the phone makes of a message, such as the way to an address in it. */
     private fun Errand.hints() = call?.offers.orEmpty().map { Errand("$id|${it.title}", app, "${it.title}", it.getIcon(), intent = it.actionIntent) }
 
-    /** Only for as long as nearly everyone gets their answer straight away. */
-    fun certain(now: Long) = errands.filter { it.call != null && it.id in proven && now - it.call.at < 600_000 }.maxByOrNull { it.call!!.at }
+    /** What is all but certain: a call that begins, a code that has come in, and whoever nearly always gets their answer straight away. The first of them first. */
+    fun certain(now: Long) = errands.filter { it.at != null && now - it.at in -SOON..<LATELY && it.at != joined && (it.call == null || it.id in proven) }.sortedBy(Errand::at)
 
     /** What [app] offers: these [ids], or else what it would show first itself. Only the home app may ask. */
     private fun offered(app: App, ids: List<String>? = null) = runCatching {
@@ -370,8 +378,10 @@ class Apps(private val context: Context, private val choices: Choices) {
         val open = when {
             errand.shortcut != null -> runCatching { launcher.startShortcut(errand.shortcut, from, options) }.isSuccess
             errand.call != null -> Notices.open(context, errand.call)
+            // Whoever copies something stays here.
+            errand.code != null -> return false.also { Notices.copy(context, errand.code) }
             errand.intent != null -> errand.intent.open(context)
-            else -> context.go(Intent(Intent.ACTION_VIEW, errand.link))
+            else -> context.go(Intent(Intent.ACTION_VIEW, errand.link)).also { joined = errand.at }
         }
         if (open && errand.app != null) count(errand.app, errand.id.takeIf { errand.intent == null })
         return open

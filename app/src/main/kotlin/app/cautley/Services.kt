@@ -1,5 +1,9 @@
 package app.cautley
 
+import android.os.PersistableBundle
+import android.content.ClipboardManager
+import android.content.ClipDescription
+import android.content.ClipData
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
 import android.content.ComponentName
@@ -26,6 +30,7 @@ class Notices : NotificationListenerService() {
     /** In the order they came. */
     private val going = LinkedHashMap<String, Live>()
     private val asking = LinkedHashMap<String, Call>()
+    private val codes = LinkedHashMap<String, Code>()
     /** With the phone's own badges off, only what an app says about each kind of notification counts. */
     private var badges = true
 
@@ -55,6 +60,7 @@ class Notices : NotificationListenerService() {
         found -= it.key
         going -= it.key
         asking -= it.key
+        codes -= it.key
         tell()
     }
 
@@ -68,6 +74,7 @@ class Notices : NotificationListenerService() {
         found.clear()
         going.clear()
         asking.clear()
+        codes.clear()
     }
 
     private fun note(it: StatusBarNotification) {
@@ -77,6 +84,8 @@ class Notices : NotificationListenerService() {
         val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)
         val call = if (cautley.choices.errands) Call.of(it, rank.takeIf { known }) else null
         if (call == null || call.answered) asking -= it.key else asking[it.key] = call
+        val code = if (cautley.choices.errands) Code.of(it) else null
+        if (code == null) codes -= it.key else codes[it.key] = code
         if (call != null) cautley.errands.run { if (call.answered) did(call.id, call.at) else came(call.id, call.at) }
         val counts = it.isClearable && (!known || if (badges) rank.canShowBadge() else rank.channel?.canShowBadge() != false)
         if (!counts) return Unit.also { _ -> found -= it.key }
@@ -90,6 +99,7 @@ class Notices : NotificationListenerService() {
         waiting = found.values.filter { !it.heads || it.group !in groups }.groupBy(Note::owner, Note::number).mapValues { it.value.sum() }
         lives = going.values.toList()
         calls = asking.values.toList()
+        code = codes.values.maxByOrNull(Code::at)
     }
 
     companion object {
@@ -102,12 +112,26 @@ class Notices : NotificationListenerService() {
         /** Who is waiting for an answer. */
         var calls by mutableStateOf(emptyList<Call>())
             private set
+        /** The last one that came in, until it has been copied. */
+        var code by mutableStateOf<Code?>(null)
+            private set
         private var running: Notices? = null
         val bound get() = running != null
         private var shaken = false
 
         /** Looks at all of them again, after what is wanted has changed. */
         fun again() = running?.read() ?: Unit
+
+        /** Android shows what was copied, but not this. */
+        fun copy(context: Context, code: Code) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, code.number).apply {
+                description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            })
+            running?.run {
+                codes -= code.key
+                tell()
+            }
+        }
 
         /** Opens what the notification of this [call] does, which is then dealt with. */
         fun open(context: Context, call: Call) = call.open?.open(context) == true && true.also { runCatching { running?.cancelNotification(call.key) } }

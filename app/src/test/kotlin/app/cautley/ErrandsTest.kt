@@ -1,5 +1,8 @@
 package app.cautley
 
+import androidx.compose.ui.test.assertIsNotDisplayed
+import android.content.ClipboardManager
+import android.content.ClipDescription
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -65,9 +68,9 @@ class ErrandsTest : Rig() {
         app.getSharedPreferences("home", 0).edit().putBoolean("errands", true).commit()
     }
 
-    private fun says(who: String, from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false) = StatusBarNotification(
+    private fun says(who: String, text: String = "Hi", from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false) = StatusBarNotification(
         "app.${from.lowercase()}", "app.${from.lowercase()}", id, null, 10_100, 0, 0,
-        Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle(who).setContentText("Hi").setCategory(Notification.CATEGORY_MESSAGE).setWhen(at)
+        Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle(who).setContentText(text).setCategory(Notification.CATEGORY_MESSAGE).setWhen(at)
             .setContentIntent(PendingIntent.getActivity(app, id, Intent("open.$who"), PendingIntent.FLAG_IMMUTABLE)).apply {
                 if (mine) setStyle(Notification.MessagingStyle(Person.Builder().setName("Me").build()).addMessage("Hi", at - 60_000, Person.Builder().setName(who).build()).addMessage("Ho", at, null as Person?))
             }.build(),
@@ -91,10 +94,10 @@ class ErrandsTest : Rig() {
     }
 
     /** Whoever wrote at these times got an answer two minutes later, or somebody else did. */
-    private fun before(who: String, right: List<Boolean>) = file.writeText(right.flatMapIndexed { i, it ->
-        val at = NOON - (right.size - i) * 7_200_000L
+    private fun before(who: String, right: List<Boolean>, off: Int = 0) = file.writeText((if (off > 0) file.readText() else "") + right.flatMapIndexed { i, it ->
+        val at = NOON - (right.size - i) * 7_200_000L + off * 1_200_000L
         listOf("came\t$at\t$at\t0\t${Uri.encode("${owner("Messages")}|$who")}", "did\t${at + 120_000}\t${at + 150_000}\t60\t${Uri.encode("${owner("Messages")}|${if (it) who else "Kim"}")}")
-    }.joinToString("\n"))
+    }.joinToString("") { "$it\n" })
 
     private fun list() {
         rule.onRoot().performTouchInput { swipeUp(height * .6f, height * .1f, 200) }
@@ -180,6 +183,55 @@ class ErrandsTest : Rig() {
     }
 
     @Test
+    fun `all who are certain stand there side by side, as far as there is room`() {
+        val all = listOf("Robin", "Dad", "Somebody with a very long name")
+        all.forEachIndexed { i, it -> before(it, List(11) { true }, i) }
+        begin(says("Robin", at = NOON - 120_000))
+        comes(says("Dad", at = NOON - 60_000))
+        comes(says(all[2]))
+        rule.mainClock.advanceTimeBy(1500)
+        settle()
+        shot("hints")
+        val (robin, dad) = listOf("Robin", "Dad").map { find("$it, Messages").assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        assertTrue("$robin $dad", robin.right < dad.left && robin.top == dad.top)
+        assertEquals(3, apps.certain(NOON).size)
+        find("${all[2]}, Messages").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun `a code that has just come in is copied, and never written down`() {
+        begin()
+        comes(says("Bank", text = "Your code is 482 913. Never share it."))
+        rule.mainClock.advanceTimeBy(1500)
+        settle()
+        shot("hint_code")
+        find("Copy 482913, Messages").assertIsDisplayed()
+        assertEquals("Copy 482913", names().first())
+        tap("Copy 482913, Messages")
+        rest()
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("482913", "${clip.getItemAt(0).text}")
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        assertFalse("${names()}", names().any { "Copy" in it })
+        assertEquals(0, opened().size)
+        back(NOON + 60_000)
+        assertFalse(file.readText(), "482" in file.readText())
+        comes(says("Shop", text = "Your code is 7751", at = NOON + 60_000))
+        back(NOON + 12 * 60_000)
+        assertFalse("${names()}", names().any { "Copy" in it })
+    }
+
+    @Test
+    fun `only a code is taken for one`() {
+        for ((says, code) in listOf(
+            "Your verification code is 123456" to "123456", "G-123456 is your Google verification code." to "123456", "481-205 is your WhatsApp code" to "481205", "Tu código es 5521." to "5521",
+            "Ihr Code: 88120034" to "88120034", "您的验证码是 339201，5分钟内有效" to "339201", "PIN 0042" to "0042",
+            "Use code 1234 for 20% off" to null, "Card ending 1234: code 987654" to null, "Your password was changed in 2026" to null, "See you at 1830" to null, "The code costs £12000" to null,
+            "Decode 123456" to null, "Your code will come by post. Ring 08001234567" to null, "Your code is 12.3456" to null,
+        )) assertEquals(says, code, Code.find(says))
+    }
+
+    @Test
     fun `eight times out of ten is not enough`() {
         before("Robin", List(12) { it != 5 && it != 9 })
         begin(says("Robin"))
@@ -254,12 +306,23 @@ class ErrandsTest : Rig() {
         ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Meeting(NOON + 8 * 60_000))
         begin(says("Robin"))
         assertEquals("Join Stand-up", names().first())
+        // On the home screen it waits until it begins.
+        find("Join Stand-up").assertDoesNotExist()
         list()
         shot("pills_join")
         tap("Join Stand-up")
         assertEquals("https://us02web.zoom.us/j/8412?pwd=a.1", opened().last().dataString)
+        back(NOON + 7 * 60_000)
+        // It has been joined already.
+        find("Join Stand-up").assertDoesNotExist()
+        ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Meeting(NOON + 9 * 60_000))
+        back(NOON + 8 * 60_000)
+        rule.mainClock.advanceTimeBy(1500)
+        settle()
+        shot("hint_join")
+        find("Join Stand-up").assertIsDisplayed()
         ShadowContentResolver.registerProviderInternal(CalendarContract.AUTHORITY, Meeting(NOON + 40 * 60_000))
-        back(NOON + 60_000)
+        back(NOON + 10 * 60_000)
         assertFalse("${names()}", names().any { "Join" in it })
     }
 

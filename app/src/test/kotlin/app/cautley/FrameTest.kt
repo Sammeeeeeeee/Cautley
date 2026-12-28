@@ -71,7 +71,7 @@ class FrameTest : Rig() {
         shadowOf(ears).addActiveNotification(@Suppress("DEPRECATION") StatusBarNotification("app.messages", "app.messages", 1, null, 10_100, 0, 0, says, Process.myUserHandle(), visit.now))
         start()
         ears.onListenerConnected()
-        rule.waitUntil(20_000) { settle(); own<Apps>("apps").certain(visit.now) != null }
+        rule.waitUntil(20_000) { settle(); own<Apps>("apps").certain(visit.now).isNotEmpty() }
         find("Robin, Messages").assertExists()
     }
 
