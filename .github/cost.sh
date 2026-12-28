@@ -37,7 +37,6 @@ for apk in "$@"; do
   adb install -r -d -g "$apk" > /dev/null || exit 1
   version=$(basename "$apk" .apk)
   adb shell appops set app.cautley GET_USAGE_STATS allow
-  adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
   adb shell am start -W -n $home > /dev/null; sleep 8
   adb shell am force-stop app.cautley; sleep 1
   cat > prefs.xml <<'P'
@@ -45,6 +44,8 @@ for apk in "$@"; do
 <map><boolean name="guided" value="true" /><boolean name="asked" value="true" /><boolean name="others" value="true" /><boolean name="suggests" value="true" /><boolean name="behind" value="true" /></map>
 P
   adb shell "mkdir -p ${prefs%/*}; cat > $prefs; chown -R \$(stat -c %u:%g /data/data/app.cautley) ${prefs%/*}; restorecon -RF ${prefs%/*}" < prefs.xml
+  # Android starts it for this at once, and what it reads then it writes back later.
+  adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
   # As it is on a phone that has had a night to itself.
   away; adb shell cmd package set-home-activity $home; adb shell input keyevent HOME; sleep 8
   adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra > /dev/null; sleep 6
