@@ -67,7 +67,7 @@ class Picture(
 ) {
     /** How near everything in it is, once somebody wants to know, or that nobody can say. */
     var near by mutableStateOf<Bitmap?>(null)
-    var lost by mutableStateOf(false)
+    var lost by mutableStateOf<String?>(null)
     var front by mutableStateOf<Front?>(null)
         private set
     private var last by mutableStateOf<Front?>(null)
@@ -101,7 +101,8 @@ class Picture(
 class Front(val than: Int, val shape: Bitmap, val blur: Int, val far: ImageBitmap?)
 
 private val NAMES = listOf("day", "late", "night")
-private const val WALLS = "walls"
+/** The file in a look that says which of ours its wallpapers are. */
+const val WALLS = "walls"
 private const val MUZEI = "Muzei"
 
 /** The phone's wallpaper, or a picture chosen here for the day, and if wanted another for dark mode. */
@@ -195,10 +196,7 @@ class Pictures(private val context: Context) {
     /** Keeps the middle of the photo at [uri], at the size of the screen. */
     suspend fun choose(uri: Uri, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.IO) {
         runCatching {
-            val photo = middle(ImageDecoder.createSource(context.contentResolver, uri), width, height)
-            if (!dark) forget("late")
-            hang(if (dark) "night" else "day", photo)
-            came(dark, null)
+            hang(dark, null, listOf((if (dark) "night" else "day") to middle(ImageDecoder.createSource(context.contentResolver, uri), width, height)))
         }.isSuccess
     } }
 
@@ -208,20 +206,24 @@ class Pictures(private val context: Context) {
         val made = runCatching { names.map { it to wall.paint(context, it != "day", width, height) } }.getOrNull() ?: return@withContext false
         // By now somebody may have moved on to the next.
         ensureActive()
-        came(dark, wall)
-        runCatching {
-            for ((name, it) in made) hang(name, it)
-            if (!dark && "late" !in names) forget("late")
-        }.isSuccess
+        runCatching { hang(dark, wall, made) }.isSuccess
     } }
 
-    /** Keeps a photo, and shows what was kept: a few pixels can decide on its colours, and those have to be the same after a restart. */
-    private fun hang(name: String, photo: Bitmap) {
+    /**
+     * Keeps [photos], which are this [wall] if they are ours, or fails before anything has changed.
+     * Shows what was kept: a few pixels can decide on its colours, and those have to be the same after a restart.
+     */
+    private fun hang(dark: Boolean, wall: Wall?, photos: List<Pair<String, Bitmap>>) {
         // The one before may just be on its way to the phone.
-        val fresh = File(context.filesDir, "$name.new")
-        fresh.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-        fresh.renameTo(file(name))
-        set(name, saved(name))
+        val fresh = mutableMapOf<String, File>()
+        try {
+            for ((name, photo) in photos) fresh[name] = file(name).fresh { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            val kept = fresh.mapValues { (name, new) -> checkNotNull(saved(name, new)) }
+            for ((name, new) in fresh) file(name).become(new)
+            came(dark, wall)
+            kept.forEach(::set)
+            if (!dark && "late" !in fresh) forget("late")
+        } finally { fresh.values.forEach(File::delete) }
     }
 
     private fun saved(name: String, from: File = file(name)) = from.takeIf(File::exists)?.let { opened(it) }?.let { picture(it, name != "day") }
@@ -247,17 +249,18 @@ class Pictures(private val context: Context) {
         prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
     }
 
-    /** Finds out how near everything in the wallpaper is. Unless it [may] take all that work, only if that is known already. */
-    suspend fun seek(dark: Boolean, may: Boolean) = withContext(Dispatchers.Default) {
+    /** Finds out how near everything in the wallpaper is. Unless it [may] take all that work, only if that is known already. If there was no memory for it, it only tries [again] when told to. */
+    suspend fun seek(dark: Boolean, may: Boolean, again: Boolean) = withContext(Dispatchers.Default) {
         val picture = of(dark) ?: return@withContext
         val sharp = picture.sharp ?: return@withContext
-        if (picture.near != null || picture.lost) return@withContext
+        // There may be more memory by the time somebody asks again.
+        if (picture.near != null || picture.lost != null && !(again && picture.lost == Depth.NO_ROOM)) return@withContext
         // Whoever hangs a photo says last which it is.
         val kept = turn.withLock {
             val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
             // Of ours it is known.
             if (picture !== phone) wall(name == "night")?.let { wall ->
-                runCatching { picture.near = wall.near(context, name != "day", sharp.width, sharp.height) }.onFailure { picture.lost = true }
+                picture.lost = runCatching { picture.near = wall.near(context, name != "day", sharp.width, sharp.height) }.exceptionOrNull()?.let(Depth::why)
                 return@withContext
             }
             val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
@@ -271,7 +274,7 @@ class Pictures(private val context: Context) {
         }
         if (!may && !kept.exists()) return@withContext
         seeking.withLock {
-            if (picture.near == null) runCatching { finder.near(sharp.asAndroidBitmap(), kept) }.onSuccess { picture.near = it }.onFailure { picture.lost = true }
+            if (picture.near == null) picture.lost = runCatching { picture.near = finder.near(sharp.asAndroidBitmap(), kept) }.exceptionOrNull()?.let(Depth::why)
         }
     }
     private val finder by lazy { Finder(context) }
@@ -287,7 +290,7 @@ class Pictures(private val context: Context) {
             if (kept.exists() && prefs.getString(kept.name, null) == "${from.lastModified()}") kept.copyTo(File(folder, kept.name), true)
         }
         // The phone's own, as long as we may read it. Later it may be another.
-        if (day == null) phone?.sharp?.let { photo -> File(folder, file("day").name).outputStream().use { photo.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 95, it) } }
+        if (day == null) phone?.sharp?.let { photo -> File(folder, file("day").name).renew { photo.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 95, it) } }
         File(folder, WALLS).writeText("${if (day == null && muzei) MUZEI else daily?.name}\n${nightly?.name}")
     } }
 
@@ -312,9 +315,12 @@ class Pictures(private val context: Context) {
         // A routine may ask for the same again and again. What hangs already is not hung again.
         val names = others(folder)
         val new = names.filter { of(it).exists() && !(turns && it != "night") }.associateWith { checkNotNull(saved(it, of(it))) }
-        val fresh = new.keys.associateWith { of(it).copyTo(File(context.filesDir, "$it.new"), true) }
-        for ((name, it) in fresh) {
-            it.renameTo(file(name))
+        val fresh = mutableMapOf<String, File>()
+        try {
+            for (name in new.keys) fresh[name] = file(name).fresh { to -> of(name).inputStream().use { it.copyTo(to) }; true }
+            for ((name, it) in fresh) file(name).become(it)
+        } finally { fresh.values.forEach(File::delete) }
+        for (name in fresh.keys) {
             val known = runCatching { File(folder, kept(name).name).takeIf(File::exists)?.copyTo(kept(name), true) }.getOrNull()
             prefs.edit { putString(kept(name).name, if (known == null) null else "${file(name).lastModified()}") }
         }

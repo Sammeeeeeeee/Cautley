@@ -17,9 +17,11 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowUsageStatsManager.UsageStatsBuilder
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /** What the launcher does without while the phone saves its battery. */
@@ -141,7 +143,7 @@ class ThriftTest : Rig() {
     }
 
     @Test
-    fun `what is used most is not asked for every time`() {
+    fun `what is used most is asked for once an hour`() {
         start()
         val stats = shadowOf(app.getSystemService(UsageStatsManager::class.java))
         fun used(name: String, much: Long) {
@@ -155,10 +157,9 @@ class ThriftTest : Rig() {
         fun first() = own<Apps>("apps").used.first().name
         used("app.maps", 1000)
         assertEquals("Maps", first())
-        save(true)
         used("app.camera", 2000)
         assertEquals("Maps", first())
-        save(false)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(61))
         used("app.camera", 1000)
         assertEquals("Camera", first())
     }

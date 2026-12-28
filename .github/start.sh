@@ -163,7 +163,7 @@ adb shell cut -f5 "$files/habits" | sort | uniq -c
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 keep suggests=
 
-# What goes on in another app stands with the clock: one that asks the way Android wants, a timer, and one in Samsung's own way. A timer counts.
+# What goes on in another app stands with the clock: one that asks the way Android wants, and a timer, which counts. What only Samsung's own apps may say does not.
 adb install -g "$3" > /dev/null
 adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
 for kind in Delivery Timer Samsung; do
@@ -172,7 +172,8 @@ for kind in Delivery Timer Samsung; do
   sleep 3; adb exec-out screencap -p > later.png
   adb shell dumpsys notification --noredact | grep -A12 "NotificationRecord.*app.cautley.tester" | grep -o "flags=[A-Z_|]*" | sort -u
   [ $kind != Delivery ] || adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "5 min" || { echo "== $kind: NOT SHOWN"; bad=1; }
-  [ $kind = Delivery ] || ! cmp -s "shows-$kind.png" later.png || { echo "== $kind: DOES NOT COUNT"; bad=1; }
+  [ $kind != Timer ] || ! cmp -s "shows-$kind.png" later.png || { echo "== $kind: DOES NOT COUNT"; bad=1; }
+  [ $kind != Samsung ] || ! adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Timer" || { echo "== $kind: SHOWN, from an app that is not Samsung's"; bad=1; }
   adb shell am force-stop app.cautley.tester; sleep 2
 done
 rm later.png

@@ -4,6 +4,7 @@ import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.SystemClock
@@ -68,10 +69,12 @@ class Live(
         val there get() = Build.VERSION.SDK_INT >= 36
 
         fun of(it: StatusBarNotification, context: Context): Live? = it.notification.run {
-            if (Build.VERSION.SDK_INT < 36 || flags and Notification.FLAG_PROMOTED_ONGOING == 0 && !unmarked) return null
+            if (Build.VERSION.SDK_INT < 36) return null
+            val own = it.samsung(context)
+            if (flags and Notification.FLAG_PROMOTED_ONGOING == 0 && !unmarked(own)) return null
             fun said(vararg names: String) = names.firstNotNullOfOrNull { extras.getCharSequence(it)?.trim()?.ifEmpty { null } }?.toString()
             val title = said(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, SAMSUNG + "primaryInfo") ?: return null
-            Live(it.key, Notices.owner(it.packageName, it.user), shortCriticalText?.trim()?.ifEmpty { null } ?: said(SAMSUNG + "chipExpandedText"), `when`.takeIf { it > System.currentTimeMillis() }, count(context), title, smallIcon, contentIntent)
+            Live(it.key, Notices.owner(it.packageName, it.user), shortCriticalText?.trim()?.ifEmpty { null } ?: said(SAMSUNG + "chipExpandedText"), `when`.takeIf { it > System.currentTimeMillis() }, count(context, own), title, smallIcon, contentIntent)
         }
     }
 }
@@ -90,18 +93,33 @@ private const val SAMSUNG = "android.ongoingActivityNoti."
  * Samsung has Live Updates of its own, such as its timer, and does not mark them. Nor those of others, unless that is allowed in the developer options.
  * The first Android 16 only marks those that ask for a colour, which the ones after it never do.
  */
-private val Notification.unmarked get() = flags and Notification.FLAG_ONGOING_EVENT != 0 && flags and Notification.FLAG_GROUP_SUMMARY == 0 && (extras.containsKey(SAMSUNG + "style") ||
+private fun Notification.unmarked(own: Boolean) = flags and Notification.FLAG_ONGOING_EVENT != 0 && flags and Notification.FLAG_GROUP_SUMMARY == 0 && (own ||
     extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING) && (Build.MANUFACTURER.equals("samsung", true) || Build.VERSION.SDK_INT_FULL < Build.VERSION_CODES_FULL.BAKLAVA_1))
 
-private fun Notification.count(context: Context): Count? {
+/** Whether it is one of Samsung's own. Any app can say what those say, but only theirs came with the phone. */
+private fun StatusBarNotification.samsung(context: Context) = notification.extras.containsKey(SAMSUNG + "style") && Build.MANUFACTURER.equals("samsung", true) &&
+    runCatching { context.packageManager.getApplicationInfo(packageName, 0).flags and ApplicationInfo.FLAG_SYSTEM != 0 }.getOrDefault(false)
+
+private fun Notification.count(context: Context, own: Boolean): Count? {
     if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return Count(`when`, extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
     // Samsung's counts in a view that does not tell whether it stands still. What can be paused or stopped does not.
-    if (actions.orEmpty().none { RUNS.containsMatchIn(it.title ?: "") }) return null
+    if (!own || actions.orEmpty().none { stops(it.title ?: "", context) }) return null
     val view = runCatching { extras.getParcelable(SAMSUNG + "chronometerRemoteView", RemoteViews::class.java)?.apply(ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_DayNight), null) }.getOrNull()
     return view?.chronometer()?.run { (base - SystemClock.elapsedRealtime()).let { Count(System.currentTimeMillis() + it, isCountDown || it > 0) } }
 }
 
-private val RUNS = Regex("^(pau|sto)", RegexOption.IGNORE_CASE)
+/** Whether a button that [says] this stops something that runs. Android has words for that in every language, and those of an app mostly begin the same. In Swedish one of them also cancels. */
+fun stops(says: CharSequence, context: Context) = RUNS.containsMatchIn(says) || listOf("pause", "stop").any {
+    val id = context.resources.getIdentifier("lockscreen_transport_${it}_description", "string", "android")
+    val word = if (id == 0) return@any false else context.getString(id)
+    word != context.getString(android.R.string.cancel) && says.startsWith(word.take(4), true)
+}
+
+/** What Android's own clock says where that begins another way. */
+private val RUNS = Regex(
+    "\\bpau|^(sto|anhalt|interro|laat wag|durdur|fasil|keskey|pysäy|hentik|gera hlé|întrer|začasno|ndërpr|стоп|призуп|opri|dừng|일시|השהה|עצור|توقف|შეჩერ|ឈប់|തൽക്കാലം|पॉज़|ପଜ୍|થોભ|ရပ်)",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun View.chronometer(): Chronometer? = this as? Chronometer ?: (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.chronometer() }
 

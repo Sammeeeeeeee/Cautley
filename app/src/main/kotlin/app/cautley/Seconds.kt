@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -23,7 +24,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -250,6 +250,8 @@ const val DISCS = "disc"
 class Week(context: Context, now: Long) {
     private val today = Calendar.getInstance().apply { timeInMillis = now }
     private val locale = context.resources.configuration.locales[0]
+    /** Whether it is read from the right. */
+    val back = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
     val at = (today.get(Calendar.DAY_OF_WEEK) - today.firstDayOfWeek + 7) % 7
     val days = List(7) {
         if (it == at) "%d".format(today.get(Calendar.DAY_OF_MONTH))
@@ -260,7 +262,7 @@ class Week(context: Context, now: Long) {
 /** The [week] along [line], with today's number in a disc. */
 fun DrawScope.week(week: Week, line: Rect, cut: Cut, palette: Palette, dp: Float, alpha: Float, stands: (String, Offset, Float) -> Unit) = week.days.forEachIndexed { i, text ->
     val along = lerp(DISC * dp, line.width - DISC * dp, i / 6f)
-    val at = Offset(if (layoutDirection == LayoutDirection.Rtl) line.right - along else line.left + along, line.top)
+    val at = Offset(if (week.back) line.right - along else line.left + along, line.top)
     val today = i == week.at
     if (today) {
         drawCircle(palette.ink, DISC * dp * alpha, at)

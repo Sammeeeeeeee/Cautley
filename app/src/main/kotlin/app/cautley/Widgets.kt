@@ -328,6 +328,11 @@ private class Bare(context: Context) : AppWidgetHostView(context) {
     /** Whether the glass is light, or null to leave the widget as it came. */
     var light: Boolean? = null
 
+    init {
+        // The home screen goes from left to right in every language. What others make goes the way of the phone.
+        layoutDirection = LAYOUT_DIRECTION_LOCALE
+    }
+
     override fun updateAppWidget(views: RemoteViews?) {
         super.updateAppWidget(views)
         settle()

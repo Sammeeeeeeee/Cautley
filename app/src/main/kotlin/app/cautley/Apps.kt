@@ -217,8 +217,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         profiles = people
         named = found
         val allowed = withContext(Dispatchers.IO) { allowed() }
-        // An hour changes little about a fortnight.
-        if (!Thrift.on || time.isEmpty() || SystemClock.elapsedRealtime() - timed > 3_600_000) {
+        // An hour changes little about a fortnight, and Android has to add up every day of it.
+        if (!allowed) time = emptyMap()
+        else if (time.isEmpty() || SystemClock.elapsedRealtime() - timed > 3_600_000) {
             time = withContext(Dispatchers.IO) { time() }
             timed = SystemClock.elapsedRealtime()
         }

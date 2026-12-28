@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.launch
 
 /** What the launcher does when another app says so. */
@@ -65,10 +68,12 @@ class Offers : ComponentActivity() {
         )
         setContent {
             val palette = colours(null, cautley.choices).page
-            Box(Modifier.fillMaxSize().background(palette.ground)) {
-                Hall("Cautley", palette, ::finish) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
-                        items(offers) { (name, order) -> Line(name, palette) { choose(name, order) } }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.fillMaxSize().background(palette.ground)) {
+                    Hall("Cautley", palette, ::finish) {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
+                            items(offers) { (name, order) -> Line(name, palette) { choose(name, order) } }
+                        }
                     }
                 }
             }

@@ -28,10 +28,8 @@ class Finder(private val context: Context) {
         val least = all.min()
         val range = (all.max() - least).coerceAtLeast(.01f)
         val found = picture(near.wide, near.tall) { x, y -> ((near[0, x, y] - least) / range * 255).roundToInt() * 0x010101 or (255 shl 24) }
-        // Half of it could pass for all of it.
-        val fresh = File("${file.path}.new")
-        fresh.outputStream().use { found.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        fresh.renameTo(file)
+        // With no room to keep it, it is still found.
+        runCatching { file.renew { found.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         return found
     }
 

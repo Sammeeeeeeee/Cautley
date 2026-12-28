@@ -306,7 +306,20 @@ class BehindTest : Rig() {
         hang(Wall.Dusk)
         choices.face = Face.Line
         grey("No clear subject in this photo")
+        // A lack of memory passes. The next time somebody comes here, it looks again.
+        assertEquals(Depth.NO_ROOM, Depth.why(IllegalStateException(OutOfMemoryError())))
+        assertEquals(Depth.NO_SUBJECT, Depth.why(IllegalStateException()))
         hang(Wall.Horse)
+        wait { pictures.day!!.near != null }
+        tap("Done")
+        rule.mainClock.advanceTimeBy(1000)
+        settle()
+        pictures.day!!.run { near = null; lost = Depth.NO_ROOM }
+        settle()
+        assertEquals(Depth.NO_ROOM, pictures.day!!.lost)
+        edit()
+        wait { pictures.day!!.run { near != null && lost == null } }
+        tap("Fill")
         choices.face = Face.Stacked
         wait { find("Behind the subject").fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.StateDescription) == null && this[SemanticsProperties.Selected] } }
     }

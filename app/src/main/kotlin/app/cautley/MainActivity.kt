@@ -23,6 +23,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -92,7 +94,8 @@ class MainActivity : ComponentActivity() {
         unhear = music.watch()
         cautley.looks.publish()
         val feel = Feel(applicationContext)
-        setContent { CompositionLocalProvider(LocalFeel provides feel) { Launcher(apps, choices, pictures, music, widgets, visit) } }
+        // All of it is drawn from left to right, so what can be touched has to lie that way too, whatever the language.
+        setContent { CompositionLocalProvider(LocalFeel provides feel, LocalLayoutDirection provides LayoutDirection.Ltr) { Launcher(apps, choices, pictures, music, widgets, visit) } }
     }
 
     override fun onStart() {

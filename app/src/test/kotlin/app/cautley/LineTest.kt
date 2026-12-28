@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.drawable.Icon
@@ -36,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.util.ReflectionHelpers
+import java.util.Locale
 
 /** What stands in the line with the clock: tasks from other apps, and what is going on right now. */
 class LineTest : Rig() {
@@ -201,8 +204,62 @@ class LineTest : Rig() {
             })
         }).build()
 
+    /** An app that came with a phone of Samsung. */
+    private fun samsung() {
+        ShadowBuild.setManufacturer("samsung")
+        install("Clock", 0)
+        shadowOf(app.packageManager).getInternalMutablePackageInfo("app.clock").applicationInfo!!.run { flags = flags or ApplicationInfo.FLAG_SYSTEM }
+    }
+
+    @Test
+    fun `only what came with a Samsung phone can say it Samsung's way`() {
+        fun live(from: String) = Live.of(from(from, 1, timer("Pause")), app)
+        install("Clock", 0)
+        assertNull(live("app.clock"))
+        ShadowBuild.setManufacturer("samsung")
+        assertNull(live("app.clock"))
+        samsung()
+        assertEquals("Timer", live("app.clock")?.title)
+        assertTrue(live("app.clock")!!.ticks)
+        assertNull(live("app.maps"))
+        assertNull(live("app.nowhere"))
+        // One that Android marks is shown, but what only Samsung knows of is left alone.
+        val marked = Live.of(from("app.maps", 1, timer("Pause").apply { flags = flags or Notification.FLAG_PROMOTED_ONGOING }), app)
+        assertEquals("Timer" to false, marked?.title to marked?.ticks)
+    }
+
+    /** What pauses, what stops and what goes on, as Android's own clock says it. */
+    @Test
+    fun `a button that pauses is known in other languages`() {
+        val said = """
+            en Pause Stop Resume Reset
+            de Pausieren Anhalten Fortsetzen Zurücksetzen
+            fr Interrompre Arrêter Reprendre Réinitialiser
+            es Pausar Detener Reanudar Reiniciar
+            it Pausa Interrompi Riprendi Azzera
+            pl Wstrzymaj Stop Wznów Resetuj
+            nl Pauzeren Stoppen Hervatten Resetten
+            sv Pausa Stopp Återuppta Avbryt
+            fi Keskeytä Pysäytä Jatka Nollaa
+            tr Duraklat Durdur Devam Sıfırla
+            ru Приостановить Стоп Продолжить Сбросить
+            uk Призупинити Зупинити Відновити Скинути
+            ja 一時停止 停止 再開 リセット
+            ko 일시중지 중지 계속 초기화
+            zh 暂停 停止 继续 重置
+            ar إيقاف توقف استئناف إلغاء
+            iw השהה עצור המשך איפוס
+        """.trimIndent().lines().map { it.split(" ") }
+        for ((tongue, pause, stop, resume, reset) in said) {
+            val there = app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(tongue)) })
+            assertEquals(tongue, listOf(true, true, false, false), listOf(pause, stop, resume, reset).map { stops(it, there) })
+        }
+        assertTrue(stops("일시정지", app))
+    }
+
     @Test
     fun `the timer of a Samsung phone counts down`() {
+        samsung()
         val ears = Robolectric.buildService(Notices::class.java).create().get()
         val group = timer("Pause").apply { flags = flags or Notification.FLAG_GROUP_SUMMARY }
         shadowOf(ears).run {

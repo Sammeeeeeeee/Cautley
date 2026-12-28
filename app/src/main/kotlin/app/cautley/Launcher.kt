@@ -306,8 +306,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     SideEffect { stage.unfolded = unfolded::value }
     val may = motion.lookOpen || !Thrift.on
     val deep = choices.behind || choices.tilt || choices.sun || motion.lookOpen
-    LaunchedEffect(picture, deep, may, visit.arrivals) {
-        if (deep) pictures.seek(night, may)
+    LaunchedEffect(picture, deep, may, motion.lookOpen, visit.arrivals) {
+        if (deep) pictures.seek(night, may, motion.lookOpen)
     }
     // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
     var painting by remember { mutableStateOf<Job?>(null) }
@@ -720,7 +720,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 }
                 Events(visit, lives, choices, stage, clockPalette)
                 LetterApps(groups, stage, page, taps)
-                if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Done" }.clickable(null, null) { motion.moveLook(false) })
+                if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Close" }.clickable(null, null) { motion.moveLook(false) })
             }
             Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
             Settled(air, stage)
