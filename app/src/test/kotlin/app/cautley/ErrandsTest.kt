@@ -159,9 +159,13 @@ class ErrandsTest : Rig() {
         settle()
         shot("hint")
         find("Robin, Messages").assertIsDisplayed()
+        fun left() = find("Robin, Messages").fetchSemanticsNode().boundsInRoot.left
+        val dock = SIDE * rule.density.density
+        assertEquals(dock, left(), 1f)
         // In the list only the one above the search bar is there.
         list()
         rule.onAllNodes(hasContentDescription("Robin, Messages")).assertCountEquals(1)
+        assertEquals(dock, left(), 1f)
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
         back(NOON + 11 * 60_000)

@@ -4,7 +4,7 @@
 - **Suggested actions:** what you are likely to do next stands above the search bar, such as a chat to answer, the way home or a call to join. Whoever you nearly always answer stands above the dock while they wait. Switch it on in Settings
 
 **Changed**
-- **Intelligent dock:** it is right more often, goes on learning at night while the phone charges, and the app list begins with what just missed the dock
+- **Intelligent dock:** it is right more often, goes on learning at night while the phone charges, and in the app list its four are followed by what just missed them
 - **Wallpapers:** one only stays once you tap the tick
 - **Dock:** it keeps its size, and the player's buttons line up with it
 - **Right-to-left languages:** what you touch is where you see it

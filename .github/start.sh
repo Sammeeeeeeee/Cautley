@@ -157,7 +157,7 @@ done; done
 # The home app starts again at once when it is closed, and would write back what it knows.
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 keep suggests=true errands=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
-adb shell input swipe 540 1500 540 300 200; sleep 3; adb exec-out screencap -p > pills.png; adb shell input keyevent BACK
+adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png; adb shell input keyevent BACK
 # What it learns at night goes on without falling over.
 adb shell cmd jobscheduler run -f app.cautley 1; sleep 15; adb logcat -d -b crash | grep -q 'app.cautley' && { echo "== night: FELL OVER"; bad=1; }
 adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png

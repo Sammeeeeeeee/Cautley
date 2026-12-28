@@ -52,6 +52,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     /** The dock at rest. */
     val dockWide get() = 2 * min(size.width / 2 - SIDE * dp, 220 * dp)
+    /** Where it begins, and the pills with it. */
+    val side get() = (size.width - dockWide) / 2
     /** It comes up a little narrower than that. */
     private val near get() = lerp(.92f, 1f, motion.arrived)
 
@@ -181,7 +183,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val pills: List<Rect>
         get() {
             fun pill(x: Float, y: Float, half: Size) = Rect(x - half.width, y - half.height, x + half.width, y + half.height)
-            if (above > .01f) return listOf(pill(size.width / 2, hintY, Size(wide, chip) * (lerp(.7f, 1f, above) / 2)))
+            if (above > .01f) return listOf((Size(wide, chip) * (lerp(.7f, 1f, above) / 2)).let { pill(side + it.width, hintY, it) })
             if (shelf < .01f * tier) return emptyList()
             // At first none of them reaches further than the search bar.
             val edge = lerp(bar.left, -200 * dp, shelf / tier)

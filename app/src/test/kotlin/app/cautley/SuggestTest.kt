@@ -103,7 +103,7 @@ class SuggestTest : Rig() {
     }
 
     @Test
-    fun `whatever just missed the dock begins the list, and stays there while it is open`() {
+    fun `the list begins with the dock, then whatever just missed it, and stays so while it is open`() {
         begin()
         suggest(true)
         val rest = apps.all.filter { it !in apps.dock }.map(App::name)
@@ -117,6 +117,8 @@ class SuggestTest : Rig() {
         shot("next")
         fun top(name: String) = rule.onNode(hasText(name)).fetchSemanticsNode().boundsInRoot.top
         assertTrue(rest.filter { it != next[0] }.all { top(it) > top(next[0]) })
+        assertEquals(TOP, dock().size)
+        assertTrue(dock().all { find(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top < top(next[0]) })
         val before = apps.next
         SystemClock.setCurrentTimeMillis(NOW + 7 * HOUR)
         done { apps.refresh() }

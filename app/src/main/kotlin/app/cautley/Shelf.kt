@@ -36,6 +36,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -63,7 +64,7 @@ fun Shelf(errands: () -> List<Errand>, typed: Boolean, stage: Stage, palette: Pa
     val stocked = animateFloatAsState(if (there) 1f else 0f, spring(.85f, 420f))
     val widths = remember(shown) { mutableStateListOf(*Array(shown.size) { 0f }) }
     val lined = remember(widths) { {
-        var x = SIDE * stage.dp - scroll.value
+        var x = stage.side - scroll.value
         widths.map { Offset(x + it / 2, it / 2).also { one -> x += 2 * one.y + BETWEEN * stage.dp } }
     } }
     SideEffect {
@@ -86,7 +87,7 @@ fun Shelf(errands: () -> List<Errand>, typed: Boolean, stage: Stage, palette: Pa
                 onDragStarted = { motion.grab() }, onDragStopped = { motion.settle(-it / stage.travel) },
             )
             .horizontalScroll(scroll, enabled = motion.listOpen && there)
-            .padding(horizontal = SIDE.dp),
+            .padding(horizontal = Dp(stage.side / stage.dp)),
         Arrangement.spacedBy(BETWEEN.dp),
     ) { shown.forEachIndexed { i, it -> Pill(it, it.app?.list, stage, palette, motion.listOpen && there, Modifier.onSizeChanged { widths[i] = it.width.toFloat() }, start) } }
 }
@@ -109,12 +110,13 @@ fun Hint(errand: () -> Errand?, stage: Stage, palette: Palette, start: (Errand, 
     val it = now ?: last
     // Nobody can tap what they cannot see.
     if (it == null || !there) return
-    Box(Modifier.fillMaxWidth().graphicsLayer {
+    Box(Modifier.padding(start = Dp(stage.side / stage.dp)).graphicsLayer {
+        transformOrigin = TransformOrigin(0f, .5f)
         translationY = stage.hintY - size.height / 2
         alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
         lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
-    }, Alignment.Center) {
-        Pill(it, it.app?.home, stage, palette, now != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.widthIn(max = Dp(stage.size.width / stage.dp - 2 * MARGIN)), start)
+    }) {
+        Pill(it, it.app?.home, stage, palette, now != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.widthIn(max = Dp(stage.dockWide / stage.dp)), start)
     }
 }
 
