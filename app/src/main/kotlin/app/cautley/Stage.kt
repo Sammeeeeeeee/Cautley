@@ -40,7 +40,6 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val first get() = statusBar + 56 * dp
     val dockY get() = size.height - max(navigationBar + 8 * dp, 26 * dp) - 38 * dp
     val travel get() = dockY - first
-    private val dockHalf get() = min(size.width / 2 - SIDE * dp, 220 * dp) * lerp(.78f, 1f, motion.arrived)
 
     val keyboardTop: Float
         get() {
@@ -53,6 +52,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     /** The dock at rest. */
     val dockWide get() = 2 * min(size.width / 2 - SIDE * dp, 220 * dp)
+    /** It comes up a little narrower than that. */
+    private val near get() = lerp(.92f, 1f, motion.arrived)
 
     /** 1 when search waits in its bubble. Pulling the sheet down turns the bubble back into the dock. */
     val gathered get() = motion.gathered * smooth(.4f, 1f, motion.open)
@@ -80,7 +81,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
             val y = lerp(dock, barY, open)
             val turned = smooth(.08f, .9f, open)
             val pull = min(abs(motion.speed) * 2.2f, 9f) * dp
-            val half = dockHalf - pull * 1.6f
+            val half = dockWide / 2 * near - pull * 1.6f
             val tall = lerp(38f, 28f, turned) * dp + pull * .9f
             val low = motion.sunk * smooth(.4f, 1f, open) * 130 * dp
             return Rect(
@@ -94,11 +95,17 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The one piece of glass. */
     val glass get() = bar.run { copy(top = top - rise) }
     val round get() = bar.height / 2
+    /** How wide the glass is, next to the dock at rest. The upper floor is laid out for that, and shrinks along. */
+    val fit get() = bar.width / dockWide
 
     /** Four apps, then a narrower place for the chevron. Everything on the glass lines up with them. */
-    val pitch get() = (2 * dockHalf - 76 * dp) / 3.8f
-    fun slot(i: Int) = size.width / 2 - dockHalf + 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
-    val touch get() = min(72 * dp, (dockWide - 76 * dp) / 3.8f)
+    val pitch get() = (dockWide - 76 * dp) / 3.8f
+    /** How far into the dock at rest that is. */
+    fun inset(i: Int) = 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
+    fun slot(i: Int) = size.width / 2 + (inset(i) - dockWide / 2) * near
+    val touch get() = min(72 * dp, pitch)
+    /** Where the player has the cover of what is playing. */
+    val cover get() = Rect(glass.topLeft + Offset(inset(0), ROOM / 2 * dp) * fit, 27 * dp * fit)
 
     val lettersX get() = side(28 * dp - (1 - motion.out) * 70 * dp)
 
@@ -151,7 +158,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper(), changed) * (1 - away)
+    val rise get() = max(motion.card.coerceAtLeast(0f) * upper() * fit, changed) * (1 - away)
     private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
 
     /** Whether there is another floor on top of that, and how much of it is there. */

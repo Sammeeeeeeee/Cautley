@@ -68,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -335,9 +336,12 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         query.clearText()
         motion.reset()
         motion.leave()
-        list.scrollToItem(0)
-        workList.scrollToItem(0)
+        // Scrolling there would wait for a list that may never have been seen.
+        list.requestScrollToItem(0)
+        workList.requestScrollToItem(0)
     }
+    /** The last time it went out of view that everything has been put away for. */
+    var cleared by remember { mutableIntStateOf(-1) }
     LaunchedEffect(visit.leavings) {
         opening = null
         grown.snapTo(0f)
@@ -345,6 +349,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         widgets.edit(null)
         if (!music.playing) motion.shutCard()
         if (!visit.kept) clear()
+        cleared = visit.leavings
     }
     LaunchedEffect(motion.menuOpen) { if (!motion.menuOpen && carry.app == null) lift.let() }
     LaunchedEffect(widgets.editing) { motion.moveEdit(widgets.editing != null) }
@@ -365,7 +370,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(pictures.muzei, night) { if (pictures.muzei) Muzei.turns(context).collect { pictures.look(night) } }
     LaunchedEffect(choices.live) { Notices.again() }
     val lives by remember { derivedStateOf { apps.lives } }
-    LaunchedEffect(visit.covered) { if (visit.covered) motion.sink() else motion.rise() }
+    LaunchedEffect(visit.covered) { if (!visit.covered) motion.rise() }
     LaunchedEffect(stage) {
         // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
         snapshotFlow { Triple(stage.size, motion.listOpen || motion.settingsOpen || motion.menuOpen || motion.lookOpen, if (motion.lettersOpen) motion.side else 0) }.collect { (size, page, side) ->
@@ -379,6 +384,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     LaunchedEffect(visit.arrivals) {
         stage.source = top.indexOfFirst { it.app === apps.latest }.coerceAtLeast(0)
+        // Out of view nothing happens, so leaving may only be dealt with now. It must not undo this.
+        snapshotFlow { cleared == visit.leavings }.first { it }
         motion.arrive()
         // Back in search, there is more to type.
         if (!visit.kept || !motion.listOpen || motion.tucked) return@LaunchedEffect

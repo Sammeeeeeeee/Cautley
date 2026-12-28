@@ -56,9 +56,9 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     /** Whether [track] can be controlled, or is only what was playing last. */
     var live by mutableStateOf(false)
         private set
-    /** No more than there is room for, side by side. */
+    /** No more than there is room for beside play and next. Android itself shows no more buttons than that either, and apps put what matters first. */
     val extras by derivedStateOf {
-        state?.customActions.orEmpty().take(TOP + 1).mapNotNull { action ->
+        state?.customActions.orEmpty().take(TOP - 1).mapNotNull { action ->
             player?.let { Extra("${action.name}", it.packageName, action.icon) { it.transportControls.sendCustomAction(action, action.extras) } }
         }
     }
