@@ -3,13 +3,16 @@
 # usage: cost.sh <apk>...
 set -u
 home=app.cautley/.MainActivity
-prefs=/data/data/app.cautley/shared_prefs/home.xml
+data=/data/data/app.cautley
 other=com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 pid() { adb shell pidof app.cautley | tr -d '\r'; }
 theirs() { adb shell 'cat /proc/$(pidof system_server)/stat /proc/$(pidof com.android.providers.calendar)/stat 2> /dev/null' | sed 's/^.*) //' | awk '{ all += ($12 + $13) * 10 } END { print all + 0 }'; }
 drawn() { adb shell dumpsys gfxinfo app.cautley | awk '/Total frames rendered/ { print $4; exit }'; }
 away() { adb shell am start -W -a android.settings.SETTINGS > /dev/null; sleep "${1:-1}"; }
 threads() { adb shell "cat /proc/$(pid)/task/*/stat; sed 's/(.*)/(everything)/' /proc/$(pid)/stat" | sed -E 's/^[0-9]+ \((.*)\) (.*)$/\2 \1/' | awk '{ name = $51; for (i = 52; i <= NF; i++) name = name " " $i; all[name] += ($12 + $13) * 10 } END { for (name in all) print all[name] "\t" name }'; }
+
+# Puts a file where the launcher keeps its own.
+gives() { adb shell "cd $data; mkdir -p ${1%/*}; cat > $1; chown -R \$(stat -c %u:%g .) ${1%/*}; restorecon -RF $data/${1%/*}"; }
 
 # What it does.
 returns() { for _ in $(seq 20); do away; adb shell input keyevent HOME; sleep 2; done; }
@@ -43,7 +46,9 @@ for apk in "$@"; do
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map><boolean name="guided" value="true" /><boolean name="asked" value="true" /><boolean name="others" value="true" /><boolean name="suggests" value="true" /><boolean name="behind" value="true" /></map>
 P
-  adb shell "mkdir -p ${prefs%/*}; cat > $prefs; chown -R \$(stat -c %u:%g /data/data/app.cautley) ${prefs%/*}; restorecon -RF ${prefs%/*}" < prefs.xml
+  gives shared_prefs/home.xml < prefs.xml
+  # What somebody has opened in the last five weeks.
+  awk -v now="$(date +%s)" 'BEGIN { for (i = 2000; i > 0; i--) printf "%d000\t%d000\t1\t0\tapp%d/.Main0\n", now - i * 1500, now - i * 1500 + 60, i * i % 37 }' | gives files/habits
   # Android starts it for this at once, and what it reads then it writes back later.
   adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
   # As it is on a phone that has had a night to itself.

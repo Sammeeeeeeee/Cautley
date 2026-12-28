@@ -158,7 +158,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper() * fit, changed) * (1 - away) + shelf
+    val rise get() = max(if (motion.card > 0) motion.card * upper() * fit else 0f, changed) * (1 - away) + shelf
 
     /** On the search bar it grows one for the pills. They make way for whatever is typed, and for work. */
     var shelved by mutableStateOf(false)
@@ -168,6 +168,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
 
     /** The one that is all but certain stands above the dock, as long as nothing else is open, and the clock makes room for it. */
+    var hints by mutableStateOf(false)
     var hinted by mutableStateOf({ 0f })
     var wide by mutableFloatStateOf(0f)
     val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))

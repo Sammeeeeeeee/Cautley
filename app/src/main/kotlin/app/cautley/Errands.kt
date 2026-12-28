@@ -94,7 +94,7 @@ class Errands(private val context: Context) {
         wits.now.chances(known?.did.orEmpty(), Moment("", System.currentTimeMillis()), waiting)
     }
 
-    fun proven() = known?.proven().orEmpty()
+    suspend fun proven() = withContext(Dispatchers.Default) { known?.proven().orEmpty() }
 
     suspend fun study() {
         val past = withContext(disk) { read() }

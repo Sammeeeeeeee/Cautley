@@ -72,7 +72,8 @@ fun Shelf(errands: List<Errand>, typed: Boolean, stage: Stage, palette: Palette,
         stage.shelved = shown.isNotEmpty()
         stage.stocked = stocked::value
     }
-    if (shown.isEmpty() || !motion.listOpen && motion.open < .01f) return
+    val open by remember { derivedStateOf { motion.listOpen || motion.open >= .01f } }
+    if (shown.isEmpty() || !open) return
     Row(
         Modifier
             .graphicsLayer {
@@ -103,6 +104,7 @@ fun Hint(errand: Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) 
     var last by remember { mutableStateOf(errand) }
     SideEffect {
         if (errand != null) last = errand
+        stage.hints = errand != null
         stage.hinted = up::value
     }
     val there by remember { derivedStateOf { stage.above > .01f } }
@@ -114,7 +116,7 @@ fun Hint(errand: Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) 
         alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
         lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
     }, Alignment.Center) {
-        Pill(it, it.app?.home, stage, palette, errand != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.height(Dp(stage.chip / stage.dp + 8)).widthIn(max = Dp(stage.dockWide / stage.dp)), start)
+        Pill(it, it.app?.home, stage, palette, errand != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.height(Dp(stage.chip / stage.dp + 8)).widthIn(max = Dp(stage.size.width / stage.dp - 2 * MARGIN)), start)
     }
 }
 

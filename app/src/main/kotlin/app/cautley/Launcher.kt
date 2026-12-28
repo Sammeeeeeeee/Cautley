@@ -100,6 +100,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +117,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -800,7 +802,8 @@ private fun Search(
     go: () -> Unit,
 ) {
     val motion = stage.motion
-    if (!motion.listOpen && motion.open < .01f) return
+    val there by remember { derivedStateOf { motion.listOpen || motion.open >= .01f } }
+    if (!there) return
     val context = LocalContext.current
     val shown by animateFloatAsState(if (unknown != null && elsewhere.isNotEmpty()) 1f else 0f, spring(.55f, 420f))
     val active = motion.listOpen && !motion.tucked
@@ -884,12 +887,15 @@ private fun ClockTarget(now: Long, stage: Stage, twice: (() -> Unit)?, hold: () 
     val context = LocalContext.current
     val motion = stage.motion
     if (stage.size.height == 0f || motion.lettersOpen) return
-    val edge = EDGE * stage.dp
-    val at = stage.clock.run { copy(left = maxOf(left, edge), right = minOf(right, stage.size.width - edge)) }
     Box(
         Modifier
-            .offset { IntOffset(at.left.roundToInt(), at.top.roundToInt()) }
-            .size(Dp(at.width / stage.dp), Dp(at.height / stage.dp))
+            // Read here, and not above, or all of this would be made anew for every frame in which the clock moves.
+            .layout { measurable, _ ->
+                val edge = EDGE * stage.dp
+                val at = stage.clock.run { copy(left = maxOf(left, edge), right = minOf(right, stage.size.width - edge)) }
+                val placed = measurable.measure(Constraints.fixed(at.width.roundToInt().coerceAtLeast(0), at.height.roundToInt().coerceAtLeast(0)))
+                layout(placed.width, placed.height) { placed.place(at.left.roundToInt(), at.top.roundToInt()) }
+            }
             .semantics { contentDescription = android.text.format.DateFormat.getTimeFormat(context).format(now) }
             .combinedClickable(null, null, onLongClickLabel = "Change the clock", onLongClick = hold, onDoubleClick = twice) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) },
     )

@@ -74,7 +74,7 @@ private fun Stage.shrunk(foot: Float, rest: Rest): Float {
 
 /** Where the middle of its foot will be, and how much smaller it is there, once nothing moves any more. */
 fun Stage.settled(): Pair<Offset, Float> {
-    val foot = foot((if (motion.cardOpen && !motion.lookOpen) upper() else 0f) + hinted().coerceIn(0f, 1f) * room)
+    val foot = foot((if (motion.cardOpen && !motion.lookOpen) upper() else 0f) + (if (hints) room else 0f))
     return Offset(size.width / 2, foot) to shrunk(foot, form.rest)
 }
 
