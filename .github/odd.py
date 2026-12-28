@@ -50,6 +50,10 @@ def swipe(a, b, c, d, ms=250, wait=2):
     w, h = size(); sh(f"input swipe {int(w*a)} {int(h*b)} {int(w*c)} {int(h*d)} {ms}"); nap(wait)
 def key(k, wait=2): sh(f"input keyevent {k}"); nap(wait)
 def go(wait=4): sh("input keyevent 3"); nap(wait)
+# Home pressed at home brings up search, so it takes a second look.
+def bare():
+    go(3)
+    if at("Search apps", 1): go(3)
 def alive(): return sh("pidof app.cautley").strip()
 def crash():
     c = sh("logcat -b crash -d")
@@ -72,8 +76,7 @@ def ready():
     sh(f"cmd package set-home-activity {HOME}")
     sh("cmd appops set app.cautley GET_USAGE_STATS allow; cmd notification allow_listener app.cautley/app.cautley.Notices")
     sh(f"am start -W -n {HOME}"); nap(8); shot("first")
-    tap("Start guide", 4); w, h = size(); sh(f"input tap {int(w*.17)} {int(h*.085)}"); nap(3)
-    go(5); shot("ready")
+    tap("Start guide", 4); w, h = size(); sh(f"input tap {int(w*.17)} {int(h*.085)}"); nap(4); shot("ready")
     if not at("Widgets"): say("NOT READY"); sys.exit(1)
     settings_on = "/data/data/app.cautley/shared_prefs/home.xml"; say(sh(f"cat {settings_on}")[:1500])
 
@@ -86,13 +89,13 @@ def race():
         i = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", bin=True))).convert("RGB"); w, h = i.size
         return i.crop((0, int(h * .9), w, h))
     def off(a, b): return sum(1 for p in ImageChops.difference(a, b).convert("L").resize((200, 40)).getdata() if p > 30)
-    go(3); say("still", off(dock(), dock()))
+    bare(); say("still", off(dock(), dock()))
     def way(name, times, back):
         lost = tried = 0
         for i in range(times):
-            go(3); good = dock(); w, h = size()
+            bare(); good = dock(); w, h = size()
             swipe(.5, .7, .5, .25, wait=3); sh(f"input tap {int(w*.2)} {int(h*.117)}"); nap(4)
-            if front() == "app.cautley": shot(f"{name} {i} no app opened"); go(3); go(3); continue
+            if front() == "app.cautley": shot(f"{name} {i} no app opened"); continue
             tried += 1; back(); d = off(good, dock()); say(name, i, "off by", d); shot(f"{name} {i} off by {d}"); lost += d > 200
             if d > 200: nap(20); say("  20 s later", off(good, dock())); swipe(.5, .01, .5, .6, 300); key(4, 3); say("  after the notifications", off(good, dock())); shot(f"{name} {i} after notifications")
         say("==", name, "different", lost, "of", tried, "tries of", times)
@@ -130,7 +133,6 @@ def flows():
     adb("push", "app/src/main/res/raw/horse.webp", "/sdcard/Pictures/horse.webp")
     sh("content call --uri content://media --method scan_file --arg /storage/emulated/0/Pictures/horse.webp")
     sh("am force-stop app.cautley"); go(8); shot("home before a wallpaper")
-    def bare(): go(3); (go(3) if at("Search apps", 1) else None)
     def settings(): bare(); hold(w * .5, h * .12)
     def dock():
         p = at("Widgets"); return p[1] if p else int(h * .93)
@@ -175,7 +177,6 @@ def flows():
 # ---- Phones and settings nobody here has.
 def odd():
     ready()
-    def bare(): go(3); (go(3) if at("Search apps", 1) else None)
     def walk(tag, short=False):
         w, h = size(); say(tag, w, h, alive()); bare(); shot(tag + " home")
         swipe(.5, .7, .5, .25, wait=3); shot(tag + " list"); sh("input text ca"); nap(2); shot(tag + " typed"); bare()
