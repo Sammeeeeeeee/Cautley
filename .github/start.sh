@@ -85,13 +85,6 @@ adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
-# Only the tick keeps a wallpaper.
-tries() { adb shell input swipe 540 900 540 900 900; sleep 2; press "Wallpaper"; press "$1" once; sleep 4; adb exec-out screencap -p > "$2.png"; }
-hangs() { sleep 4; now=$(adb shell cat $prefs | sed -n 's/.*name="dayWall">\([^<]*\).*/\1/p' | tr -d '\r'); [ "$now" = "$1" ] && echo "== $1 hangs" || { echo "== $now HANGS, not $1"; bad=1; }; }
-tries "Dune" tried; adb shell input keyevent HOME; hangs Sierra
-tries "Dune" chosen; press "Done"; hangs Dune
-adb shell ls "$files/earlier" | grep -q Sierra || { echo "== nothing from EARLIER"; bad=1; }
-adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 6
 # What Android does not allow yet is asked once.
 keep asked=; stays setup
 press "Done"
@@ -214,4 +207,13 @@ if [ -n "$work" ] && adb shell am start-user -w "$work" | grep -q Success; then
 else
   echo "== profile: this phone cannot make one, so work is not tried"
 fi
+
+# Only the tick keeps a wallpaper. The home gesture starts the home app anew if it was opened in another way, so that comes first.
+tries() { adb shell input swipe 540 900 540 900 900; sleep 3; press "Wallpaper"; press "$1" once; sleep 5; adb exec-out screencap -p > "$2.png"; }
+hung() { sleep 5; now=$(adb shell cat $prefs | sed -n 's/.*name="dayWall">\([^<]*\).*/\1/p' | tr -d '\r'); [ "$now" = "$1" ] && echo "== $1 hangs" || { echo "== $now HANGS, not $1"; bad=1; }; }
+adb shell cmd package set-home-activity $home; adb shell input keyevent HOME; sleep 10
+adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 8
+tries "Dune" tried; adb shell input keyevent HOME; hung Sierra
+tries "Dune" chosen; press "Done"; hung Dune
+adb shell ls "$files/earlier" | grep Sierra || { echo "== nothing from EARLIER"; bad=1; }
 exit $bad

@@ -2,7 +2,7 @@ name: Start
 
 on:
   pull_request:
-  # Asked for by hand, it also says what the launcher costs.
+  # Asked for by hand, it says what the launcher costs, beside the last release.
   workflow_dispatch:
 
 jobs:
@@ -49,13 +49,16 @@ jobs:
           mv tester/build/outputs/apk/debug/tester-debug.apk tester.apk
 
       - name: Start
+        if: github.event_name != 'workflow_dispatch'
         run: |
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
           .github/start.sh last.apk new.apk tester.apk
 
       - name: Cost
         if: github.event_name == 'workflow_dispatch'
-        run: .github/cost.sh
+        run: |
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
+          .github/cost.sh last.apk new.apk
 
       - uses: actions/upload-artifact@v5
         if: always()
@@ -63,4 +66,5 @@ jobs:
           name: pictures
           path: |
             *.png
+            cost-*.txt
             app/build/outputs/mapping/release/mapping.txt
