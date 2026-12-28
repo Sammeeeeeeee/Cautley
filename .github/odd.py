@@ -182,14 +182,14 @@ def odd():
         swipe(.5, .7, .5, .25, wait=3); shot(tag + " list"); sh("input text ca"); nap(2); shot(tag + " typed"); bare()
         hold(w * .5, h * .12); hold(w * .06, h * .3) if not at("Permissions", 2) else None; shot(tag + " settings")
         if not short: swipe(.5, .8, .5, .2, 400); shot(tag + " settings below")
-        go(3); swipe(.985, .3, .985, .5, 600, 3); shot(tag + " letters"); go(3)
+        bare(); swipe(.985, .3, .985, .5, 600, 3); shot(tag + " letters"); bare()
         p = at("Widgets", 2)
-        if p: sh(f"input tap {p[0]} {p[1]}"); nap(3); shot(tag + " floor"); go(3)
+        if p: sh(f"input tap {p[0]} {p[1]}"); nap(3); shot(tag + " floor"); bare()
         c = [b for t, d, b, _ in nodes() if re.fullmatch(r"\D{0,4}\d?\d:\d\d.{0,4}", d) and b[3] - b[1] > h * .1]
-        if c: b = c[0]; hold((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); shot(tag + " editor"); key(4); go(3)
+        if c: b = c[0]; hold((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); shot(tag + " editor"); key(4); bare()
         if p and not short:
             d = [b for t, d, b, q in nodes() if q == "app.cautley" and d and abs((b[1] + b[3]) / 2 - p[1]) < 30 and d != "Widgets"]
-            if d: hold((d[0][0] + d[0][2]) / 2, p[1]); shot(tag + " menu"); key(4); go(3)
+            if d: hold((d[0][0] + d[0][2]) / 2, p[1]); shot(tag + " menu"); key(4); bare()
         crash()
     def shape(w=None, h=None, d=None):
         sh(f"wm size {w}x{h}" if w else "wm size reset"); sh(f"wm density {d}" if d else "wm density reset"); nap(6)
@@ -211,8 +211,8 @@ def odd():
     sh("settings put global animator_duration_scale 1; settings put global transition_animation_scale 1; settings put global window_animation_scale 1")
     sh("settings put system time_12_24 12"); nap(2); step(walk, "twelve hours", True); sh("settings put system time_12_24 24")
     def meanwhile():
-        w, h = size(); go(3); hold(w * .5, h * .14); tap("Gestures", 3, scroll=True); letters(1.15); shot("font changed in a room"); letters(1.0)
-        go(3); hold(w * .5, h * .14); sh("cmd uimode night yes"); nap(5); shot("dark while in settings"); sh("cmd uimode night no"); nap(3); go(3)
+        w, h = size(); bare(); hold(w * .5, h * .14); tap("Gestures", 3, scroll=True); letters(1.15); shot("font changed in a room"); letters(1.0)
+        bare(); hold(w * .5, h * .14); sh("cmd uimode night yes"); nap(5); shot("dark while in settings"); sh("cmd uimode night no"); nap(3); bare()
         swipe(.5, .7, .5, .25, wait=2); sh("input text cal"); nap(2); letters(1.15); shot("font changed while searching"); letters(1.0)
     step(meanwhile)
 
