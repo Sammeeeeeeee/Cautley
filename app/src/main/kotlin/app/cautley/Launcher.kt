@@ -129,11 +129,13 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -441,6 +443,18 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         motion.touched = SystemClock.uptimeMillis()
         while (true) delay((motion.touched + IDLE - SystemClock.uptimeMillis()).takeIf { it > 0 } ?: break)
         motion.moveCard(false)
+    }
+    // A widget that only passes by does not count as seen.
+    LaunchedEffect(pager) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow {
+                val all = choices.widgets.keys.toList()
+                all to if (motion.cardOpen && !motion.listOpen && !motion.settingsOpen) all.getOrNull(pager.settledPage - 1) else null
+            }.collectLatest { (_, seen) ->
+                if (seen != null) delay(GLANCE)
+                widgets.seen(seen)
+            }
+        }
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.drop(1).collect { if (motion.cardOpen && pager.isScrollInProgress) feel.step() }
@@ -994,6 +1008,7 @@ private const val WIDE = 76
 private const val REACH = 110
 /** How long the panel stays without a touch, in milliseconds. */
 private const val IDLE = 10_000L
+private const val GLANCE = 250L
 
 private fun Rect.pixels() = PixelRect(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
 

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.os.bundleOf
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import kotlin.math.roundToInt
@@ -81,7 +82,19 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
         if (gone.isNotEmpty()) choices.lost = gone
         gone.keys.forEach { remove(it).finish() }
     }
-    fun stop() = runCatching { host.stopListening() }
+    fun stop() {
+        seen(null)
+        runCatching { host.stopListening() }
+    }
+
+    /** Tells the apps that ask for it which widget can be seen now, if any, so that the others can rest. Android keeps the answer until the phone restarts. */
+    fun seen(now: Int?) = runCatching {
+        for (id in choices.widgets.keys) {
+            if (info(id)?.activityInfo?.metaData?.getBoolean(SEEN) != true) continue
+            val known = manager.getAppWidgetOptions(id)
+            if (!known.containsKey(SEEN) || known.getBoolean(SEEN) != (id == now)) manager.updateAppWidgetOptions(id, bundleOf(SEEN to (id == now)))
+        }
+    }
 
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
     fun label(info: AppWidgetProviderInfo): String = info.loadLabel(activity.packageManager)
@@ -286,6 +299,8 @@ class Widgets(private val activity: ComponentActivity, private val choices: Choi
 
     companion object {
         const val HOST = 1
+        /** An app asks for this with a <meta-data> of its widget, and finds the answer under the same name in the widget's options. */
+        const val SEEN = "app.cautley.SEEN"
         private const val SET_UP = 7
         private const val CHANGE = 8
         /** How tall a new one may be, in dp. A finger can choose any other height. */
