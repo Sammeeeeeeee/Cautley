@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -377,10 +378,12 @@ private fun Press(name: String, modifier: Modifier, act: () -> Unit, draw: DrawS
 private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
     val height by animateFloatAsState(if (music.playing) 1f else 0f, spring(1f, 200f))
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(music.playing, Thrift.on) {
-        // About thirty times a second, which is kinder to the battery. Out of sight there are no frames, so it waits.
+    // Under the notification panel there is nothing to see of it. Out of sight there are no frames, so it waits.
+    val moves = music.playing && LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(moves, Thrift.on) {
+        // About thirty times a second, which is kinder to the battery.
         var last = 0L
-        while (music.playing) {
+        while (moves) {
             withFrameNanos {
                 if (last != 0L) time += ((it - last) / 1e9f).coerceAtMost(.05f)
                 last = it

@@ -11,3 +11,4 @@
 - **Timers:** Samsung's show in more languages
 - **Full phone:** with no room for a new wallpaper or look, the old one stays
 - **Battery:** the calendar, app list and album cover are only read again when something has changed
+- **Smoother:** coming home, the app list and changing the clock take less work

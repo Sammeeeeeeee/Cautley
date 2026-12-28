@@ -418,7 +418,8 @@ fun TopApps(
             if (inDock) count((1 - smooth(.05f, .3f, open)) * stage.aside(i))
             continue
         }
-        if (inDock) clipRect(bottom = stage.bar.top) { icon() } else icon()
+        if (!inDock) icon()
+        else if (y - icon * .65f < stage.bar.top) clipRect(bottom = stage.bar.top) { icon() }
         val told = told(open) * smooth(.45f, 1f, here)
         if (told <= 0) continue
         count(told)

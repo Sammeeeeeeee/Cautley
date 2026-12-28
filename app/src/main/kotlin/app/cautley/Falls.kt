@@ -95,7 +95,8 @@ class Air {
 @Composable
 fun Moving(air: Air, visit: Visit, choices: Choices, forecast: Forecast, stage: Stage) {
     LaunchedEffect(forecast) {
-        snapshotFlow { listOf(visit.now, visit.arrivals, choices.weather, choices.place) }.collect { forecast.look(System.currentTimeMillis()) }
+        // Switched off, there is nothing to look after but that once.
+        snapshotFlow { if (choices.weather) listOf(visit.now, visit.arrivals, choices.place) else null }.collect { forecast.look(System.currentTimeMillis()) }
     }
     LaunchedEffect(air, forecast) {
         snapshotFlow { if (choices.weather) forecast.hours.weather(visit.now / 1000)?.only(choices.kinds) ?: Weather() else Weather() }
