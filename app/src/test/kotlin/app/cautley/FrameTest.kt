@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
@@ -37,8 +38,7 @@ class FrameTest : Rig() {
     @After
     fun stop() = Composer.setTracer(null)
 
-    @Test
-    fun `nothing is composed again for every frame`() {
+    private fun trace() {
         start()
         rule.mainClock.autoAdvance = false
         pass(120)
@@ -49,14 +49,34 @@ class FrameTest : Rig() {
             override fun traceEventEnd() {}
             override fun isTraceInProgress() = true
         })
+    }
+
+    private fun come() = rule.runOnUiThread {
+        visit.leavings++
+        visit.now += 60_000
+        visit.since = SystemClock.uptimeMillis()
+        visit.arrivals++
+    }
+
+    @Test
+    fun `coming home composes the clock again, and not all that is around it`() {
+        trace()
+        rule.runOnUiThread { visit.covered = true }
+        pass(2)
+        come()
+        pass(2)
+        rule.runOnUiThread { visit.covered = false }
+        pass(100)
+        val names = composed.keys.map { it.substringBefore(" (").substringAfterLast('.') }
+        assertTrue("Clock" in names)
+        assertEquals(emptyList<String>(), names.filter { it in listOf("Launcher", "AppList", "TopApps", "Backdrop", "Floor", "rememberTop") })
+    }
+
+    @Test
+    fun `nothing is composed again for every frame`() {
+        trace()
         val moves = listOf(
-            "coming home" to {
-                rule.runOnUiThread {
-                    visit.leavings++
-                    visit.since = SystemClock.uptimeMillis()
-                    visit.arrivals++
-                }
-            },
+            "coming home" to ::come,
             "the widgets" to { find("Widgets").performClick(); Unit },
             "away with them" to ::home,
             "the list" to {

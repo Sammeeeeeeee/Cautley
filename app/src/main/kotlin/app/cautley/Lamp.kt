@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -70,12 +71,12 @@ fun high(up: Boolean, through: Float) = if (up) sin(PI.toFloat() * through) else
 
 /** The light there is [now], if somebody wants it and there is a photo to [see] it on. */
 @Composable
-fun light(now: Long, choices: Choices, see: Boolean): State<Light> {
+fun light(now: () -> Long, choices: Choices, see: Boolean): State<Light> {
     val context = LocalContext.current
     val sky = remember { Sky(context, choices) }
-    val high = remember(now, choices.sun, choices.somewhere) { if (choices.sun) sky.at(now).let { (up, through) -> high(up, through) } else 1f }
+    val high by remember { derivedStateOf { if (choices.sun) sky.at(now()).let { (up, through) -> high(up, through) } else 1f } }
     val on = shown(choices.sun && see && !Thrift.on)
-    return remember(high) { derivedStateOf { if (on.value == 0f) Light() else light(high).by(on.value) } }
+    return remember { derivedStateOf { if (on.value == 0f) Light() else light(high).by(on.value) } }
 }
 
 /** How something of this colour [shines] on others: with all of its colour, or that of a bulb if it has none. And how it [looks] itself. */

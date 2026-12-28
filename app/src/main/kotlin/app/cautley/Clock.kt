@@ -121,7 +121,9 @@ private fun wish(now: Long, choices: Choices): Wish {
 }
 
 @Composable
-fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, light: () -> Light, choices: Choices, arrivals: Int, air: Air) {
+fun Clock(visit: Visit, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, light: () -> Light, choices: Choices) {
+    val now = visit.now
+    val air = visit.air
     val context = LocalContext.current
     val motion = stage.motion
     val wish = wish(now, choices)
@@ -152,10 +154,10 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val acts = remember(hour) {
         Snapshot.withoutReadObservation {
             choices.hourly && !Thrift.on && ValueAnimator.areAnimatorsEnabled() && choices.hour.let { it != 0 && it != hour } &&
-                turns.knows(wish.said) && !motion.settingsOpen && !motion.lookOpen && (motion.telling || came[0] != arrivals)
+                turns.knows(wish.said) && !motion.settingsOpen && !motion.lookOpen && (motion.telling || came[0] != visit.arrivals)
         }.also { if (it && !lately) turns.ready(wish.said) }
     }
-    LaunchedEffect(arrivals) { came[0] = arrivals }
+    Each({ visit.arrivals }) { came[0] = visit.arrivals }
     LaunchedEffect(hour) {
         choices.hour = hour
         if (!acts) return@LaunchedEffect

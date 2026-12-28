@@ -88,7 +88,7 @@ enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choic
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
-    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
+    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, arrivals: () -> Int, page: Page,
     stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, tell: (Note) -> Unit, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
@@ -109,6 +109,7 @@ fun Settings(
 
     val path = remember(page) { mutableStateListOf<Room>().apply { page.room?.let(::add) } }
     var licence by remember { mutableStateOf<Work?>(null) }
+    val visits = arrivals()
     val grants = rememberGrants(apps, choices, pictures, music, visits)
     val inner by animateFloatAsState(if (path.isEmpty()) 0f else 1f, spring(.9f, 320f))
     fun back() {

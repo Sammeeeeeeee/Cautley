@@ -132,6 +132,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -154,7 +155,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val system = isSystemInDarkTheme()
     val night = hanging?.takeIf { it || pictures.night != null } ?: system
     val picture = pictures.of(night)
-    val now = visit.now
 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
@@ -164,12 +164,15 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         Stage(motion, density) { ime.getBottom(density) }.apply { usualKeyboard = prefs.getInt("keyboard", 0).toFloat() }
     }
     val depth = depth(choices, picture, stage)
-    val light = light(now, choices, picture?.sharp != null && !choices.bare(picture))
+    val light = light({ visit.now }, choices, picture?.sharp != null && !choices.bare(picture))
     val dusk by remember(light) { derivedStateOf { light.value.dusk } }
     val colours = colours(picture, choices, dusk)
     val palette = colours.home
     val page = colours.list
     val bare = animateFloatAsState(if (choices.bare(picture)) 1f else 0f, spring(1f, 500f))
+    // Unlike references to them, these are the same every time, and what they are given to need not be composed again.
+    val bareness = { bare.value }
+    val lamp = { light.value }
     val clockPalette = turning(if (choices.face == Face.Corner) colours.high else palette)
     val behind = rememberGraphicsLayer()
     val home = rememberGraphicsLayer()
@@ -181,7 +184,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val pressed = remember { List(TOP) { MutableInteractionSource() } }
 
     val typed = query.text.isNotBlank()
-    val found = remember(apps.used, apps.opened, apps.dock, query.text.toString()) {
+    // How often each is opened only matters to the search, and changes with every app.
+    val found = remember(apps.used, if (typed) apps.opened else null, apps.dock, query.text.toString()) {
         if (query.text.isBlank()) (apps.used - apps.dock.toSet()).map { Found(it) } else search(apps.opened, query.text.toString()).paired()
     }
     val copies by rememberUpdatedState(found.mapNotNull { it.copy?.id })
@@ -190,6 +194,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val working by remember { derivedStateOf { motion.atWork || motion.worked > .001f } }
     val news by remember { derivedStateOf { choices.counts && apps.work.any { it.waiting > 0 } } }
     val searching = animateFloatAsState(if (typed) 1f else 0f, spring(.85f, 420f))
+    val sought = { searching.value }
     val elsewhere = rememberElsewhere(apps).chosen(choices)
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
@@ -241,10 +246,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
 
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val navigationBar = WindowInsets.navigationBars.getBottom(density)
+    val asks = !visit.isHome || !apps.usageAllowed || lesson != null
     SideEffect {
         stage.statusBar = statusBar.toFloat()
         stage.navigationBar = navigationBar.toFloat()
-        stage.asking = if (visit.isHome && apps.usageAllowed && lesson == null) 0f else 42 * stage.dp
+        stage.asking = if (asks) 42 * stage.dp else 0f
         stage.letters = if (groups.isEmpty()) emptyList() else groups.keys.toList() + SEARCH
     }
 
@@ -301,7 +307,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     SideEffect { stage.unfolded = unfolded::value }
     val may = motion.lookOpen || !Thrift.on
     val deep = choices.behind || choices.tilt || choices.sun || motion.lookOpen
-    LaunchedEffect(picture, deep, may, motion.lookOpen, visit.arrivals) {
+    Each({ listOf(picture, deep, may, motion.lookOpen, visit.arrivals) }) {
         if (deep) pictures.seek(night, may, motion.lookOpen)
     }
     val files = rememberLookFiles(::tell)
@@ -321,7 +327,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     }
     /** The last time it went out of view that everything has been put away for. */
     var cleared by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(visit.leavings) {
+    Each({ visit.leavings }) {
         opening = null
         grown.snapTo(0f)
         motion.shutMenu()
@@ -345,11 +351,11 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         chosen = Page(widgets = true)
         motion.moveSettings(true)
     }
-    LaunchedEffect(visit.arrivals, night) { pictures.look(night) }
+    Each({ visit.arrivals to night }) { pictures.look(night) }
     LaunchedEffect(pictures.muzei, night) { if (pictures.muzei) Muzei.turns(context).collect { pictures.look(night) } }
     LaunchedEffect(choices.live) { Notices.again() }
     val lives by remember { derivedStateOf { apps.lives } }
-    LaunchedEffect(visit.covered) { if (!visit.covered) motion.rise() }
+    Each({ visit.covered }) { if (!visit.covered) motion.rise() }
     LaunchedEffect(stage) {
         // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
         snapshotFlow { Triple(stage.size, motion.listOpen || motion.settingsOpen || motion.menuOpen || motion.lookOpen, if (motion.lettersOpen) motion.side else 0) }.collect { (size, page, side) ->
@@ -361,29 +367,29 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             )
         }
     }
-    LaunchedEffect(visit.arrivals) {
+    Each({ visit.arrivals }) {
         stage.source = top.indexOfFirst { it.app === apps.latest }.coerceAtLeast(0)
         // Out of view nothing happens, so leaving may only be dealt with now. It must not undo this.
         snapshotFlow { cleared == visit.leavings }.first { it }
         motion.arrive()
         // Back in search, there is more to type.
-        if (!visit.kept || !motion.listOpen || motion.tucked) return@LaunchedEffect
+        if (!visit.kept || !motion.listOpen || motion.tucked) return@Each
         snapshotFlow { visit.covered }.first { !it }
-        if (!visit.kept || !motion.listOpen) return@LaunchedEffect
+        if (!visit.kept || !motion.listOpen) return@Each
         field.requestFocus()
         keyboard?.show()
     }
-    LaunchedEffect(visit.forgets) {
-        if (visit.forgets == 0) return@LaunchedEffect
+    Each({ visit.forgets }) {
+        if (visit.forgets == 0) return@Each
         clear()
         motion.arrive()
     }
-    LaunchedEffect(visit.calls) {
-        if (visit.calls == 0 || visit.isHome && !choices.asked) return@LaunchedEffect
+    Each({ visit.calls }) {
+        if (visit.calls == 0 || visit.isHome && !choices.asked) return@Each
         // Coming home from an app must not show the list it was opened from on the way.
         if (visit.kept && abs(visit.called - visit.since) < 400) {
             clear()
-            return@LaunchedEffect motion.arrive()
+            return@Each motion.arrive()
         }
         visit.kept = false
         // The home gesture first puts away whatever is open. With nothing left to put away, it brings up search.
@@ -395,8 +401,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         if (motion.listOpen) motion.move(false) else if (!busy && visit.already) motion.move(true)
     }
     // An app that never came: the icon goes back to its place.
-    LaunchedEffect(opening) {
-        if (opening == null) return@LaunchedEffect
+    Each({ opening }) {
+        if (opening == null) return@Each
         delay(900)
         lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
         grown.animateTo(0f, spring(1f, 300f, .001f))
@@ -414,9 +420,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }
     }
     // Left alone, the panel goes away by itself, but not while it plays or is being changed.
-    val idle = motion.cardOpen && !music.playing && widgets.editing == null && !visit.covered && !motion.settingsOpen
-    LaunchedEffect(idle) {
-        if (!idle) return@LaunchedEffect
+    val idle = { motion.cardOpen && !music.playing && widgets.editing == null && !visit.covered && !motion.settingsOpen }
+    Each(idle) {
+        if (!idle()) return@Each
         motion.touched = SystemClock.uptimeMillis()
         while (true) delay((motion.touched + IDLE - SystemClock.uptimeMillis()).takeIf { it > 0 } ?: break)
         motion.moveCard(false)
@@ -472,7 +478,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             if (i < 0) null else Rect(Offset(stage.slot(i), stage.dockY), DOCKED / 2 * stage.dp)
         }
     }
-    LaunchedEffect(motion.listOpen, motion.tucked) {
+    Each({ motion.listOpen to motion.tucked }) {
         if (motion.listOpen && !motion.tucked) {
             field.requestFocus()
             keyboard?.show()
@@ -481,15 +487,15 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         } else {
             keyboard?.hide()
             focus.clearFocus()
-            if (motion.listOpen) return@LaunchedEffect
+            if (motion.listOpen) return@Each
             query.clearText()
             snapshotFlow { motion.open }.first { it < .01f }
             list.scrollToItem(0)
             workList.scrollToItem(0)
         }
     }
-    val scrolls = list.isScrollInProgress || workList.isScrollInProgress
-    LaunchedEffect(scrolls) { if (!scrolls) motion.surface() }
+    val scrolls = { list.isScrollInProgress || workList.isScrollInProgress }
+    Each(scrolls) { if (!scrolls()) motion.surface() }
     LaunchedEffect(apps.work.isEmpty()) { if (apps.work.isEmpty() && motion.atWork) motion.goToWork(false) }
     LaunchedEffect(stage) {
         snapshotFlow { imeTarget.getBottom(density) to ime.getBottom(density) }.collect { (target, height) ->
@@ -662,15 +668,15 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Box(
                 Modifier.fillMaxSize().seen(behind),
             ) {
-                Backdrop(picture, change, clockPalette, bare::value, stage, page, out::value, light::value)
+                Backdrop(picture, change, clockPalette, bareness, stage, page, { out.value }, lamp)
                 Far(air, stage, clockPalette)
-                Clock(now, stage, clockPalette, picture, change, bare::value, depth, light::value, choices, visit.arrivals, air)
+                Clock(visit, stage, clockPalette, picture, change, bareness, depth, lamp, choices)
                 Near(air, stage, clockPalette)
-                if (working) Glow(stage, page, apps.workPaused, searching::value)
+                if (working) Glow(stage, page, apps.workPaused, sought)
                 Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                    AppList(found, top, pressed, typed, !atWork, searching::value, list, stretch, stage, page, taps)
-                    TopApps(top, false, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
-                    if (working) WorkList(apps, atWork, visit.isHome, searching::value, workList, stretch, stage, page, taps)
+                    AppList(found, top, pressed, typed, !atWork, sought, list, stretch, stage, page, taps)
+                    TopApps(top, false, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
+                    if (working) WorkList(apps, atWork, visit.isHome, sought, workList, stretch, stage, page, taps)
                 }
                 // Above the list, which would otherwise take every touch while it is closed.
                 if (!motion.listOpen) {
@@ -689,7 +695,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                                 customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
                             },
                     )
-                    ClockTarget(now, stage, lock.takeIf { Lock.allowed }) {
+                    ClockTarget(visit, stage, lock.takeIf { Lock.allowed }) {
                         feel.lift()
                         motion.moveLook(true)
                     }
@@ -701,7 +707,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             }
             Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
             Settled(air, stage)
-            TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
+            TopApps(top, true, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
@@ -719,7 +725,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             )
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
             if (changing && hanging != null) Walls(hanging == true, pictures, apps.muzei, fitting, stage, palette, night, ::tell) { hanging = null }
-            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
+            else if (changing) Editor(visit.now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
                     .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
@@ -744,7 +750,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
         }
-        Settings(apps, choices, pictures, music, widgets, visit.arrivals, chosen, stage, colours.page, home, night, files, { told = it }, {
+        Settings(apps, choices, pictures, music, widgets, { visit.arrivals }, chosen, stage, colours.page, home, night, files, { told = it }, {
             touched = false
             motion.moveSettings(false)
             teach(Lesson.Search)
@@ -755,8 +761,14 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
         Setup(apps, choices, pictures, music, visit, colours.page) { asking = it }
         Told(told, stage, colours.page)
-        Grow(opening, grown::value, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
+        Grow({ opening }, { grown.value }, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }
+}
+
+/** Does [what] for every new [key]. As that is only read in here, nothing around it is composed again. */
+@Composable
+fun Each(key: () -> Any?, what: suspend CoroutineScope.() -> Unit) {
+    LaunchedEffect(key(), block = what)
 }
 
 /** A finger on the edge: the alphabet comes out and the letter follows. */
@@ -875,7 +887,7 @@ private fun SearchTarget(stage: Stage, feel: Feel) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClockTarget(now: Long, stage: Stage, twice: (() -> Unit)?, hold: () -> Unit) {
+private fun ClockTarget(visit: Visit, stage: Stage, twice: (() -> Unit)?, hold: () -> Unit) {
     val context = LocalContext.current
     val motion = stage.motion
     if (stage.size.height == 0f || motion.lettersOpen) return
@@ -888,7 +900,7 @@ private fun ClockTarget(now: Long, stage: Stage, twice: (() -> Unit)?, hold: () 
                 val placed = measurable.measure(Constraints.fixed(at.width.roundToInt().coerceAtLeast(0), at.height.roundToInt().coerceAtLeast(0)))
                 layout(placed.width, placed.height) { placed.place(at.left.roundToInt(), at.top.roundToInt()) }
             }
-            .semantics { contentDescription = android.text.format.DateFormat.getTimeFormat(context).format(now) }
+            .semantics { contentDescription = android.text.format.DateFormat.getTimeFormat(context).format(visit.now) }
             .combinedClickable(null, null, onLongClickLabel = "Change the clock", onLongClick = hold, onDoubleClick = twice) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) },
     )
 }
