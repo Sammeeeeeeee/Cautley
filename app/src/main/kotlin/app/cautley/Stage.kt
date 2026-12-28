@@ -158,7 +158,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper() * fit, changed) * (1 - away)
+    val rise get() = max(if (motion.card > 0) motion.card * upper() * fit else 0f, changed) * (1 - away)
     private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
 
     /** Whether there is another floor on top of that, and how much of it is there. */
