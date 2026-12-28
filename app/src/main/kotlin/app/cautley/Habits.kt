@@ -94,10 +94,18 @@ class Habits(private val context: Context) {
         withContext(NonCancellable + disk) { write(kept) }
     }
 
-    /** The likeliest first, or nothing as long as too little is known. */
-    fun suggest(dock: Set<String>): List<String> {
-        val past = known + own.filter { it.until != OPEN }
-        return if (past.size < FEW) emptyList() else suggest(foresee(hunch, past, Moment("", here)), dock, here - past.last().at < 600_000)
+    private val past get() = known + own.filter { it.until != OPEN }
+    /** What was used last. */
+    val last get() = past.takeLast(5).map(Moment::id)
+
+    /** The likeliest first, or nothing as long as too little is known. It takes longer than a frame may. */
+    suspend fun suggest(dock: Set<String>): List<String> {
+        val past = past
+        val now = here
+        if (past.size < FEW) return emptyList()
+        val likely = withContext(Dispatchers.Default) { suggest(foresee(hunch, past, Moment("", now)), dock, now - past.last().at < 600_000) }
+        // It can be turned off meanwhile.
+        return if (on) likely else emptyList()
     }
 
     private fun line(it: Moment) = "${it.at}\t${it.until}\t${if (it.home) 1 else 0}\t${it.ahead}\t${it.id}\n"

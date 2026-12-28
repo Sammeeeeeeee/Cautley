@@ -206,9 +206,11 @@ class Apps(private val context: Context, private val choices: Choices) {
             guess()
         }
         if (habits.on) {
+            again()
+            val last = habits.last
             learn()
-            // Whatever was open still covers the home screen.
-            if (SystemClock.uptimeMillis() - arrived < 100) again()
+            // Mostly Android only confirms what was known here already.
+            if (habits.last != last) again()
         }
         val seen = changes
         val (people, found) = withContext(Dispatchers.Default) {
@@ -263,17 +265,17 @@ class Apps(private val context: Context, private val choices: Choices) {
         }
     }
 
-    private fun sort() {
+    private suspend fun sort() {
         recognise()
         val (unseen, seen) = named.partition { it.id in choices.hidden }
         hidden = unseen
         all = seen
-        if (suggested.isEmpty()) guess()
         val shown = ranked.filter { it.id !in choices.hidden }
         used = shown.filter { !it.work }
         fresh = shown.filter { it.installed != null }.sortedByDescending { it.installed }.take(8)
         opened = shown.sortedByDescending { opens.of(it.id) }
         work = opened.filter(App::work)
+        if (suggested.isEmpty()) guess()
         arrange()
     }
 
@@ -297,9 +299,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         }
     }
 
-    private fun guess() {
+    private suspend fun guess() {
         val ids = all.filter(::fits).map(App::id).toSet()
-        suggested = if (habits.on) habits.suggest(slots.toSet()).filter(ids::contains) else emptyList()
+        suggested = habits.suggest(slots.toSet()).filter(ids::contains)
     }
 
     /** Whether the dock suggests apps. What it has learnt stays for the next time. */
@@ -311,15 +313,15 @@ class Apps(private val context: Context, private val choices: Choices) {
         draw()
     }
 
-    /** Suggests again, just before the home screen can be seen. From then on nothing in the dock moves by itself. */
+    /** The home screen is back. */
     fun arrive() {
         arrived = SystemClock.uptimeMillis()
         habits.arrive()
-        again()
     }
 
-    private fun again() {
-        if (!habits.on || all.isEmpty()) return
+    /** Suggests again, as long as whatever was open still covers the home screen. From then on nothing in the dock moves by itself. */
+    private suspend fun again() {
+        if (!habits.on || all.isEmpty() || SystemClock.uptimeMillis() - arrived >= 100) return
         guess()
         arrange()
     }
