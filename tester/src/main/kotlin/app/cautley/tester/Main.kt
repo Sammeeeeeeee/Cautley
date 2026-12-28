@@ -14,7 +14,7 @@ import android.widget.LinearLayout
 import android.widget.RemoteViews
 import android.widget.TextView
 
-/** Sends each kind of Live Update there is, to see what the launcher makes of it. */
+/** Sends each kind of Live Update there is, and a code, to see what the launcher makes of it. */
 class Main : Activity() {
     private val notes by lazy { getSystemService(NotificationManager::class.java) }
     private val says by lazy { TextView(this) }
@@ -57,6 +57,7 @@ class Main : Activity() {
             when (kind) {
                 Kind.Timer -> addExtras(ask).setContentTitle("Timer").setUsesChronometer(true).setChronometerCountDown(true).setShowWhen(true).setWhen(System.currentTimeMillis() + LONG)
                 Kind.Delivery -> addExtras(ask).setContentTitle("Delivery").setShortCriticalText("5 min").setStyle(Notification.ProgressStyle().addProgressSegment(Notification.ProgressStyle.Segment(100)).setProgress(60))
+                Kind.Code -> setOngoing(false).setCategory(Notification.CATEGORY_MESSAGE).setContentTitle("Bank").setContentText("Your verification code is 482913")
                 // What Samsung's clock sends, as far as anybody outside Samsung knows.
                 Kind.Samsung -> setContentTitle("Timer").addAction(Notification.Action.Builder(null, "Pause", null).build()).addExtras(Bundle().apply {
                     putInt("android.ongoingActivityNoti.style", 1)
@@ -68,7 +69,7 @@ class Main : Activity() {
             }
         }.build()
 
-    private enum class Kind(val says: String) { Timer("timer"), Delivery("delivery"), Samsung("Samsung timer") }
+    private enum class Kind(val says: String) { Timer("timer"), Delivery("delivery"), Samsung("Samsung timer"), Code("code") }
 }
 
 /** Five minutes. */

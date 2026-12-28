@@ -6,6 +6,10 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.text.format.DateFormat
@@ -18,11 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,33 +62,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.core.net.toUri
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Something to be at or to do: when, if it has an hour, and up to when it matters. */
-class Next(val title: String, val at: Long?, val by: Long, val open: Intent, val task: Boolean = false)
+class Next(val title: String, val at: Long?, val by: Long, val open: Intent, val task: Boolean = false, val link: Uri? = null)
 
 fun Context.may(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
 /** How long something is still next after it has begun. */
 private val GRACE = TimeUnit.MINUTES.toMillis(15)
 
-/** What is in the calendar, up to a day ahead. */
-private fun Context.events(now: Long): List<Next> = runCatching {
+/** How long what the calendar said is good for, as long as it does not say that something has changed. */
+private val AGAIN = TimeUnit.MINUTES.toMillis(15)
+
+/** For the search, everything counts that is in the calendar for the year to come. */
+const val YEAR = 365L
+fun Context.planned(now: Long) = if (may(Manifest.permission.READ_CALENDAR)) events(now, YEAR) else emptyList()
+
+/** What is in the calendar, up to so many days [ahead] of the time when it is next asked. What takes a whole day has no hour, and only counts if there is more than one. */
+private fun Context.events(now: Long, ahead: Long = 1): List<Next> = runCatching {
     val from = now - GRACE
     val span = CalendarContract.Instances.CONTENT_URI.buildUpon()
         .also { ContentUris.appendId(it, from) }
-        .also { ContentUris.appendId(it, now + TimeUnit.DAYS.toMillis(1)) }
+        .also { ContentUris.appendId(it, now + AGAIN + TimeUnit.DAYS.toMillis(ahead)) }
         .build()
     contentResolver.query(
         span,
         arrayOf(
             CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE,
             CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+            CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.DESCRIPTION, CalendarContract.Instances.ALL_DAY,
         ),
-        "${CalendarContract.Instances.ALL_DAY}=0 AND ${CalendarContract.Instances.VISIBLE}=1 AND " +
+        (if (ahead > 1) "" else "${CalendarContract.Instances.ALL_DAY}=0 AND ") + "${CalendarContract.Instances.VISIBLE}=1 AND " +
             "${CalendarContract.Instances.BEGIN}>=$from AND ${CalendarContract.Instances.SELF_ATTENDEE_STATUS}!=" +
             CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
         null, CalendarContract.Instances.BEGIN,
@@ -92,30 +109,73 @@ private fun Context.events(now: Long): List<Next> = runCatching {
             while (row.moveToNext()) {
                 val title = row.getString(1)?.trim().orEmpty()
                 val begin = row.getLong(2)
-                if (title.isNotEmpty()) add(Next(title, begin, begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
-                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3))))
+                // That is written down as it is in Greenwich.
+                val day = if (row.getInt(6) == 1) Instant.ofEpochMilli(begin).atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else null
+                if (title.isNotEmpty()) add(Next(title, begin.takeIf { day == null }, day ?: begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3)),
+                    link = listOf(4, 5).firstNotNullOfOrNull { row.getString(it)?.let(CALLS::find) }?.value?.toUri()))
             }
         }
     }
 }.getOrNull().orEmpty()
 
-/** The next two things in the calendar or on a list, up to a day ahead. The same thing often sits in two places. */
-private fun Context.next(now: Long, choices: Choices) = listOf(
-    if (choices.events && may(Manifest.permission.READ_CALENDAR)) events(now) else emptyList(),
-    if (choices.tasks) Tasks.near(this, now) else emptyList(),
-).flatten().filter { it.by - now in -GRACE..TimeUnit.DAYS.toMillis(1) }.sortedBy(Next::by).distinctBy { it.title to it.at }.take(2)
+/** The next two of them, up to a day ahead. The same thing often sits in two places. */
+private fun List<Next>.next(now: Long) = filter { it.by - now in -GRACE..TimeUnit.DAYS.toMillis(1) }.sortedBy(Next::by).distinctBy { it.title to it.at }.take(2)
+
+/** What is in the calendar. It is asked when it says that something has changed, and now and then. */
+@Composable
+private fun rememberEvents(visit: Visit, choices: Choices): List<Next> {
+    val context = LocalContext.current
+    // Android only allows it in a window of its own, or in another app.
+    val may = remember(visit.arrivals, visit.covered) { context.may(Manifest.permission.READ_CALENDAR) } && choices.events
+    var changes by remember { mutableIntStateOf(0) }
+    DisposableEffect(may) {
+        val eye = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(self: Boolean) { changes++ }
+        }
+        if (may) runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, eye) }
+        onDispose { context.contentResolver.unregisterContentObserver(eye) }
+    }
+    val events by produceState(emptyList<Next>(), may, changes, visit.now / AGAIN) {
+        value = if (may) withContext(Dispatchers.IO) { context.events(visit.now) } else emptyList()
+    }
+    return events
+}
+
+/** What is on the lists of other apps. Not all of them say when that has changed, but it takes another app or the notification panel to change it. */
+@Composable
+private fun rememberTasks(visit: Visit, choices: Choices): List<Next> {
+    val context = LocalContext.current
+    val asked = remember { intArrayOf(-1) }
+    val tasks by produceState(emptyList<Next>(), visit.arrivals, visit.covered, choices.tasks) {
+        // On the way out there is nobody to show them to.
+        if (visit.covered && asked[0] == visit.arrivals) return@produceState
+        asked[0] = visit.arrivals
+        value = if (choices.tasks) withContext(Dispatchers.IO) { Tasks.near(context, visit.now) } else emptyList()
+    }
+    return tasks
+}
+
+/** The way into what is about to begin, or just has, if that is a call. */
+suspend fun Context.meeting(now: Long, choices: Choices): Errand? = withContext(Dispatchers.IO) {
+    if (!choices.events || !may(Manifest.permission.READ_CALENDAR)) null
+    else events(now).firstOrNull { it.link != null && it.by - now < GRACE }?.let { Errand("meeting", null, "Join ${it.title}", link = it.link, at = it.by) }
+}
+
+/** Where people meet: Meet, Zoom, Teams, Webex, Whereby and Jitsi. */
+private val CALLS = Regex("https://(meet\\.google\\.com|([\\w-]+\\.)?zoom\\.us/(j|my|w)|teams\\.microsoft\\.com/(l/meetup-join|meet)|teams\\.live\\.com/meet|[\\w-]+\\.webex\\.com|whereby\\.com|meet\\.jit\\.si)/[^\\s<>\"]+")
 
 /** One small line that goes with the clock: the date, what is going on, the next alarm, and the next things to be at or to do. */
 @Composable
 fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, palette: () -> Palette) {
     val context = LocalContext.current
     val now = visit.now
-    var next by remember { mutableStateOf(emptyList<Next>()) }
-    var alarm by remember { mutableStateOf<AlarmManager.AlarmClockInfo?>(null) }
-    // Whatever lay over the home screen may have changed any of it.
-    LaunchedEffect(now, visit.arrivals, visit.covered, choices.events, choices.tasks, choices.alarm) {
-        alarm = if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
-        next = withContext(Dispatchers.IO) { context.next(now, choices) }
+    val events = rememberEvents(visit, choices)
+    val tasks = rememberTasks(visit, choices)
+    val next = remember(events, tasks, now) { (events + tasks).next(now) }
+    // Android says when there is another one, and that counts as a new time.
+    val alarm = remember(now, choices.alarm) {
+        if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
     }
     val date = if (choices.day == Day.Line) context.date(now, "EEEdMMM") else null
     if (next.isEmpty() && lives.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return

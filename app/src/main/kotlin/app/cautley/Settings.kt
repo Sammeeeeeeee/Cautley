@@ -88,7 +88,7 @@ enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choic
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Settings(
-    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, visits: Int, page: Page,
+    apps: Apps, choices: Choices, pictures: Pictures, music: Music, widgets: Widgets, arrivals: () -> Int, page: Page,
     stage: Stage, palette: Palette, home: GraphicsLayer, night: Boolean, files: LookFiles, tell: (Note) -> Unit, guide: () -> Unit, hang: (Boolean) -> Unit, open: (App) -> Unit,
 ) {
     val context = LocalContext.current
@@ -109,6 +109,7 @@ fun Settings(
 
     val path = remember(page) { mutableStateListOf<Room>().apply { page.room?.let(::add) } }
     var licence by remember { mutableStateOf<Work?>(null) }
+    val visits = arrivals()
     val grants = rememberGrants(apps, choices, pictures, music, visits)
     val inner by animateFloatAsState(if (path.isEmpty()) 0f else 1f, spring(.9f, 320f))
     fun back() {
@@ -134,7 +135,7 @@ fun Settings(
             Model(
                 stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
                 Part("Looks") { path += Room.Looks },
-                Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
+                Part("Wallpaper", if (night && pictures.night != null) ({ context.cautley.work.launch { pictures.remove(true) }; Unit }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
                     motion.moveLook(true)
@@ -233,8 +234,12 @@ class Grant(
     val ask: () -> Unit,
 )
 
-class Grants(val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val lock: Grant, val files: Grant?) {
-    val all get() = listOfNotNull(home, usage, notices, calendar, tasks, lock, files)
+class Grants(
+    val home: Grant, val usage: Grant, val notices: Grant, val calendar: Grant, val tasks: Grant?, val people: Grant?, val lock: Grant, val files: Grant?,
+    /** Asks to see who there is, which can be refused. */
+    val meet: () -> Unit,
+) {
+    val all get() = listOfNotNull(home, usage, notices, calendar, tasks, people, lock, files)
 }
 
 @Composable
@@ -253,9 +258,16 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
         choices.tasks = true in it.values
         if (!choices.tasks) context.details()
     }
+    // Somebody who said no to the switch meant it. Here it is asked for by name.
+    var insists by remember { mutableStateOf(false) }
+    val people = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asked++
+        if (!it && insists) context.details()
+    }
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     val isHome = remember(visits, asked) { roles.isRoleHeld(RoleManager.ROLE_HOME) }
     val mayRead = remember(visits, asked) { context.may(Manifest.permission.READ_CALENDAR) }
+    val mayMeet = remember(visits, asked) { context.may(Manifest.permission.READ_CONTACTS) }
     val mayLock = remember(visits, asked, Lock.allowed) { Lock.allowed(context) }
     val lists = remember(visits, asked) { Tasks.here(context).associateWith { context.may(it.leave) } }
     // Only a wallpaper set in Android needs this. One chosen here is ours to read, and Muzei shows its own to anyone.
@@ -274,9 +286,17 @@ fun rememberGrants(apps: Apps, choices: Choices, pictures: Pictures, music: Musi
         if (lists.isEmpty()) null else Grant("Tasks", true in lists.values) {
             if (true in lists.values) context.details() else tasks.launch(lists.keys.map(Tasks::leave).toTypedArray())
         },
+        if (!choices.smart) null else Grant("Contacts", mayMeet) {
+            insists = true
+            if (mayMeet) context.details() else people.launch(Manifest.permission.READ_CONTACTS)
+        },
         Grant("Double tap to lock", mayLock, guarded = true) { context.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         if (!foreign) null else Grant("Wallpaper", pictures.readable) {
             if (!context.go(context.own(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION))) context.go(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        },
+        meet = {
+            insists = false
+            if (!mayMeet) people.launch(Manifest.permission.READ_CONTACTS)
         },
     )
 }
@@ -320,6 +340,11 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
         // Even if the page is left meanwhile.
         scope.launch(NonCancellable) { apps.suggest(it) }
         if (it && apps.full) tell(Note("Your favourites fill the dock"))
+    }
+    Switch("Intelligent actions", choices.errands, grants.notices, palette, each, DrawScope::pills) { scope.launch(NonCancellable) { apps.plan(it) } }
+    Switch("Smart search", choices.smart, null, palette, each, DrawScope::seeker) {
+        choices.smart = it
+        if (it) grants.meet()
     }
 }
 

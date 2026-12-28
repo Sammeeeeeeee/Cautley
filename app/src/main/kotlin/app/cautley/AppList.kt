@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
@@ -30,6 +31,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -103,8 +105,16 @@ fun AppList(
     stage: Stage,
     palette: Palette,
     taps: Taps,
+    hits: Catch,
 ) {
     val open = stage.motion.listOpen && here
+    fun LazyListScope.rows(all: List<Hit>, from: Int) = itemsIndexed(all, key = { _, it -> it.id }) { i, it ->
+        HitRow(
+            it, palette, if (from + i > 0) palette.quiet else palette.text,
+            Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(.8f, 500f)).graphicsLayer { translationY = stage.rowShift(list.top(it.id), stretch) },
+            stage, open, hits.open,
+        )
+    }
     LazyColumn(
         Modifier.fillMaxSize().then(if (open) Modifier else Modifier.clearAndSetSemantics {}),
         state = list,
@@ -126,11 +136,12 @@ fun AppList(
                 }
             }
         }
+        rows(hits.first, 0)
         itemsIndexed(apps, key = { _, it -> it.app.id }) { i, (app, copy) ->
             AppRow(
                 app,
                 palette,
-                if (typed && i > 0) palette.quiet else palette.text,
+                if (typed && hits.first.size + i > 0) palette.quiet else palette.text,
                 Modifier
                     .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(.8f, 500f))
                     .graphicsLayer { translationY = stage.rowShift(list.top(app.id), stretch) },
@@ -141,6 +152,7 @@ fun AppList(
                 copy = copy,
             )
         }
+        rows(hits.last, hits.first.size + apps.size)
     }
 }
 
@@ -149,7 +161,7 @@ fun Stage.room() = object : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
     override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
     override fun calculateTopPadding() = Dp((first - row / 2) / dp)
-    override fun calculateBottomPadding() = Dp((size.height - keyboardTop) / dp + 110)
+    override fun calculateBottomPadding() = Dp((size.height - keyboardTop + if (shelved) tier else 0f) / dp + 110)
 }
 
 /** Rows go out before the status bar, and under the search bar. */
@@ -170,8 +182,8 @@ fun Modifier.faded(stage: Stage, shown: () -> Float) = graphicsLayer {
     fade(top, stage.statusBar + 30 * stage.dp)
     val alone = stage.gathered.coerceIn(0f, 1f)
     // Without a bar, they go out at the bottom of the screen.
-    val from = min(lerp(bar.center.y, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
-    val bottom = min(lerp(bar.bottom, size.height, alone), size.height)
+    val from = min(lerp(bar.center.y - stage.shelf, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
+    val bottom = min(lerp(bar.bottom - stage.shelf, size.height, alone), size.height)
     fade(bottom, from)
     drawRect(Color.Black, Offset(0f, bottom), Size(size.width, size.height - bottom), t, blendMode = BlendMode.DstOut)
 }
@@ -292,12 +304,14 @@ class Counted(val text: () -> TextLayoutResult?, val grown: () -> Float)
 @Composable
 private fun rememberCount(app: App?, counting: () -> Boolean): Counted {
     val now by remember(app) { derivedStateOf { if (counting()) app?.waiting ?: 0 else 0 } }
-    val last = remember { mutableStateOf<TextLayoutResult?>(null) }
-    if (now > 0) {
-        val measurer = rememberTextMeasurer(1)
-        last.value = remember(now) { measurer.measure(if (now > 99) "99+" else "$now", Number) }
+    val measurer = rememberTextMeasurer(1)
+    fun text() = if (now > 0) measurer.measure(if (now > 99) "99+" else "$now", Number) else null
+    val last = remember { mutableStateOf(Snapshot.withoutReadObservation(::text)) }
+    val grown = remember { Animatable(if (last.value == null) 0f else 1f) }
+    Each({ now }) {
+        text()?.let { last.value = it }
+        grown.move(if (now > 0) 1f else 0f, 420f, .5f)
     }
-    val grown = animateFloatAsState(if (now > 0) 1f else 0f, spring(.5f, 420f))
     return remember { Counted({ last.value }, { grown.value }) }
 }
 
@@ -321,18 +335,18 @@ class Standing(held: Boolean, coming: Float?) {
             ring.move(0f)
         }
     }
+}
 
-    private suspend fun Animatable<Float, AnimationVector1D>.move(to: Float, stiffness: Float = 300f) {
-        if (value != to) animateTo(to, spring(1f, stiffness))
-    }
+/** What is there already asks for no frame. */
+private suspend fun Animatable<Float, AnimationVector1D>.move(to: Float, stiffness: Float = 300f, damping: Float = 1f) {
+    if (value != to) animateTo(to, spring(damping, stiffness))
 }
 
 @Composable
 private fun rememberStanding(app: App?): Standing {
-    val held = app?.paused == true
-    val coming by remember(app) { derivedStateOf { app?.coming } }
-    val standing = remember(app?.id) { Standing(held, coming) }
-    LaunchedEffect(standing, held, coming) { standing.move(held, coming) }
+    fun now() = (app?.paused == true) to app?.coming
+    val standing = remember(app?.id) { Snapshot.withoutReadObservation(::now).let { (held, coming) -> Standing(held, coming) } }
+    Each({ standing to now() }) { now().let { (held, coming) -> standing.move(held, coming) } }
     return standing
 }
 
@@ -356,7 +370,9 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: 
     val measurer = rememberTextMeasurer()
     val scales = pressed.mapIndexed { i, source ->
         val down by source.collectIsPressedAsState()
-        animateFloatAsState(if (down && taps.lift.app !== apps.getOrNull(i)) .86f else 1f, spring(.5f, 900f))
+        val app = apps.getOrNull(i)
+        val to = { if (down && taps.lift.app !== app) .86f else 1f }
+        remember { Animatable(1f) }.also { Each(to) { it.move(to(), 900f, .5f) } }
     }
     val counts = List(TOP) { rememberCount(apps.getOrNull(it), taps.counting) }
     val standings = List(TOP) { rememberStanding(apps.getOrNull(it)) }
@@ -383,7 +399,7 @@ fun told(open: Float) = smooth(.62f, .98f, open)
  */
 @Composable
 fun TopApps(
-    top: List<Top>, onGlass: Boolean, latest: App?, searching: () -> Float,
+    top: List<Top>, onGlass: Boolean, latest: () -> App?, searching: () -> Float,
     list: LazyListState, stretch: Stretch, carry: Carry, lift: Lift, stage: Stage, colours: Colours,
 ) = Canvas(Modifier.fillMaxSize()) {
     val palette = colours.at(stage.paged)
@@ -398,7 +414,7 @@ fun TopApps(
         val x = stage.across(seat.x, open) - searching() * size.width
         val near = open.coerceIn(0f, 1f)
         // The app just closed lands in its place with a bounce. The others are nudged by it.
-        val back = lerp(if (it.app === latest) 1.7f else .6f, 1f, stage.landed(i)) * stage.aside(i)
+        val back = lerp(if (it.app === latest()) 1.7f else .6f, 1f, stage.landed(i)) * stage.aside(i)
         val icon = lerp(DOCKED, ICON.toFloat(), near) * stage.dp * lerp(it.scale() * back, 1f, near) * lift.size(it.app)
         val y = still - lift.hop(it.app) * icon
         val here = 1 - stage.turned(rest)
@@ -413,7 +429,8 @@ fun TopApps(
             if (inDock) count((1 - smooth(.05f, .3f, open)) * stage.aside(i))
             continue
         }
-        if (inDock) clipRect(bottom = stage.bar.top) { icon() } else icon()
+        if (!inDock) icon()
+        else if (y - icon * .65f < stage.bar.top) clipRect(bottom = stage.bar.top) { icon() }
         val told = told(open) * smooth(.45f, 1f, here)
         if (told <= 0) continue
         count(told)

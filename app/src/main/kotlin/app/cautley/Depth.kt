@@ -35,6 +35,10 @@ class Depth(val behind: Set<Int> = emptySet(), val out: Boolean = false, val why
         const val NO_PHOTO = "Choose a wallpaper first"
         const val NO_SUBJECT = "No clear subject in this photo"
         const val NO_PLACE = "Try another layout for this photo"
+        const val NO_ROOM = "Not enough memory. Try again later"
+
+        /** What to say when [it] kept us from looking. */
+        fun why(it: Throwable) = if (generateSequence(it, Throwable::cause).any { it is OutOfMemoryError }) NO_ROOM else NO_SUBJECT
     }
 }
 
@@ -64,7 +68,7 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
             val (form, screen, foot) = at
             if (form.places.isEmpty()) return@collectLatest
             // Whatever a photo does to this, the home screen has to stay.
-            fun <T> tried(what: () -> T) = runCatching(what).onFailure { picture.lost = true }.getOrNull()
+            fun <T> tried(what: () -> T) = runCatching(what).onFailure { picture.lost = Depth.why(it) }.getOrNull()
             val judge = withContext(Dispatchers.Default) { tried { Judge(picture, photo, near, window, form, cut, screen, foot.first, foot.second) } } ?: return@collectLatest
             snapshotFlow { choices.hides to choices.blur }.collectLatest { (hides, blur) ->
                 val plan = withContext(Dispatchers.Default) { tried { judge.plan(hides) } } ?: return@collectLatest
@@ -85,7 +89,7 @@ fun depth(choices: Choices, picture: Picture?, stage: Stage): Depth {
         val depth = found?.takeIf { it.of === picture }?.depth
         when {
             picture?.sharp == null -> Depth(why = Depth.NO_PHOTO)
-            depth == null -> Depth(why = Depth.NO_SUBJECT.takeIf { picture.lost })
+            depth == null -> Depth(why = picture.lost)
             !choices.behind -> Depth(why = depth.why)
             else -> depth
         }

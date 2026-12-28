@@ -29,13 +29,13 @@ class WallsTest : Rig() {
             rule.onNode(hasText(kind.name)).performScrollTo().performClick()
             settle()
             for (wall in Wall.entries.filter { it.kind == kind }) {
-                val before = pictures.day
+                val before = pictures.of(false)
                 find(wall.says).performScrollTo().performClick()
-                rule.waitUntil(60_000) { settle(); pictures.day !== before }
+                rule.waitUntil(60_000) { settle(); pictures.of(false) !== before }
                 settle()
                 seen[wall] = look().small()
                 assertEquals(wall, pictures.wall(false))
-                assertEquals(wall.says, 360 to 780, pictures.day!!.sharp!!.run { width to height })
+                assertEquals(wall.says, 360 to 780, pictures.of(false)!!.sharp!!.run { width to height })
             }
         }
         assertEquals(Wall.entries.size, seen.size)

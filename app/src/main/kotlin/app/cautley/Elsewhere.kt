@@ -44,6 +44,9 @@ private fun web(words: String) = Intent(Intent.ACTION_WEB_SEARCH).putExtra(Searc
 private fun google(words: String) = page("https://www.google.com/search?q=${Uri.encode(words)}")
 private fun page(address: String) = Intent(Intent.ACTION_VIEW, address.toUri())
 
+/** Looks for [words] in the usual browser. */
+fun Context.browse(words: String) = go(web(words).setPackage(packageManager.resolveActivity(page("https://example.com"), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)) || go(google(words))
+
 /** How to ask the apps that are not browsers. */
 private val ASKED: Map<String, (String) -> Intent> = mapOf(
     CLAUDE to ::share,

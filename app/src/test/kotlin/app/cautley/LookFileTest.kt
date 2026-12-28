@@ -586,7 +586,7 @@ class LookFileTest : Rig() {
         val rules = app.resources.getXml(R.xml.copies)
         val said = generateSequence { rules.next().takeIf { it != XmlPullParser.END_DOCUMENT } }.filter { it == XmlPullParser.START_TAG }
             .map { listOfNotNull(rules.name, rules.getAttributeValue(null, "domain"), rules.getAttributeValue(null, "path")) }.toList()
-        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks")), said)
+        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks"), listOf("exclude", "file", "earlier")), said)
     }
 
     @Test
@@ -628,6 +628,9 @@ class LookFileTest : Rig() {
         assertEquals("../sly", ZipInputStream(ByteArrayInputStream(sly)).nextEntry?.name)
         assertTrue(runCatching { done { looks.unpack(ByteArrayInputStream(sly)) } }.isFailure)
         assertTrue(app.dataDir.parentFile!!.walk().none { it.name == "sly" })
+        val vast = files("looks/1/choices" to "face=Words".toByteArray(), "looks/1/name" to ByteArray(1_000_001))
+        assertTrue(vast.size < 10_000)
+        assertTrue(runCatching { done { looks.unpack(ByteArrayInputStream(vast)) } }.isFailure)
         assertEquals(before, looks.all.single().folder.listFiles()!!.associate { it.name to it.length() })
         assertEquals(Face.Dial to Wall.Fuji, choices.face to pictures.wall(false))
         assertFalse(File(app.noBackupFilesDir, "unpacked").exists())

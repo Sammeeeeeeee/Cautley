@@ -59,7 +59,7 @@ import kotlin.math.roundToInt
 
 /** What the clock stands on with the dock this much higher, and as far up as it may go. */
 private fun Stage.foot(risen: Float) = dockY - 8 * dp - risen * stands()
-private val Stage.foot get() = foot(rise * (1 - smooth(0f, .4f, motion.open)))
+private val Stage.foot get() = foot((rise + hint) * (1 - smooth(0f, .4f, motion.open)))
 private val Stage.ceiling get() = statusBar + 8 * dp + asking
 /** How high that is at rest. */
 val Stage.standing get() = dockY - 8 * dp - ceiling
@@ -74,7 +74,7 @@ private fun Stage.shrunk(foot: Float, rest: Rest): Float {
 
 /** Where the middle of its foot will be, and how much smaller it is there, once nothing moves any more. */
 fun Stage.settled(): Pair<Offset, Float> {
-    val foot = foot(if (motion.cardOpen && !motion.lookOpen) upper() else 0f)
+    val foot = foot((if (motion.cardOpen && !motion.lookOpen) upper() else 0f) + (if (hints) room else 0f))
     return Offset(size.width / 2, foot) to shrunk(foot, form.rest)
 }
 
@@ -121,7 +121,9 @@ private fun wish(now: Long, choices: Choices): Wish {
 }
 
 @Composable
-fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, light: () -> Light, choices: Choices, arrivals: Int, air: Air) {
+fun Clock(visit: Visit, stage: Stage, palette: () -> Palette, picture: Picture?, change: Change, bare: () -> Float, depth: Depth, light: () -> Light, choices: Choices) {
+    val now = visit.now
+    val air = visit.air
     val context = LocalContext.current
     val motion = stage.motion
     val wish = wish(now, choices)
@@ -152,10 +154,10 @@ fun Clock(now: Long, stage: Stage, palette: () -> Palette, picture: Picture?, ch
     val acts = remember(hour) {
         Snapshot.withoutReadObservation {
             choices.hourly && !Thrift.on && ValueAnimator.areAnimatorsEnabled() && choices.hour.let { it != 0 && it != hour } &&
-                turns.knows(wish.said) && !motion.settingsOpen && !motion.lookOpen && (motion.telling || came[0] != arrivals)
+                turns.knows(wish.said) && !motion.settingsOpen && !motion.lookOpen && (motion.telling || came[0] != visit.arrivals)
         }.also { if (it && !lately) turns.ready(wish.said) }
     }
-    LaunchedEffect(arrivals) { came[0] = arrivals }
+    Each({ visit.arrivals }) { came[0] = visit.arrivals }
     LaunchedEffect(hour) {
         choices.hour = hour
         if (!acts) return@LaunchedEffect

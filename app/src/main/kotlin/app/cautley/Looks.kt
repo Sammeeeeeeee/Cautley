@@ -35,6 +35,8 @@ class Cautley : Application() {
     val pictures by lazy { Pictures(this) }
     val looks by lazy { Looks(this) }
     val forecast by lazy { Forecast(this, choices) }
+    val hunch by lazy { Wits(this, R.raw.hunch, "hunch") }
+    val errands by lazy { Errands(this) }
     /** Outlives a home screen that Android rebuilds halfway through. */
     val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** While the home screen is in view: has it look again at what is in the dock. */
@@ -106,23 +108,30 @@ class Looks(private val app: Cautley) {
 
     /** Makes a [look] what is here now. Its number stays, so whatever asks for it gets that from now on. */
     suspend fun update(look: Look, image: Bitmap?) = turn.withLock { withContext(Dispatchers.IO) {
-        val (new, old) = listOf(NEW, OLD).map { File(place, look.id + it).apply { deleteRecursively() } }
+        val new = File(place, look.id + NEW).apply { deleteRecursively() }
         if (!write(new, image, look.name.trim())) return@withContext false
-        if (!look.folder.renameTo(old) || !new.renameTo(look.folder)) {
-            old.renameTo(look.folder)
+        if (!look.folder.exists() || !swap(look.folder, new)) {
             new.deleteRecursively()
             return@withContext false
         }
-        old.deleteRecursively()
         become { all.map { if (it.id == look.id) Look(it.folder, it.name) else it } }
         wears(look.id)
         true
     } }
 
+    /** Puts a [new] look in the place of the one in this [folder], if there is one, or leaves that as it was. */
+    private fun swap(folder: File, new: File): Boolean {
+        val old = File(place, folder.name + OLD).apply { deleteRecursively() }
+        if (folder.exists() && !folder.renameTo(old)) return false
+        if (!new.renameTo(folder)) return false.also { old.renameTo(folder) }
+        old.deleteRecursively()
+        return true
+    }
+
     private suspend fun write(folder: File, image: Bitmap?, name: String, forNow: Boolean = false) = runCatching {
         folder.mkdirs()
         app.pictures.save(folder)
-        if (image != null) File(folder, Look.IMAGE).outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        if (image != null) File(folder, Look.IMAGE).renew { image.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         if (forNow) File(folder, FOR_NOW).createNewFile()
         File(folder, HERE).createNewFile()
         File(folder, CHOICES).writeText((app.choices.keys - OWN).joinToString("\u0000") { "$it=${app.choices[it]}" } + "\u0000$DOCK=${prefs.getString(DOCK, "")}")
@@ -156,6 +165,7 @@ class Looks(private val app: Cautley) {
         val (said, known, widgets) = withContext(Dispatchers.IO) { Triple(said(look), here.exists(), look.widgets) }
         app.pictures.wear(look.folder)
         withContext(Dispatchers.Main) {
+            app.choices.settle(false)
             for ((key, value) in said) when (key) {
                 DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
                 // Only from another phone. Here an older look must neither give away what has been hidden since, nor hide again what no longer is.
@@ -221,13 +231,18 @@ class Looks(private val app: Cautley) {
         // On the same disk as the looks, so that they only have to be moved.
         val folder = File(app.noBackupFilesDir, "unpacked").apply { deleteRecursively() }
         var time = 0L
+        var left = MOST
         try {
             ZipInputStream(from.buffered()).use { zip ->
                 for (entry in generateSequence { zip.nextEntry }) {
                     // Whoever made it, nothing of it may land anywhere else.
                     if (!INSIDE.matches(entry.name)) continue
                     time = entry.time
-                    File(folder, entry.name).apply { parentFile!!.mkdirs() }.outputStream().use { zip.copyTo(it) }
+                    // Every file takes up some room, even one with nothing in it.
+                    left -= LEAST
+                    check(left > 0) { "Too much" }
+                    val much = File(folder, entry.name).apply { parentFile!!.mkdirs() }.outputStream().use { zip.copyTo(it, if (entry.name.substringAfterLast('/') in WORDS) MOST_WORDS else left) }
+                    left -= much
                 }
             }
             val home = File(folder, HOME)
@@ -238,10 +253,7 @@ class Looks(private val app: Cautley) {
             if (last in new) wears(null)
             for ((id, look) in new) {
                 if (!File(look, NAME).exists()) File(look, NAME).writeText(fresh())
-                File(place, id).let {
-                    it.deleteRecursively()
-                    look.renameTo(it)
-                }
+                check(swap(File(place, id), look))
             }
             val kept = kept()
             become { kept.map { look -> all.find { it.id == look.id && it.id !in new } ?: look } }
@@ -251,8 +263,8 @@ class Looks(private val app: Cautley) {
 
     /** Keeps the name it has been given. */
     fun name(look: Look) {
-        val name = look.name.trim()
-        app.work.launch { if (look.folder.exists()) File(look.folder, NAME).writeText(name) }
+        // An update may be putting another folder in its place. Without room for it, it goes by its old name after a restart.
+        app.work.launch { turn.withLock { if (look.folder.exists()) runCatching { File(look.folder, NAME).renew { it.write(look.name.trim().toByteArray()); true } } } }
         publish()
     }
 
@@ -292,6 +304,8 @@ class Looks(private val app: Cautley) {
      * What makes no sense is left alone.
      */
     suspend fun obey(orders: Map<String, String>) {
+        // Whoever is trying a wallpaper on has to make way too.
+        withContext(Dispatchers.Main) { app.choices.settle(false) }
         orders["look"]?.let { said -> all.find { it.id == said || it.name.equals(said, true) } }?.let { look ->
             // Nobody is there to ask, so what would be lost is kept, in place of the last time. With another name it is there to stay.
             val last = all.filter { it.name == BEFORE && File(it.folder, FOR_NOW).exists() }
@@ -343,8 +357,13 @@ class Looks(private val app: Cautley) {
         private const val HOME = "home"
         private const val LOOKS = "looks"
         private val INSIDE = Regex("($HOME|$LOOKS/\\d{1,18})/[a-z]+(\\.[a-z]+)?")
+        /** How much there may be in a file with looks, and how much of it in one that is read as words. */
+        private const val MOST = 500_000_000L
+        private const val MOST_WORDS = 1_000_000L
+        private const val LEAST = 4_096L
+        private val WORDS = setOf(NAME, CHOICES, Look.WIDGETS, WALLS)
         /** What a look does not decide. Widgets have a list of their own. */
-        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "place", "since")
+        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "place", "since", "errands", "smart")
         /** What one from before 0.9 leaves as it is. None of it was there yet. */
         private val FIRST = listOf("weather", "sun", "tilt", "suggests").associateWith { "false" } + ("kinds" to Element.entries.joinToString(" "))
         /** Which app is where in the dock. */

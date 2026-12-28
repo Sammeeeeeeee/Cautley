@@ -76,15 +76,19 @@ class BehindTest : Rig() {
         for (wall in listOf(Wall.Horse, Wall.Redwoods, Wall.Dune, Wall.Cities)) {
             val photo = File(app.cacheDir, "${wall.name}.jpg")
             photo.outputStream().use { wall.paint(app, false, 720, 1560).compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            val before = pictures.day
+            val before = pictures.of(false)
             tap("Wallpaper")
             pick(photo)
-            wait { pictures.day !== before && pictures.day?.near != null }
+            wait { pictures.of(false) !== before && pictures.of(false)?.near != null }
             tap("Clock")
             tap("Fill")
             changes()
             changes()
         }
+        // What was found out while it was only tried is not looked for again.
+        tap("Done")
+        val near = File(app.filesDir, "day.near")
+        wait { near.exists() && app.getSharedPreferences("home", 0).getString(near.name, null) == "${File(app.filesDir, "day.jpg").lastModified()}" }
     }
 
     @Test
@@ -306,7 +310,20 @@ class BehindTest : Rig() {
         hang(Wall.Dusk)
         choices.face = Face.Line
         grey("No clear subject in this photo")
+        // A lack of memory passes. The next time somebody comes here, it looks again.
+        assertEquals(Depth.NO_ROOM, Depth.why(IllegalStateException(OutOfMemoryError())))
+        assertEquals(Depth.NO_SUBJECT, Depth.why(IllegalStateException()))
         hang(Wall.Horse)
+        wait { pictures.day!!.near != null }
+        tap("Done")
+        rule.mainClock.advanceTimeBy(1000)
+        settle()
+        pictures.day!!.run { near = null; lost = Depth.NO_ROOM }
+        settle()
+        assertEquals(Depth.NO_ROOM, pictures.day!!.lost)
+        edit()
+        wait { pictures.day!!.run { near != null && lost == null } }
+        tap("Fill")
         choices.face = Face.Stacked
         wait { find("Behind the subject").fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.StateDescription) == null && this[SemanticsProperties.Selected] } }
     }

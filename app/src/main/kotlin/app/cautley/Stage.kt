@@ -40,7 +40,6 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val first get() = statusBar + 56 * dp
     val dockY get() = size.height - max(navigationBar + 8 * dp, 26 * dp) - 38 * dp
     val travel get() = dockY - first
-    private val dockHalf get() = min(size.width / 2 - SIDE * dp, 220 * dp) * lerp(.78f, 1f, motion.arrived)
 
     val keyboardTop: Float
         get() {
@@ -53,6 +52,10 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     /** The dock at rest. */
     val dockWide get() = 2 * min(size.width / 2 - SIDE * dp, 220 * dp)
+    /** Where it begins, and the pills with it. */
+    val side get() = (size.width - dockWide) / 2
+    /** It comes up a little narrower than that. */
+    private val near get() = lerp(.92f, 1f, motion.arrived)
 
     /** 1 when search waits in its bubble. Pulling the sheet down turns the bubble back into the dock. */
     val gathered get() = motion.gathered * smooth(.4f, 1f, motion.open)
@@ -80,7 +83,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
             val y = lerp(dock, barY, open)
             val turned = smooth(.08f, .9f, open)
             val pull = min(abs(motion.speed) * 2.2f, 9f) * dp
-            val half = dockHalf - pull * 1.6f
+            val half = dockWide / 2 * near - pull * 1.6f
             val tall = lerp(38f, 28f, turned) * dp + pull * .9f
             val low = motion.sunk * smooth(.4f, 1f, open) * 130 * dp
             return Rect(
@@ -94,11 +97,17 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The one piece of glass. */
     val glass get() = bar.run { copy(top = top - rise) }
     val round get() = bar.height / 2
+    /** How wide the glass is, next to the dock at rest. The upper floor is laid out for that, and shrinks along. */
+    val fit get() = bar.width / dockWide
 
     /** Four apps, then a narrower place for the chevron. Everything on the glass lines up with them. */
-    val pitch get() = (2 * dockHalf - 76 * dp) / 3.8f
-    fun slot(i: Int) = size.width / 2 - dockHalf + 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
-    val touch get() = min(72 * dp, (dockWide - 76 * dp) / 3.8f)
+    val pitch get() = (dockWide - 76 * dp) / 3.8f
+    /** How far into the dock at rest that is. */
+    fun inset(i: Int) = 44 * dp + (if (i < TOP) i.toFloat() else i - .2f) * pitch
+    fun slot(i: Int) = size.width / 2 + (inset(i) - dockWide / 2) * near
+    val touch get() = min(72 * dp, pitch)
+    /** Where the player has the cover of what is playing. */
+    val cover get() = Rect(glass.topLeft + Offset(inset(0), ROOM / 2 * dp) * fit, 27 * dp * fit)
 
     val lettersX get() = side(28 * dp - (1 - motion.out) * 70 * dp)
 
@@ -151,7 +160,40 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper(), changed) * (1 - away)
+    val rise get() = max(if (motion.card > 0) motion.card * upper() * fit else 0f, changed) * (1 - away)
+
+    /** The pills float above the search bar, which they come out of. They make way for whatever is typed, and for work. */
+    var shelved by mutableStateOf(false)
+    var stocked by mutableStateOf({ 0f })
+    /** The middle of each, and half its width. */
+    var lined by mutableStateOf({ emptyList<Offset>() })
+    val chip = with(density) { max(44 * dp, 15.sp.toPx() * 1.7f + 8 * dp) }
+    val tier = chip + 10 * dp
+    val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
+    val shelfY get() = lerp(bar.center.y, bar.top - 10 * dp - chip / 2, shelf / tier)
+
+    /** What is all but certain stands above the dock, as long as nothing else is open, and the clock makes room for it. */
+    var hints by mutableStateOf(false)
+    var hinted by mutableStateOf({ 0f })
+    /** The middle of each from where the dock begins, and half its width. */
+    var stood by mutableStateOf({ emptyList<Offset>() })
+    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
+    val hintY get() = glass.top - 12 * dp * above - chip / 2 * lerp(.7f, 1f, above) + (1 - above.coerceAtMost(1f)) * 30 * dp
+
+    /** All of them that can be seen. */
+    val pills: List<Rect>
+        get() {
+            fun pill(x: Float, y: Float, half: Size) = Rect(x - half.width, y - half.height, x + half.width, y + half.height)
+            if (above > .01f) return lerp(.7f, 1f, above).let { by -> stood().map { pill(side + it.x * by, hintY, Size(it.y, chip / 2) * by) } }.filter { it.width >= chip / 2 }
+            if (shelf < .01f * tier) return emptyList()
+            // At first none of them reaches further than the search bar.
+            val edge = lerp(bar.left, -200 * dp, shelf / tier)
+            return lined().map { pill(it.x, shelfY, Size(it.y, chip / 2)) }.map { it.copy(left = max(it.left, edge), right = min(it.right, size.width - edge)) }
+                .filter { it.right > 0 && it.left < size.width && it.width >= chip / 2 }.take(PILLS)
+        }
+    /** Figures reach behind the dock, but not behind so small a thing. */
+    val room = chip + 54 * dp
+    val hint get() = above * room
     private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
 
     /** Whether there is another floor on top of that, and how much of it is there. */

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with a wallpaper that is only tried, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
 # usage: start.sh <last.apk> <new.apk> <tester.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -36,7 +36,7 @@ stays() {
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
-# Taps whatever says this until it no longer does, and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
+# Taps whatever says this until it no longer does, or only "once", and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
 press() {
   was=; tapped=
   for i in $(seq 1 14); do
@@ -56,6 +56,7 @@ P
       adb shell input swipe 540 1200 540 400 500
     elif [ "$at" = "$was" ]; then
       adb shell input tap $at; tapped=$at; sleep 2
+      [ "${2-}" = once ] && { echo "== $1: pressed at $tapped"; return; }
     fi
     was=$at; sleep 1
   done
@@ -155,16 +156,41 @@ for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.desk
 done; done
 # The home app starts again at once when it is closed, and would write back what it knows.
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
-keep suggests=true; adb shell cmd package set-home-activity $home; stays dock
+keep suggests=true errands=true smart=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
+adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png
+# The search works out sums, and knows who there is. Whether the web answers is not up to it.
+adb shell pm grant app.cautley android.permission.READ_CONTACTS
+adb shell content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:
+who=$(adb shell content query --uri content://com.android.contacts/raw_contacts --projection _id | tail -1 | grep -o '[0-9]*' | tail -1)
+adb shell content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$who --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Zelda
+finds() {
+  press "Search apps" once; adb shell "input keycombination 113 29; input keyevent DEL; input text '$1'"; sleep 8; adb exec-out screencap -p > "search-$2.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "text=\"$3\"" && echo "== search: finds $2" || { echo "== search: NO $2"; return 1; }
+}
+finds "12*7" sum 84 || bad=1
+finds zel contact Zelda || bad=1
+finds "why%sis%sthe%ssky" web "why is the sky blue"
+adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 3
+# What it learns at night goes on without falling over.
+adb shell cmd jobscheduler run -f app.cautley 1; sleep 15; adb logcat -d -b crash | grep -q 'app.cautley' && { echo "== night: FELL OVER"; bad=1; }
 adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
 echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
 [ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
 adb shell cut -f5 "$files/habits" | sort | uniq -c
-adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
-keep suggests=
-
-# What goes on in another app stands with the clock: one that asks the way Android wants, a timer, and one in Samsung's own way. A timer counts.
+# A code stands above the dock. From Android 15 only the home app may read one, so with another home app it should not.
 adb install -g "$3" > /dev/null
+code() {
+  adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; sleep 3
+  adb shell am start -W -n app.cautley.tester/.Main --es send Code > /dev/null; sleep 4; open; sleep 12; adb exec-out screencap -p > "code-$1.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Copy 482913"; local got=$?
+  adb shell am force-stop app.cautley.tester; return $got
+}
+code home || { echo "== code: NOT SHOWN"; bad=1; }
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
+keep suggests= errands= smart=
+
+# What goes on in another app stands with the clock: one that asks the way Android wants, and a timer, which counts. What only Samsung's own apps may say does not.
 adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
 for kind in Delivery Timer Samsung; do
   adb shell am start -W -n app.cautley.tester/.Main --es send $kind > /dev/null; sleep 4; adb exec-out screencap -p > "sends-$kind.png"
@@ -172,7 +198,8 @@ for kind in Delivery Timer Samsung; do
   sleep 3; adb exec-out screencap -p > later.png
   adb shell dumpsys notification --noredact | grep -A12 "NotificationRecord.*app.cautley.tester" | grep -o "flags=[A-Z_|]*" | sort -u
   [ $kind != Delivery ] || adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "5 min" || { echo "== $kind: NOT SHOWN"; bad=1; }
-  [ $kind = Delivery ] || ! cmp -s "shows-$kind.png" later.png || { echo "== $kind: DOES NOT COUNT"; bad=1; }
+  [ $kind != Timer ] || ! cmp -s "shows-$kind.png" later.png || { echo "== $kind: DOES NOT COUNT"; bad=1; }
+  [ $kind != Samsung ] || ! adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Timer" || { echo "== $kind: SHOWN, from an app that is not Samsung's"; bad=1; }
   adb shell am force-stop app.cautley.tester; sleep 2
 done
 rm later.png
@@ -205,4 +232,13 @@ if [ -n "$work" ] && adb shell am start-user -w "$work" | grep -q Success; then
 else
   echo "== profile: this phone cannot make one, so work is not tried"
 fi
+
+# Only the tick keeps a wallpaper. The home gesture starts the home app anew if it was opened in another way, so that comes first.
+tries() { adb shell input swipe 540 900 540 900 900; sleep 3; press "Wallpaper"; press "$1" once; sleep 5; adb exec-out screencap -p > "$2.png"; }
+hung() { sleep 5; now=$(adb shell cat $prefs | sed -n 's/.*name="dayWall">\([^<]*\).*/\1/p' | tr -d '\r'); [ "$now" = "$1" ] && echo "== $1 hangs" || { echo "== $now HANGS, not $1"; bad=1; }; }
+adb shell cmd package set-home-activity $home; adb shell input keyevent HOME; sleep 10
+adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 8
+tries "Dune" tried; adb shell input keyevent HOME; hung Sierra
+tries "Dune" chosen; press "Done"; hung Dune
+adb shell ls "$files/earlier" | grep Sierra || { echo "== nothing from EARLIER"; bad=1; }
 exit $bad

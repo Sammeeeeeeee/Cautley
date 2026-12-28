@@ -419,6 +419,15 @@ fun DrawScope.docked(colour: Color, t: Float) {
     for (i in -1..1) drawCircle(colour, r * .17f, at + Offset(i * r * .52f, if (i == 1) (t - 1) * r * 1.3f else 0f))
 }
 
+/** Two pills, of which one comes forward. */
+fun DrawScope.pills(colour: Color, t: Float) {
+    val r = 8.8f * density
+    val half = r * .4f
+    fun pill(at: Offset, wide: Float, style: DrawStyle) = drawRoundRect(colour, center + at - Offset(wide, half), Size(2 * wide, 2 * half), CornerRadius(half), style)
+    pill(Offset(-r * .2f * (1 - t), -r * .58f), r * .8f, if (t > .5f) DrawnFill else Stroke(pen))
+    pill(Offset(0f, r * .58f), r, Stroke(pen))
+}
+
 /** One sheet over another, which come apart. */
 fun DrawScope.layers(colour: Color, t: Float) {
     val r = 7 * density

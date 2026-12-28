@@ -18,9 +18,11 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherApps.ShortcutQuery
 import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.ShortcutInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Insets
@@ -106,6 +108,13 @@ abstract class Rig {
         @Implementation
         public override fun getActivityList(name: String?, user: UserHandle): List<LauncherActivityInfo> = super.getActivityList(name, user).filter { it.componentName !in gone }
 
+        /** It only knows those that an app has made itself, which is all there are here. */
+        @Implementation
+        public override fun getShortcuts(ask: ShortcutQuery, user: UserHandle): List<ShortcutInfo> = super.getShortcuts(ask.setQueryFlags(ShortcutQuery.FLAG_MATCH_DYNAMIC or ShortcutQuery.FLAG_MATCH_PINNED), user).orEmpty()
+
+        @Implementation
+        public override fun startShortcut(it: ShortcutInfo, from: Rect?, options: Bundle?) = app.startActivity(Intent(it.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
         @Implementation
         fun getProfiles() = listOfNotNull(Process.myUserHandle(), second)
 
@@ -140,6 +149,7 @@ abstract class Rig {
             app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).putBoolean("asked", true).commit()
             placed = intArrayOf()
             given = 0
+            lunch = "Lunch with Alex"
             gone = emptySet()
             second = null
             kind = UserManager.USER_TYPE_PROFILE_MANAGED
@@ -153,12 +163,13 @@ abstract class Rig {
         private fun unblock() = ReflectionHelpers.getField<Runnable>(AndroidUiDispatcher.Main[ContinuationInterceptor], "dispatchCallback").run()
     }
 
-    /** A calendar with two things in it. */
+    /** A calendar with two things in it. It counts how often it is [asked]. */
     private class Diary : ContentProvider() {
         override fun onCreate() = true
         override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) = MatrixCursor(columns).apply {
-            addRow(arrayOf<Any>(1L, "Lunch with Alex", NOON + 5_782_000, NOON + 9_382_000))
-            addRow(arrayOf<Any>(2L, "Dentist", NOON + 16_582_000, NOON + 18_382_000))
+            asked++
+            addRow(arrayOf<Any>(1L, lunch, NOON + 5_782_000, NOON + 9_382_000).copyOf(columns!!.size))
+            addRow(arrayOf<Any>(2L, "Dentist", NOON + 16_582_000, NOON + 18_382_000).copyOf(columns!!.size))
         }
         override fun getType(uri: Uri) = null
         override fun insert(uri: Uri, values: ContentValues?) = null
@@ -246,7 +257,7 @@ abstract class Rig {
     /** Forgets all that is not written down, as when Android has ended the launcher and starts it again. */
     protected fun restart() {
         val new = Cautley::class.java.getDeclaredConstructor().newInstance().also { ReflectionHelpers.callInstanceMethod<Unit>(ContextWrapper::class.java, it, "attachBaseContext", ReflectionHelpers.ClassParameter.from(Context::class.java, app.baseContext)) }
-        for (name in listOf("choices", "pictures", "looks")) Cautley::class.java.getDeclaredField("$name\$delegate").run {
+        for (name in listOf("choices", "pictures", "looks", "hunch", "errands")) Cautley::class.java.getDeclaredField("$name\$delegate").run {
             isAccessible = true
             set(app, get(new))
         }
@@ -276,6 +287,9 @@ abstract class Rig {
         var placed = intArrayOf()
         /** How many numbers for widgets it has given away. */
         private var given = 0
+        var asked = 0
+        /** What the first thing in the calendar is called. */
+        var lunch = ""
         /** What apps can no longer be opened by. */
         var gone = emptySet<ComponentName>()
         /** On which side the last app was opened. */

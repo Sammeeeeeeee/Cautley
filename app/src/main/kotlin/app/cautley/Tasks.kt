@@ -32,9 +32,9 @@ enum class Tasks(
         { due -> if (due % TimeUnit.MINUTES.toMillis(1) == 0L) Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).toLocalDate() else null },
     );
 
-    /** What is due around [now], whichever time zone that is in. */
-    fun near(context: Context, now: Long): List<Next> = runCatching {
-        val around = listOf(-2L, 2L).map { "${now + TimeUnit.DAYS.toMillis(it)}" }
+    /** What is due around [now], whichever time zone that is in, and up to so many days [ahead]. */
+    fun near(context: Context, now: Long, ahead: Long): List<Next> = runCatching {
+        val around = listOf(-2L, ahead).map { "${now + TimeUnit.DAYS.toMillis(it)}" }
         context.contentResolver.query(list.toUri(), null, "$undone AND $due BETWEEN ? AND ?", around.toTypedArray(), null)?.use { row ->
             generateSequence { row.takeIf(Cursor::moveToNext) }.mapNotNull { read(it, now) }.toList()
         }
@@ -53,7 +53,7 @@ enum class Tasks(
 
     companion object {
         fun here(context: Context) = entries.filter { context.has(it.app) }
-        fun near(context: Context, now: Long) = entries.filter { context.may(it.leave) }.flatMap { it.near(context, now) }
+        fun near(context: Context, now: Long, ahead: Long = 2) = entries.filter { context.may(it.leave) }.flatMap { it.near(context, now, ahead) }
     }
 }
 

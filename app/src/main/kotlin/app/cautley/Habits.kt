@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -30,7 +29,7 @@ class Moment(val id: String, val at: Long, val until: Long = at, val home: Boole
 class Habits(private val context: Context) {
     private val file = File(context.filesDir, "habits")
     private val disk = Dispatchers.IO.limitedParallelism(1)
-    private val hunch by lazy { Hunch(ByteBuffer.wrap(context.resources.openRawResource(R.raw.hunch).use { it.readBytes() })) }
+    private val hunch get() = context.cautley.hunch.now
     /** What is written down, and what was opened from here since. The oldest first. */
     private var known = emptyList<Moment>()
     private var own = emptyList<Moment>()
@@ -43,12 +42,15 @@ class Habits(private val context: Context) {
     suspend fun wake() {
         val now = System.currentTimeMillis()
         known = withContext(disk) {
-            runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read).filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
+            all().filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
                 // The first time is slow, so it is not left to the moment when the home screen comes.
                 .also { foresee(hunch, it, Moment("", now)) }
         }
         on = true
     }
+
+    /** Everything that is written down. */
+    fun all() = runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read)
 
     /** Nothing more is written down, and nothing is lost. */
     fun rest() {
@@ -94,10 +96,18 @@ class Habits(private val context: Context) {
         withContext(NonCancellable + disk) { write(kept) }
     }
 
-    /** The likeliest first, or nothing as long as too little is known. */
-    fun suggest(dock: Set<String>): List<String> {
-        val past = known + own.filter { it.until != OPEN }
-        return if (past.size < FEW) emptyList() else suggest(foresee(hunch, past, Moment("", here)), dock, here - past.last().at < 600_000)
+    private val past get() = known + own.filter { it.until != OPEN }
+    /** What was used last. */
+    val last get() = past.takeLast(5).map(Moment::id)
+
+    /** The likeliest first, or nothing as long as too little is known. It takes longer than a frame may. */
+    suspend fun suggest(dock: Set<String>): List<String> {
+        val past = past
+        val now = here
+        if (past.size < FEW) return emptyList()
+        val likely = withContext(Dispatchers.Default) { suggest(foresee(hunch, past, Moment("", now)), dock, now - past.last().at < 600_000) }
+        // It can be turned off meanwhile.
+        return if (on) likely else emptyList()
     }
 
     private fun line(it: Moment) = "${it.at}\t${it.until}\t${if (it.home) 1 else 0}\t${it.ahead}\t${it.id}\n"

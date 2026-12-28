@@ -88,7 +88,7 @@ private class Option(val says: String, val on: Boolean, val why: String? = null,
 
 /** Changes the clock while it stands there: the dock grows a floor with everything it can be, and its own icons make way. */
 @Composable
-fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, dusk: Boolean, tell: (String) -> Unit, wallpaper: () -> Unit) {
+fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: Stage, palette: Palette, night: Boolean, dusk: Boolean, tell: (String) -> Unit, keep: () -> Unit, wallpaper: () -> Unit) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
@@ -223,7 +223,7 @@ fun Editor(now: Long, choices: Choices, picture: Picture?, depth: Depth, stage: 
         }
     }
     Other("Wallpaper", stage, palette, wallpaper) { landscape(it) }
-    Finish(stage, palette)
+    Finish(stage, palette, keep)
 }
 
 /** One thing to choose. What is chosen stands on a tile. */
@@ -290,10 +290,11 @@ fun Other(says: String, stage: Stage, palette: Palette, tap: () -> Unit, draw: D
 }
 
 @Composable
-fun Finish(stage: Stage, palette: Palette) {
+fun Finish(stage: Stage, palette: Palette, keep: () -> Unit) {
     val feel = LocalFeel.current
     Place(PLACES, "Done", stage, Modifier, {
         feel.land()
+        keep()
         stage.motion.moveLook(false)
     }) {
         val r = 8 * density

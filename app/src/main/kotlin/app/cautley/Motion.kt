@@ -111,15 +111,18 @@ class Motion(private val scope: CoroutineScope) {
     /** Where the finger has put the sheet. A quick flick can end before a single frame has drawn it. */
     private var hand = 0f
 
-    fun leave() {
-        scope.launch { back.snapTo(0f) }
+    suspend fun leave() {
+        back.snapTo(0f)
     }
 
     fun arrive() {
         scope.launch { back.animateTo(1f, spring(.52f, 210f)) }
     }
 
-    /** Pulling the notification panel down pushes the clock and the dock down with it, by [far] of the way. */
+    /**
+     * Pulling the notification panel down pushes the clock and the dock down with it, by [far] of the way.
+     * Only a finger here does that: Android does not say what else it may be that lies over the home screen.
+     */
     fun sink(far: Float) {
         scope.launch { back.snapTo(1 - SUNK * tanh(far)) }
     }

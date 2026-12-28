@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class Track(val title: String, val artist: String, val length: Long, val from: String)
+data class Track(val title: String, val artist: String, val length: Long, val from: String)
 
 /** Something only the app that plays can do, such as a heart or half a minute back. */
 class Extra(val name: String, val from: String, val sign: Int, val act: () -> Unit)
@@ -45,6 +45,8 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     private var player: MediaController? = null
     private var state by mutableStateOf<PlaybackState?>(null)
     private var drawing: Job? = null
+    /** The song that [cover] came with. */
+    private var drawn: Track? = null
 
     var allowed by mutableStateOf(false)
         private set
@@ -56,9 +58,9 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
     /** Whether [track] can be controlled, or is only what was playing last. */
     var live by mutableStateOf(false)
         private set
-    /** No more than there is room for, side by side. */
+    /** No more than there is room for beside play and next. Android itself shows no more buttons than that either, and apps put what matters first. */
     val extras by derivedStateOf {
-        state?.customActions.orEmpty().take(TOP + 1).mapNotNull { action ->
+        state?.customActions.orEmpty().take(TOP - 1).mapNotNull { action ->
             player?.let { Extra("${action.name}", it.packageName, action.icon) { it.transportControls.sendCustomAction(action, action.extras) } }
         }
     }
@@ -70,7 +72,7 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
 
     private val changes = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(now: PlaybackState?) { state = now }
-        override fun onMetadataChanged(now: MediaMetadata?) = show(now)
+        override fun onMetadataChanged(now: MediaMetadata?) = show(now, true)
         override fun onSessionDestroyed() = choose()
     }
     private val sessions = MediaSessionManager.OnActiveSessionsChangedListener { choose(it.orEmpty()) }
@@ -118,10 +120,11 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
         }
         state = best?.playbackState
         live = best != null
-        show(best?.metadata)
+        show(best?.metadata, false)
     }
 
-    private fun show(song: MediaMetadata?) {
+    /** If nothing has [changed], as mostly when the home screen comes back, its picture is there already. */
+    private fun show(song: MediaMetadata?, changed: Boolean) {
         val before = track
         track = song?.let {
             Track(
@@ -131,11 +134,14 @@ class Music(private val context: Context, private val scope: CoroutineScope) {
                 player?.packageName.orEmpty(),
             )
         }?.also { prefs.edit { putString("track", listOf(it.title, it.artist, it.from).joinToString("\n")) } } ?: last()
+        if (!changed && track == drawn && drawing?.isActive != true) return
         drawing?.cancel()
+        val now = track
         drawing = scope.launch {
             val image = withContext(Dispatchers.IO) { song?.let(::picture) }
             // The words of a new song often come before its picture: keep the old one until then.
             if (image != null || track?.title != before?.title || track?.from != before?.from) cover = image
+            drawn = now.takeIf { image != null }
         }
     }
 

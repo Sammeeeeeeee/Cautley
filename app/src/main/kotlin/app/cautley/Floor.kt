@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,6 +68,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -108,7 +111,11 @@ fun Floor(
                 .width(Dp(wide / stage.dp))
                 .height(Dp(stage.tallest / stage.dp) + (EDGE + GRIP + TOOLS).dp)
                 .graphicsLayer {
-                    shape = Upper(stage.rise, stage.round)
+                    val fit = stage.fit
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = fit
+                    scaleY = fit
+                    shape = Upper(stage.rise / fit, stage.round / fit)
                     clip = true
                     translationX = (1 - motion.card).coerceAtLeast(0f) * 60 * stage.dp
                     alpha = if (stage.posing) 0f else smooth(.3f, .9f, motion.card)
@@ -234,8 +241,9 @@ private suspend fun PointerInputScope.stretch(id: Int, widgets: Widgets, stage: 
 private const val LOW = 48f
 private const val GRIP = 14
 private const val TOOLS = 76
-/** The room for what only the app that plays can do. */
+/** The room for a row of buttons, once there are too many to stand beside the words, and how tall a finger finds each. */
 private const val EXTRAS = 48
+private const val PRESS = 56
 private val CORNERS = RoundedCornerShape((38 - EDGE).dp)
 
 /** The part of the floor that is up, with the dock's own corners. */
@@ -292,11 +300,11 @@ private fun Chevron(pager: PagerState, music: Music, stage: Stage, palette: Pale
         lineTo(seat.x + size, seat.y + tall)
     }, palette.quiet, style = Stroke(size * .37f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
-    val scrolled = (pager.currentPage + pager.currentPageOffsetFraction) * stage.dockWide * t
-    if (cover == null || t == 0f && !loud || scrolled >= stage.dockWide) return@Canvas
-    val home = Offset((this.size.width - stage.dockWide) / 2 + 44 * dp, stage.glass.top + ROOM / 2 * dp)
-    val at = lerp(seat, home, smooth(0f, 1f, t)) - Offset(scrolled, 0f)
-    val side = lerp(if (loud) 32f else 0f, 54f, t) * dp * here
+    val scrolled = (pager.currentPage + pager.currentPageOffsetFraction) * stage.glass.width * t
+    if (cover == null || t == 0f && !loud || scrolled >= stage.glass.width) return@Canvas
+    val home = stage.cover
+    val at = lerp(seat, home.center, smooth(0f, 1f, t)) - Offset(scrolled, 0f)
+    val side = lerp(if (loud) 32 * dp else 0f, home.width, t) * here
     if (side < 1) return@Canvas
     val shape = Path().apply { addRoundRect(RoundRect(Rect(at, side / 2), CornerRadius(side * .3f))) }
     clipPath(shape) { translate(at.x - side / 2, at.y - side / 2) { cover(cover, Size(side, side)) } }
@@ -313,13 +321,17 @@ private fun Playing(music: Music, extras: List<Extra>, stage: Stage, palette: Pa
     // Those that go stay until their row has closed.
     val last = remember { arrayOf(extras) }
     if (extras.isNotEmpty()) last[0] = extras
+    // Every button stands right above one of the dock's icons. The first of them takes the words' place, until there is a row for them all.
+    val step = stage.pitch / stage.dp
+    val button = min(step * .8f, 72f)
+    fun at(i: Int, low: Float) = Modifier.offset(Dp(stage.inset(i) / stage.dp - button / 2), Dp(lerp(ROOM / 2f, ROOM + EXTRAS / 2f - 12, low) - PRESS / 2f)).width(button.dp)
+    val first = if (music.live) TOP - 1 else TOP
+    val start = if (track == null || music.cover == null) 24f else 87f
+    val end = lerp(stage.dockWide / stage.dp - stage.inset(first) / stage.dp + button / 2, 24f, more.coerceIn(0f, 1f))
     Box(Modifier.fillMaxWidth().height((ROOM + EXTRAS * more).dp)) {
-        Row(Modifier.fillMaxWidth().height(ROOM.dp).padding(start = if (track == null || music.cover == null) 24.dp else 87.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().height(ROOM.dp).padding(start = start.dp, end = end.dp), Alignment.CenterStart) {
             Column(
-                Modifier.weight(1f).height(64.dp).clickable(null, null, enabled = track != null) {
-                    val left = (stage.size.width - stage.dockWide) / 2
-                    open(track!!.from, Rect(Offset(left + 44 * stage.dp, stage.glass.top + 43 * stage.dp), 27 * stage.dp))
-                },
+                Modifier.fillMaxWidth().height(64.dp).clickable(null, null, enabled = track != null) { open(track!!.from, stage.cover) },
                 verticalArrangement = Arrangement.Center,
             ) {
                 BasicText(
@@ -330,17 +342,16 @@ private fun Playing(music: Music, extras: List<Extra>, stage: Stage, palette: Pa
                     track.artist, Modifier.padding(top = 1.dp), Label.copy(color = palette.quiet), overflow = TextOverflow.Ellipsis, maxLines = 1,
                 )
             }
-            val wide = Modifier.width(Dp(stage.pitch * .8f / stage.dp))
-            val paused by animateFloatAsState(if (music.playing) 0f else 1f, spring(.6f, 500f))
-            Press(if (music.playing) "Pause" else "Play", wide, music::toggle) { play(21 * density, paused, palette.text) }
-            if (music.live) Press("Next", wide, music::next) { skip(18 * density, palette.text) }
         }
-        if (more > .01f) Row(Modifier.padding(top = (ROOM - 12).dp, start = 18.dp, end = 18.dp).fillMaxWidth().height(EXTRAS.dp).graphicsLayer { alpha = smooth(.4f, 1f, more) }) {
-            for (it in last[0]) key(it.name) {
+        if (more > .01f) last[0].forEachIndexed { i, it ->
+            key(it.name) {
                 val image = rememberSign(remember(it.from, it.sign) { Icon.createWithResource(it.from, it.sign) }, it.from to it.sign)
-                Press(it.name, Modifier.weight(1f), it.act) { image?.let { image -> sign(image, 24 * density, palette.text) } }
+                Press(it.name, at(i, 1f).graphicsLayer { alpha = smooth(.4f, 1f, more) }, it.act) { image?.let { image -> sign(image, 24 * density, palette.text) } }
             }
         }
+        val paused by animateFloatAsState(if (music.playing) 0f else 1f, spring(.6f, 500f))
+        Press(if (music.playing) "Pause" else "Play", at(first, more), music::toggle) { play(21 * density, paused, palette.text) }
+        if (music.live) Press("Next", at(TOP, more), music::next) { skip(18 * density, palette.text) }
         if (music.live) Wave(music, palette, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).height(12.dp))
     }
 }
@@ -352,7 +363,7 @@ private fun Press(name: String, modifier: Modifier, act: () -> Unit, draw: DrawS
     val scale by animateFloatAsState(if (down) .76f else 1f, spring(.42f, 700f))
     val feel = LocalFeel.current
     Canvas(
-        modifier.height(56.dp).semantics { contentDescription = name }
+        modifier.height(PRESS.dp).semantics { contentDescription = name }
             .clickable(source, null) {
                 feel.press()
                 act()
@@ -367,10 +378,12 @@ private fun Press(name: String, modifier: Modifier, act: () -> Unit, draw: DrawS
 private fun Wave(music: Music, palette: Palette, modifier: Modifier) {
     val height by animateFloatAsState(if (music.playing) 1f else 0f, spring(1f, 200f))
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(music.playing, Thrift.on) {
-        // About thirty times a second, which is kinder to the battery. Out of sight there are no frames, so it waits.
+    // Under the notification panel there is nothing to see of it. Out of sight there are no frames, so it waits.
+    val moves = music.playing && LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(moves, Thrift.on) {
+        // About thirty times a second, which is kinder to the battery.
         var last = 0L
-        while (music.playing) {
+        while (moves) {
             withFrameNanos {
                 if (last != 0L) time += ((it - last) / 1e9f).coerceAtMost(.05f)
                 last = it

@@ -1,6 +1,7 @@
 package app.cautley
 
 import android.app.Application
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Rect
 import android.os.Build
 import android.os.Process
+import android.service.notification.StatusBarNotification
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -28,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -188,6 +191,43 @@ class AppLockTest : Rig() {
         press("Hide and lock")
         find("Hide Phone").assertDoesNotExist()
         find("Unlock Browser").assertExists()
+    }
+
+    @Test
+    fun `Android is only asked again what is locked while that matters`() {
+        fun comeBack() {
+            for (state in listOf(Lifecycle.State.CREATED, Lifecycle.State.RESUMED)) rule.activityRule.scenario.moveToState(state)
+            repeat(5) { settle(); Thread.sleep(50) }
+        }
+        can(lock = true)
+        start()
+        val apps = own<Apps>("apps")
+        rule.waitUntil(20_000) { settle(); apps.locks.isNotEmpty() }
+        can(lock = true, locked = true)
+        comeBack()
+        assertTrue("nobody wants to know", apps.away.isEmpty())
+        // Something live from it would give it away, so now it matters.
+        val ears = Robolectric.buildService(Notices::class.java).create().get()
+        val live = Notification.Builder(app, "a").setSmallIcon(android.R.drawable.ic_delete).setContentTitle("Washing").setOngoing(true).build().apply { flags = flags or Notification.FLAG_PROMOTED_ONGOING }
+        @Suppress("DEPRECATION")
+        ears.onNotificationPosted(StatusBarNotification("app.browser", "app.browser", 1, null, 10_100, 0, 0, live, Process.myUserHandle(), NOON))
+        assertEquals(1, Notices.lives.size)
+        assertTrue("not before it is known", apps.lives.isEmpty())
+        rule.waitUntil(20_000) { settle(); apps.away.size == 1 }
+        assertTrue(apps.lives.isEmpty())
+        ears.onListenerDisconnected()
+        settings()
+        press("Hide and lock")
+        find("Unlock Browser").assertExists()
+        can(lock = true)
+        comeBack()
+        // It stays on the page, in case of a slip.
+        find("Lock Browser").assertExists()
+        repeat(2) { back() }
+        done { apps.suggest(true) }
+        can(lock = true, locked = true)
+        comeBack()
+        assertEquals(1, apps.away.size)
     }
 
     @Test

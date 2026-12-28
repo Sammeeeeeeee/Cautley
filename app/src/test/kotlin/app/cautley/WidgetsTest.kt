@@ -8,13 +8,21 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.os.Process
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.core.os.bundleOf
+import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.TimeUnit
 
-/** Widgets have a number from Android, which may change its mind about them. */
+/** Widgets have a number from Android, which may change its mind about them. The weather asks whether it can be seen. */
 class WidgetsTest : Rig() {
     private val widgets: Widgets get() = own("widgets")
     private val shadow get() = shadowOf(app.getSystemService(AppWidgetManager::class.java))
@@ -24,7 +32,10 @@ class WidgetsTest : Rig() {
         for (kind in kinds) shadow.addInstalledProvider(AppWidgetProviderInfo().apply {
             provider = kind
             widgetCategory = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
-            ReflectionHelpers.setField(this, "providerInfo", ActivityInfo().apply { applicationInfo = ApplicationInfo().apply { uid = Process.myUid() } })
+            ReflectionHelpers.setField(this, "providerInfo", ActivityInfo().apply {
+                applicationInfo = ApplicationInfo().apply { uid = Process.myUid() }
+                if (kind == kinds[0]) metaData = bundleOf(Widgets.SEEN to true)
+            })
         })
     }
 
@@ -57,6 +68,51 @@ class WidgetsTest : Rig() {
         settle()
         allow(asked())
         assertEquals(kinds.map { it to 150 }, choices.widgets.map { (id, tall) -> widgets.info(id)?.provider to tall })
+    }
+
+    private fun seen() = choices.widgets.keys.map { id -> app.getSystemService(AppWidgetManager::class.java).getAppWidgetOptions(id).run { if (containsKey(Widgets.SEEN)) getBoolean(Widgets.SEEN) else null } }
+    private fun swipe() {
+        val dock = find("Widgets").fetchSemanticsNode().boundsInRoot
+        rule.onRoot().performTouchInput { swipe(Offset(right * .8f, dock.top - dock.height), Offset(right * .2f, dock.top - dock.height)) }
+        settle()
+    }
+    private fun pass(time: Long) {
+        ShadowLooper.idleMainLooper(time, TimeUnit.MILLISECONDS)
+        rule.mainClock.advanceTimeBy(time)
+        settle()
+    }
+
+    @Test
+    fun `one that asks is told whether it can be seen`() {
+        for ((id, kind) in mapOf(1 to 0, 2 to 1, 3 to 0)) shadow.bindAppWidgetId(id, kinds[kind])
+        placed = intArrayOf(1, 2, 3)
+        choices.widgets = mapOf(1 to 128, 2 to 128, 3 to 128)
+        rule.activityRule.scenario.recreate()
+        start()
+        val none = listOf(false, null, false)
+        assertEquals("the panel is closed", none, seen())
+        tap("Widgets")
+        pass(1000)
+        assertEquals("the player comes first", none, seen())
+        swipe()
+        pass(1000)
+        assertEquals(listOf(true, null, false), seen())
+        swipe()
+        pass(1000)
+        assertEquals("another one is in its place", none, seen())
+        swipe()
+        pass(1000)
+        assertEquals(listOf(false, null, true), seen())
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals("an app is open", none, seen())
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        pass(1000)
+        assertEquals("the panel closed meanwhile", none, seen())
+        tap("Widgets")
+        pass(1000)
+        assertEquals(listOf(false, null, true), seen())
+        pass(11_000)
+        assertEquals("the panel closed by itself", none, seen())
     }
 
     @Test

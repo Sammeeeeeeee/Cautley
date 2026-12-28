@@ -37,6 +37,10 @@ class Choices(context: Context) {
     var suggests by flag("suggests", false)
     /** From when on what was opened counts for that, or 0 if it was never wanted. */
     var since by Kept(prefs.getLong("since", 0)) { prefs.edit { putLong("since", it) } }
+    /** Whether what is likely to be done next stands above the search bar. */
+    var errands by flag("errands", false)
+    /** Whether the search finds more than apps, for which it may ask the internet. */
+    var smart by flag("smart", false)
     var shade by pick("shade", Shade.entries)
     var face by pick("face", Face.entries)
     var type by pick("type", Type.entries)
@@ -82,6 +86,19 @@ class Choices(context: Context) {
 
     /** Whether other apps may change any of this. */
     var others by flag("others", false)
+
+    /** How the clock stood before a wallpaper was tried on, for as long as that goes on. */
+    private var before by Kept(prefs.getString("before", null) ?: "") { prefs.edit { putString("before", it) } }
+    fun attempt() { if (before.isEmpty()) before = "$hides $behind" }
+
+    /** The trial is over. What came with a wallpaper only stays if that is [kept]. */
+    fun settle(kept: Boolean) {
+        if (!kept && before.isNotEmpty()) before.split(' ').let { (far, back) ->
+            hides = far.toFloat()
+            behind = back.toBoolean()
+        }
+        before = ""
+    }
 
     val keys: Set<String> get() = ways.keys
     operator fun get(key: String) = ways[key]?.read()

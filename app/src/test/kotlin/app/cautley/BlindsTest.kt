@@ -115,8 +115,8 @@ class BlindsTest : Rig() {
         lock(rare.packageName)
         leave()
         comeBack()
-        known()
         choices.blinds = true
+        known()
         settle()
         assertFalse("not in the dock", shut)
         rule.onNode(SemanticsMatcher("home") { node -> node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label == "App list" } })
