@@ -1,5 +1,5 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with a wallpaper that is only tried, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
 # usage: start.sh <last.apk> <new.apk> <tester.apk>
 set -u
 home=app.cautley/.MainActivity
@@ -36,7 +36,7 @@ stays() {
   if [ -n "$one" ] && [ "$one" = "$two" ] && ! grep -q app.cautley crash.txt; then echo "== $1: stays open"; else echo "== $1: CRASHES ($one, $two)"; head -60 crash.txt; bad=1; fi
 }
 
-# Taps whatever says this until it no longer does, and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
+# Taps whatever says this until it no longer does, or only "once", and swipes up until it is on the screen. It has to stand still first: a slow keyboard moves it.
 press() {
   was=; tapped=
   for i in $(seq 1 14); do
@@ -56,6 +56,7 @@ P
       adb shell input swipe 540 1200 540 400 500
     elif [ "$at" = "$was" ]; then
       adb shell input tap $at; tapped=$at; sleep 2
+      [ "${2-}" = once ] && { echo "== $1: pressed at $tapped"; return; }
     fi
     was=$at; sleep 1
   done
@@ -84,6 +85,13 @@ adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
 adb shell cmd package set-home-activity $home; stays home
+# Only the tick keeps a wallpaper.
+tries() { adb shell input swipe 540 900 540 900 900; sleep 2; press "Wallpaper"; press "$1" once; sleep 4; adb exec-out screencap -p > "$2.png"; }
+hangs() { sleep 4; now=$(adb shell cat $prefs | sed -n 's/.*name="dayWall">\([^<]*\).*/\1/p' | tr -d '\r'); [ "$now" = "$1" ] && echo "== $1 hangs" || { echo "== $now HANGS, not $1"; bad=1; }; }
+tries "Dune" tried; adb shell input keyevent HOME; hangs Sierra
+tries "Dune" chosen; press "Done"; hangs Dune
+adb shell ls "$files/earlier" | grep -q Sierra || { echo "== nothing from EARLIER"; bad=1; }
+adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper Sierra; sleep 6
 # What Android does not allow yet is asked once.
 keep asked=; stays setup
 press "Done"

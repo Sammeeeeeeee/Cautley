@@ -34,11 +34,11 @@ class KeepTest : Rig() {
             assertEquals(Wall.Silk, pictures.wall(false))
             assertEquals(emptyList<String>(), app.filesDir.list()!!.filter { it.endsWith(".new") })
         }
-        full(file("day.jpg.new"))
+        full(file("day.1.new"))
         assertFalse(choose(Wall.Horse))
         same()
         // The second of two that belong together.
-        full(file("late.jpg.new"))
+        full(file("late.2.new"))
         assertFalse(done { pictures.choose(Wall.Lines, false, 360, 780) })
         same()
         restart()

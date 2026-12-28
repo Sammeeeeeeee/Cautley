@@ -27,6 +27,11 @@ class Given : ComponentActivity() {
         // Anything else could be a file of our own.
         val photo = intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT } ?: return false
         val (wide, tall) = screen()
-        return cautley.pictures.run { choose(photo, nights && resources.configuration.dark, wide, tall) }.also { if (it) cautley.choices.hides = .5f }
+        return cautley.pictures.run { choose(photo, nights && resources.configuration.dark, wide, tall) }.also {
+            if (it) cautley.choices.run {
+                settle(false)
+                hides = .5f
+            }
+        }
     }
 }

@@ -17,9 +17,12 @@ import java.nio.ByteBuffer
 /** Muzei hangs one work of art after another as the phone's wallpaper, and shows it to whoever asks. */
 object Muzei {
     const val APP = "net.nurik.roman.muzei"
+    const val STORE = "market://details?id=$APP"
     private val ART = "content://com.google.android.apps.muzei/artwork".toUri()
 
-    class Work(val id: Long, val title: String, val by: String)
+    class Work(val id: Long, title: String, by: String) {
+        val says = listOf(title, by).filter(String::isNotBlank).joinToString()
+    }
 
     /** Whether it is the phone's wallpaper now. Only then does it hang anything new. */
     fun hangs(context: Context) = context.getSystemService(WallpaperManager::class.java).wallpaperInfo?.packageName == APP

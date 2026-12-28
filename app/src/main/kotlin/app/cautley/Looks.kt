@@ -163,6 +163,7 @@ class Looks(private val app: Cautley) {
         val (said, known, widgets) = withContext(Dispatchers.IO) { Triple(said(look), here.exists(), look.widgets) }
         app.pictures.wear(look.folder)
         withContext(Dispatchers.Main) {
+            app.choices.settle(false)
             for ((key, value) in said) when (key) {
                 DOCK -> prefs.edit { putString(DOCK, value.ifEmpty { null }) }
                 // Only from another phone. Here an older look must neither give away what has been hidden since, nor hide again what no longer is.
@@ -301,6 +302,8 @@ class Looks(private val app: Cautley) {
      * What makes no sense is left alone.
      */
     suspend fun obey(orders: Map<String, String>) {
+        // Whoever is trying a wallpaper on has to make way too.
+        withContext(Dispatchers.Main) { app.choices.settle(false) }
         orders["look"]?.let { said -> all.find { it.id == said || it.name.equals(said, true) } }?.let { look ->
             // Nobody is there to ask, so what would be lost is kept, in place of the last time. With another name it is there to stay.
             val last = all.filter { it.name == BEFORE && File(it.folder, FOR_NOW).exists() }

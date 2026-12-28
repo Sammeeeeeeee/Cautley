@@ -586,7 +586,7 @@ class LookFileTest : Rig() {
         val rules = app.resources.getXml(R.xml.copies)
         val said = generateSequence { rules.next().takeIf { it != XmlPullParser.END_DOCUMENT } }.filter { it == XmlPullParser.START_TAG }
             .map { listOfNotNull(rules.name, rules.getAttributeValue(null, "domain"), rules.getAttributeValue(null, "path")) }.toList()
-        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks")), said)
+        assertEquals(listOf(listOf("data-extraction-rules"), listOf("cloud-backup"), listOf("exclude", "file", "looks"), listOf("exclude", "file", "earlier")), said)
     }
 
     @Test

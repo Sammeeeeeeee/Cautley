@@ -40,6 +40,10 @@ class Visit {
     /** Counted each time it comes into view, goes out of view, and is asked for by the home gesture. */
     var arrivals by mutableIntStateOf(0)
     var leavings by mutableIntStateOf(0)
+    /** Whether a photo is being picked in another app, however long that takes. */
+    var picking = false
+    /** What the tick has set off. */
+    var keeping: Job? = null
     var calls by mutableIntStateOf(0)
     var forgets by mutableIntStateOf(0)
     /** Whether it was already in front when last asked for. */
@@ -90,6 +94,7 @@ class MainActivity : ComponentActivity() {
         widgets = Widgets(this, choices)
         unwatch = apps.watch(::load)
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { apps.follow() } }
+        choices.settle(false)
         lifecycleScope.launch { pictures.load(dark) }
         unhear = music.watch()
         cautley.looks.publish()
@@ -104,7 +109,7 @@ class MainActivity : ComponentActivity() {
         visit.now = System.currentTimeMillis()
         visit.since = SystemClock.uptimeMillis()
         // After a while nobody remembers where they were.
-        if (visit.kept && SystemClock.elapsedRealtime() - stopped > MEMORY) visit.forgets++
+        if (visit.kept && !visit.picking && SystemClock.elapsedRealtime() - stopped > MEMORY) visit.forgets++
         val ticks = IntentFilter(Intent.ACTION_TIME_TICK).apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
@@ -145,8 +150,12 @@ class MainActivity : ComponentActivity() {
         visit.kept = visit.gone && visit.deep()
         visit.leavings++
         cautley.seen = null
-        val dark = dark
-        cautley.work.launch { pictures.share(dark) }
+        val (dark, kept) = dark to visit.kept
+        cautley.work.launch {
+            visit.keeping?.join()
+            if (!kept) pictures.drop()
+            pictures.share(dark)
+        }
         super.onStop()
     }
 

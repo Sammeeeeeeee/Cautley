@@ -1,5 +1,6 @@
 package app.cautley
 
+import android.app.Activity
 import android.app.WallpaperInfo
 import android.app.WallpaperManager
 import android.content.ComponentName
@@ -101,12 +102,15 @@ class MuzeiTest : Rig() {
     }
 
     @Test
-    fun `without Muzei there is nothing of it`() {
+    fun `without Muzei there is a way to get it`() {
         start()
         edit()
         tap("Wallpaper")
         find("Your own photo").assertExists()
         find("Muzei").assertDoesNotExist()
+        shot("get")
+        tap("Get Muzei")
+        assertEquals("market://details?id=${Muzei.APP}", shadowOf(app).nextStartedActivity.dataString)
     }
 
     @Test
@@ -114,6 +118,7 @@ class MuzeiTest : Rig() {
         muzei()
         restart()
         hang(Wall.Dune)
+        hang(Wall.Moon, dark = true)
         done { pictures.share(false) }
         edit()
         tap("Wallpaper")
@@ -127,16 +132,24 @@ class MuzeiTest : Rig() {
         // Not until it is so.
         assertEquals(Wall.Dune, pictures.wall(false))
         activate()
-        come()
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult.intent
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, null) }
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         sees(COLOURS[1])
         shot("muzei")
         assertNull(pictures.day)
         assertTrue(pictures.muzei(false))
+        // What dark mode has to itself is another matter.
+        assertEquals(Wall.Moon, pictures.wall(true))
 
         // Even while nobody has gone anywhere.
         work = 2
         app.contentResolver.notifyChange(Uri.parse("content://com.google.android.apps.muzei/artwork"), null)
         sees(COLOURS[2])
+        // Each work that hung can be hung again.
+        assertEquals(listOf(null, null, Wall.Dune), pictures.past.map(Past::wall))
+        assertEquals("The Starry Night, Vincent van Gogh", pictures.past.first().says)
 
         // It stays the phone's wallpaper, or nothing new would come.
         done { pictures.share(false) }
@@ -160,6 +173,9 @@ class MuzeiTest : Rig() {
         tap("Muzei")
         assertNull(shadowOf(app).nextStartedActivity)
         sees(COLOURS[1])
+        assertNotNull("not until the tick", pictures.day)
+        tap("Done")
+        rule.waitUntil(20_000) { settle(); pictures.day == null }
         // What dark mode has to itself is another matter.
         assertEquals(Wall.Moon, pictures.wall(true))
         hang(Wall.Moon)

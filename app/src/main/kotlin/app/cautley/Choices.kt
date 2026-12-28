@@ -83,6 +83,19 @@ class Choices(context: Context) {
     /** Whether other apps may change any of this. */
     var others by flag("others", false)
 
+    /** How the clock stood before a wallpaper was tried on, for as long as that goes on. */
+    private var before by Kept(prefs.getString("before", null) ?: "") { prefs.edit { putString("before", it) } }
+    fun attempt() { if (before.isEmpty()) before = "$hides $behind" }
+
+    /** The trial is over. What came with a wallpaper only stays if that is [kept]. */
+    fun settle(kept: Boolean) {
+        if (!kept && before.isNotEmpty()) before.split(' ').let { (far, back) ->
+            hides = far.toFloat()
+            behind = back.toBoolean()
+        }
+        before = ""
+    }
+
     val keys: Set<String> get() = ways.keys
     operator fun get(key: String) = ways[key]?.read()
     /** Does nothing if there is no such choice, or if [said] is none of its answers. */

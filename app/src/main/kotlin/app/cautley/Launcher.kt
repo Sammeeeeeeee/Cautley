@@ -16,9 +16,7 @@ import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -133,7 +131,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -151,7 +148,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val scope = rememberCoroutineScope()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     /** While a wallpaper is being changed: whether it is the one for dark mode. */
-    var hanging by remember { mutableStateOf<Boolean?>(null) }
+    val hung = remember { mutableStateOf<Boolean?>(null) }
+    var hanging by hung
     val system = isSystemInDarkTheme()
     val night = hanging?.takeIf { it || pictures.night != null } ?: system
     val picture = pictures.of(night)
@@ -309,26 +307,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(picture, deep, may, motion.lookOpen, visit.arrivals) {
         if (deep) pictures.seek(night, may, motion.lookOpen)
     }
-    // Both outlive the editor: a wallpaper takes a moment, and a photo is picked in another app.
-    var painting by remember { mutableStateOf<Job?>(null) }
-    var forNight by rememberSaveable { mutableStateOf(false) }
-    val own = rememberLauncherForActivityResult(PickVisualMedia()) {
-        if (it != null) scope.launch {
-            if (!pictures.choose(it, forNight, stage.size.width.toInt(), stage.size.height.toInt())) tell("This photo can’t be opened")
-            else choices.hides = .5f
-        }
-    }
-    fun follow() {
-        pictures.follow(forNight)
-        choices.hides = .5f
-    }
-    val offered = rememberLauncherForActivityResult(StartActivityForResult()) { if (Muzei.hangs(context)) follow() }
     val files = rememberLookFiles(::tell)
-    LaunchedEffect(motion.lookOpen) {
-        if (motion.lookOpen) return@LaunchedEffect
-        snapshotFlow { motion.look }.first { it < .01f }
-        hanging = null
-    }
+    val fitting = rememberFitting(hung, pictures, choices, visit, stage, ::tell)
     LaunchedEffect(motion) { motion.follow() }
     LaunchedEffect(stretch) { stretch.follow() }
     /** The bare home screen, with nobody there yet. */
@@ -741,30 +721,9 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 closed = { dismissed = music.playing },
             )
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
-            val hung = hanging
-            if (changing && hung != null) Walls(
-                hung, pictures, (apps.all + apps.hidden).find { it.packageName == Muzei.APP && !it.work }, stage, palette, night, ::tell,
-                choose = {
-                    painting?.cancel()
-                    painting = scope.launch {
-                        if (!pictures.choose(it, hung, stage.size.width.toInt(), stage.size.height.toInt())) tell("This wallpaper can’t be opened")
-                        else {
-                            choices.hides = .5f
-                            if (it.kind == Style.Subjects) choices.behind = true
-                        }
-                    }
-                },
-                own = {
-                    forNight = hung
-                    own.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                },
-                follow = {
-                    painting?.cancel()
-                    forNight = hung
-                    if (Muzei.hangs(context)) follow() else runCatching { offered.launch(Muzei.offer(context)!!) }.onFailure { tell("Muzei can’t be opened") }
-                },
-            ) { hanging = null }
-            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell) { hanging = system && pictures.night != null }
+            val muzei = (apps.all + apps.hidden).find { it.packageName == Muzei.APP && !it.work }
+            if (changing && hanging != null) Walls(hanging == true, pictures, muzei, fitting, stage, palette, night, ::tell) { hanging = null }
+            else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier
                     .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }

@@ -134,7 +134,7 @@ fun Settings(
             Model(
                 stage, palette, home, pictures.of(night), night, Modifier.padding(top = 14.dp, bottom = 16.dp).zIndex(1f),
                 Part("Looks") { path += Room.Looks },
-                Part("Wallpaper", if (night && pictures.night != null) ({ pictures.remove(true) }) else null) { hang(night) },
+                Part("Wallpaper", if (night && pictures.night != null) ({ context.cautley.work.launch { pictures.remove(true) }; Unit }) else null) { hang(night) },
                 Part("Clock") {
                     motion.moveSettings(false)
                     motion.moveLook(true)

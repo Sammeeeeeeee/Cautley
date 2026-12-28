@@ -76,15 +76,19 @@ class BehindTest : Rig() {
         for (wall in listOf(Wall.Horse, Wall.Redwoods, Wall.Dune, Wall.Cities)) {
             val photo = File(app.cacheDir, "${wall.name}.jpg")
             photo.outputStream().use { wall.paint(app, false, 720, 1560).compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            val before = pictures.day
+            val before = pictures.of(false)
             tap("Wallpaper")
             pick(photo)
-            wait { pictures.day !== before && pictures.day?.near != null }
+            wait { pictures.of(false) !== before && pictures.of(false)?.near != null }
             tap("Clock")
             tap("Fill")
             changes()
             changes()
         }
+        // What was found out while it was only tried is not looked for again.
+        tap("Done")
+        val near = File(app.filesDir, "day.near")
+        wait { near.exists() && app.getSharedPreferences("home", 0).getString(near.name, null) == "${File(app.filesDir, "day.jpg").lastModified()}" }
     }
 
     @Test

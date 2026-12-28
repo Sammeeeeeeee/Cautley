@@ -49,8 +49,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +71,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 import android.graphics.Picture as Recording
+import android.text.format.DateUtils
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.launch
@@ -141,16 +144,16 @@ fun middle(source: ImageDecoder.Source, width: Int, height: Int) = ImageDecoder.
     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
 }
 
-/** Changes the wallpaper, or with [dark] the one for dark mode, in the same place where the clock is changed. */
+/** Tries another wallpaper on, or with [dark] one for dark mode, in the same place where the clock is changed. */
 @Composable
 fun Walls(
-    dark: Boolean, pictures: Pictures, muzei: App?, stage: Stage, palette: Palette, night: Boolean,
-    tell: (String) -> Unit, choose: (Wall) -> Unit, own: () -> Unit, follow: () -> Unit, clock: () -> Unit,
+    dark: Boolean, pictures: Pictures, muzei: App?, fitting: Fitting, stage: Stage, palette: Palette, night: Boolean, tell: (String) -> Unit, clock: () -> Unit,
 ) {
     val context = LocalContext.current
     val feel = LocalFeel.current
     val dp = stage.dp
-    var kind by remember(dark) { mutableStateOf(pictures.wall(dark)?.kind ?: Style.Subjects) }
+    /** Without one it is those that hung before. */
+    var kind by remember(dark) { mutableStateOf<Style?>(pictures.wall(dark)?.kind ?: Style.Subjects) }
     val scope = rememberCoroutineScope()
     val small by produceState<ImageBitmap?>(null) { value = withContext(Dispatchers.IO) { ImageBitmap.imageResource(context.resources, R.drawable.walls) } }
 
@@ -164,9 +167,30 @@ fun Walls(
                     translationX = (1 - t) * 40 * dp
                     alpha = t.coerceAtMost(1f)
                 }
+                fun DrawScope.ours(wall: Wall, at: Offset, side: Float) {
+                    val from = at - Offset(side / 2, side / 2)
+                    val image = small ?: return
+                    // The drawn ones for the dark come after all the others.
+                    val tile = if ((dark || night) && wall.photo == 0) wall.ordinal + Wall.entries.count { it.photo == 0 } else wall.ordinal
+                    clipPath(card(from, side)) {
+                        drawImage(
+                            image, IntOffset(tile * image.height, 0), IntSize(image.height, image.height),
+                            IntOffset(from.x.roundToInt(), from.y.roundToInt()), IntSize(side.roundToInt(), side.roundToInt()), filterQuality = FilterQuality.Medium,
+                        )
+                    }
+                }
+                if (kind == null) return@Row pictures.past.forEachIndexed { i, past ->
+                    val photo by produceState<ImageBitmap?>(null, past.id) { if (past.wall == null) value = withContext(Dispatchers.IO) { opened(past.file, 8)?.asImageBitmap() } }
+                    val says = past.says ?: "Photo, ${DateUtils.getRelativeTimeSpanString(past.id)}"
+                    Tile(says, pictures.tries(past), palette, Modifier.arrive(i), { tell(says) }, { fitting.again(past, dark) }) { at, side ->
+                        val image = photo
+                        if (past.wall != null) ours(past.wall, at, side)
+                        else if (image != null) clipPath(card(at - Offset(side / 2, side / 2), side)) { translate(at.x - side / 2, at.y - side / 2) { cover(image, Size(side, side)) } }
+                    }
+                }
                 Canvas(
                     Modifier.arrive(0).semantics { contentDescription = "Your own photo" }
-                        .clickable(null, null, onClick = own),
+                        .clickable(null, null, onClick = { fitting.own(dark) }),
                 ) {
                     val arm = 7 * density
                     drawRoundRect(palette.text, center - Offset(21 * density, 19.5f * density), Size(42 * density, 42 * density), CornerRadius(13 * density), alpha = .12f)
@@ -174,24 +198,16 @@ fun Walls(
                     drawLine(palette.text, at - Offset(arm, 0f), at + Offset(arm, 0f), 2 * density, StrokeCap.Round)
                     drawLine(palette.text, at - Offset(0f, arm), at + Offset(0f, arm), 2 * density, StrokeCap.Round)
                 }
-                if (muzei != null) Tile(
-                    muzei.name, pictures.muzei(dark), palette, Modifier.arrive(1),
-                    { scope.launch { withContext(Dispatchers.IO) { Muzei.work(context) }?.let { tell(listOf(it.title, it.by).filter(String::isNotBlank).joinToString()) } } }, follow,
-                ) { at, side -> muzei.list?.draw(this, at.x, at.y, side, palette) }
-                val before = if (muzei == null) 1 else 2
+                Tile(
+                    muzei?.name ?: "Get Muzei", pictures.muzei(dark), palette, Modifier.arrive(1),
+                    { scope.launch { tell(withContext(Dispatchers.IO) { Muzei.work(context) }?.says ?: "New art every day, with the app Muzei") } }, { fitting.follow(dark, muzei != null) },
+                ) { at, side ->
+                    if (muzei != null) return@Tile muzei.list?.draw(this, at.x, at.y, side, palette) ?: Unit
+                    drawPath(card(at - Offset(side / 2, side / 2), side), palette.text, alpha = .12f)
+                    museum(at, palette.text)
+                }
                 Wall.entries.filter { it.kind == kind }.forEachIndexed { i, wall ->
-                    Tile(wall.says, pictures.wall(dark) == wall, palette, Modifier.arrive(i + before), { tell("${wall.says}, ${wall.by}") }, { choose(wall) }) { at, side ->
-                        val from = at - Offset(side / 2, side / 2)
-                        val image = small ?: return@Tile
-                        // The drawn ones for the dark come after all the others.
-                        val tile = if ((dark || night) && wall.photo == 0) wall.ordinal + Wall.entries.count { it.photo == 0 } else wall.ordinal
-                        clipPath(Path().apply { addRoundRect(RoundRect(from.x, from.y, from.x + side, from.y + side, CornerRadius(side * .31f))) }) {
-                            drawImage(
-                                image, IntOffset(tile * image.height, 0), IntSize(image.height, image.height),
-                                IntOffset(from.x.roundToInt(), from.y.roundToInt()), IntSize(side.roundToInt(), side.roundToInt()), filterQuality = FilterQuality.Medium,
-                            )
-                        }
-                    }
+                    Tile(wall.says, pictures.wall(dark) == wall, palette, Modifier.arrive(i + 2), { tell("${wall.says}, ${wall.by}") }, { fitting.choose(wall, dark) }) { at, side -> ours(wall, at, side) }
                 }
             }
         }
@@ -199,7 +215,7 @@ fun Walls(
 
     val start = stage.glass.left
     val end = stage.place(PLACES - 1) - 28 * dp
-    val scroll = rememberScrollState(remember { if (kind.ordinal > 3) Int.MAX_VALUE else 0 })
+    val scroll = rememberScrollState(remember { if ((kind?.ordinal ?: 0) > 3) Int.MAX_VALUE else 0 })
     Row(
         Modifier
             .offset { IntOffset(start.roundToInt(), (stage.dock - 28 * dp).roundToInt()) }
@@ -219,10 +235,10 @@ fun Walls(
             .horizontalScroll(scroll).padding(start = 12.dp, end = 4.dp),
         Arrangement.Start, Alignment.CenterVertically,
     ) {
-        for (it in Style.entries) {
+        for (it in if (pictures.past.isEmpty()) Style.entries else listOf(null) + Style.entries) {
             val on by animateFloatAsState(if (it == kind) 1f else 0f, spring(.8f, 600f))
             BasicText(
-                it.name,
+                it?.name ?: "Earlier",
                 Modifier.semantics { selected = it == kind }.clickable(null, null, role = Role.Tab) {
                     feel.press()
                     kind = it
@@ -232,7 +248,7 @@ fun Walls(
         }
     }
     Other("Clock", stage, palette, clock) { clock(it) }
-    Finish(stage, palette)
+    Finish(stage, palette, fitting.keep)
 }
 
 /** A wallpaper to choose, drawn at a place and a size. The one that hangs is smaller, with a ring round it. */
@@ -254,6 +270,16 @@ private fun Tile(says: String, hangs: Boolean, palette: Palette, modifier: Modif
         drawRoundRect(palette.text, at - Offset(ring / 2, ring / 2), Size(ring, ring), CornerRadius(ring * .32f), Stroke(2 * density), alpha = on.coerceIn(0f, 1f))
     }
 }
+
+/** A roof on three pillars. */
+private fun DrawScope.museum(at: Offset, colour: Color) {
+    val r = 9 * density
+    drawPath(Path().apply { moveTo(at.x - r, at.y - r * .25f); lineTo(at.x, at.y - r); lineTo(at.x + r, at.y - r * .25f); close() }, colour)
+    for (side in -1..1) drawLine(colour, at + Offset(side * r * .6f, 0f), at + Offset(side * r * .6f, r * .55f), 2.2f * density)
+    drawLine(colour, at + Offset(-r, r * .85f), at + Offset(r, r * .85f), 2.2f * density)
+}
+
+private fun card(from: Offset, side: Float) = Path().apply { addRoundRect(RoundRect(from.x, from.y, from.x + side, from.y + side, CornerRadius(side * .31f))) }
 
 private const val HIGHSMITH = "Carol M. Highsmith, Library of Congress"
 private const val CLEVELAND = "Cleveland Museum of Art"

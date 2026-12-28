@@ -41,12 +41,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -101,9 +103,46 @@ class Picture(
 class Front(val than: Int, val shape: Bitmap, val blur: Int, val far: ImageBitmap?)
 
 private val NAMES = listOf("day", "late", "night")
+
+/** A wallpaper that hung here before: one of ours, or the photo in this [file]. */
+class Past(val file: File) {
+    val id = file.name.substringBefore('.').toLong()
+    val wall = Wall.entries.find { it.name == file.extension }
+    private val words = File(file.path + SAYS)
+    /** What it is, if that is known. */
+    val says = wall?.run { "$says, $by" } ?: words.takeIf(File::exists)?.readText()
+
+    fun name(says: String) = words.writeText(says)
+    fun delete() {
+        file.delete()
+        words.delete()
+    }
+
+    companion object {
+        const val SAYS = ".says"
+        /** So many are kept, and so many of Muzei's: it may bring a new one every hour. */
+        const val MOST = 20
+        const val WORKS = 10
+    }
+}
+
+/** What is to take the place of each of these wallpapers, or null where there is to be none. Their [files] lie next to where they belong. */
+private class Trial(
+    val photos: Map<String, Picture?>, val files: Map<String, File> = emptyMap(),
+    val wall: Wall? = null, val says: String? = null, val from: Past? = null,
+) {
+    fun near(name: String) = File(files.getValue(name).path.removeSuffix("new") + "near")
+    fun delete() = files.forEach { (name, file) ->
+        near(name).delete()
+        file.delete()
+    }
+}
+
 /** The file in a look that says which of ours its wallpapers are. */
 const val WALLS = "walls"
 private const val MUZEI = "Muzei"
+private const val SAID = "Says"
+private val TRIED = Regex("(day|late|night)\\.\\d+\\.(new|near)")
 
 /** The phone's wallpaper, or a picture chosen here for the day, and if wanted another for dark mode. */
 class Pictures(private val context: Context) {
@@ -118,6 +157,14 @@ class Pictures(private val context: Context) {
     private var phone by mutableStateOf<Picture?>(null)
     private var seen: Any? = null
     private val turn = Mutex()
+    /** What hangs on trial. It is not kept unless somebody says so. */
+    private var trial by mutableStateOf<Trial?>(null)
+    private var trials = 0
+
+    /** Those that hung here before, the last one first. */
+    var past by mutableStateOf(emptyList<Past>())
+        private set
+    private val shelf = File(context.filesDir, "earlier")
 
     /** When this phone got the launcher. A copy that goes to another phone finds another time there. */
     private val since = context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
@@ -141,11 +188,20 @@ class Pictures(private val context: Context) {
     /** Whether that is what is to be seen here. */
     fun muzei(dark: Boolean) = muzei && of(dark) === phone
 
-    fun of(dark: Boolean) = (if (dark) night ?: late ?: day else day) ?: phone
+    fun of(dark: Boolean) = (if (dark) at("night") ?: at("late") ?: at("day") else at("day")) ?: phone
+    private fun at(name: String): Picture? {
+        val trial = trial
+        return if (trial != null && name in trial.photos) trial.photos[name] else if (name == "day") day else if (name == "night") night else late
+    }
+    private fun trial(dark: Boolean) = trial?.takeIf { place(dark) in it.photos }
+    private fun place(dark: Boolean) = if (dark) "night" else "day"
     private fun file(name: String) = File(context.filesDir, "$name.jpg")
     private fun kept(name: String) = File(context.filesDir, "$name.near")
 
     suspend fun load(darkFirst: Boolean) = turn.withLock { withContext(Dispatchers.Default) {
+        trial = null
+        context.filesDir.listFiles { it.name.matches(TRIED) }?.forEach(File::delete)
+        past = shelved()
         for (name in if (darkFirst) listOf("night", "late", "day") else listOf("day", "night", "late")) {
             // Without one there is still the phone's own. Without a home screen there is nothing.
             set(name, runCatching { saved(name) }.getOrNull())
@@ -160,14 +216,15 @@ class Pictures(private val context: Context) {
         // Unless ours was only just reaching the phone.
         if (ours != 0 && ours != id && ours == prefs.getInt("sharedId", 0)) {
             prefs.edit { remove("sharedId") }
-            remove(true)
-            remove(false)
+            take(true)
+            take(false)
         }
         readable = Environment.isExternalStorageManager()
         val colours = manager.getWallpaperColors(FLAG_SYSTEM)
         val live = manager.wallpaperInfo
         muzei = live?.packageName == Muzei.APP
-        val now = listOf(id, readable, dark, colours, if (muzei) Muzei.work(context)?.id else null)
+        val work = if (muzei) Muzei.work(context) else null
+        val now = listOf(id, readable, dark, colours, work?.id)
         if (now == seen) return@withContext
         val photo = when {
             muzei -> context.resources.displayMetrics.run { Muzei.picture(context, widthPixels, heightPixels) }
@@ -176,6 +233,11 @@ class Pictures(private val context: Context) {
         }
         // Muzei may still have been fetching its own.
         seen = if (muzei && photo == null) emptyList() else now
+        // Muzei shows another by itself, so each is kept as it comes.
+        if (work != null && photo != null && prefs.getLong("work", -1) != work.id) {
+            shelve(null, work.says) { it.renew(written(photo)) }
+            prefs.edit { putLong("work", work.id) }
+        }
         // Android would hold on to all of it for as long as we run.
         manager.forgetLoadedWallpaper()
         phone = if (photo != null) picture(photo.fitted(), dark) else colours?.let {
@@ -193,37 +255,116 @@ class Pictures(private val context: Context) {
         return if (by < .9f) soft.scale((width * by).roundToInt(), (height * by).roundToInt()) else soft
     }
 
-    /** Keeps the middle of the photo at [uri], at the size of the screen. */
-    suspend fun choose(uri: Uri, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.IO) {
+    /** Hangs the middle of the photo at [uri], at the size of the screen. Unless it is to be [kept], only on trial. */
+    suspend fun choose(uri: Uri, dark: Boolean, width: Int, height: Int, kept: Boolean = true) = hang(kept) {
+        ready(dark, mapOf(place(dark) to written(middle(ImageDecoder.createSource(context.contentResolver, uri), width, height))))
+    }
+
+    /** Hangs one of ours. If it is drawn, it comes with a dark one. */
+    suspend fun choose(wall: Wall, dark: Boolean, width: Int, height: Int, kept: Boolean = true) = hang(kept) { ours(wall, dark, width, height) }
+
+    /** Hangs one that hung here before. */
+    suspend fun choose(past: Past, dark: Boolean, width: Int, height: Int, kept: Boolean = true) = hang(kept) {
+        if (past.wall != null) ours(past.wall, dark, width, height, past)
+        else ready(dark, mapOf(place(dark) to copied(past.file)), says = past.says, from = past)
+    }
+
+    private fun CoroutineScope.ours(wall: Wall, dark: Boolean, width: Int, height: Int, from: Past? = null): Trial {
+        val names = if (dark) listOf("night") else if (wall.photo == 0) listOf("day", "late") else listOf("day")
+        return ready(dark, names.associateWith { written(wall.paint(context, it != "day", width, height)) }, wall, from = from)
+    }
+
+    private fun copied(from: File) = { to: OutputStream -> from.inputStream().use { it.copyTo(to) }; true }
+    private fun written(photo: Bitmap) = { to: OutputStream -> photo.compress(Bitmap.CompressFormat.JPEG, 95, to) }
+
+    /** Writes down what is to hang, or fails and leaves nothing behind. Opens what was written: a few pixels can decide on its colours, and those have to be the same after a restart. */
+    private fun CoroutineScope.ready(dark: Boolean, photos: Map<String, (OutputStream) -> Boolean>, wall: Wall? = null, says: String? = null, from: Past? = null): Trial {
+        // By now somebody may have moved on to the next.
+        ensureActive()
+        val mark = trials++
+        val files = mutableMapOf<String, File>()
+        return runCatching {
+            for ((name, write) in photos) files[name] = File(context.filesDir, "$name.$mark").fresh(write)
+            val none = if (dark) emptyMap() else mapOf<String, Picture?>("late" to null)
+            Trial(none + files.mapValues { (name, file) -> checkNotNull(saved(name, file)) }, files, wall, says, from)
+        }.onFailure { files.values.forEach(File::delete) }.getOrThrow()
+    }
+
+    /** Makes something [ready] and hangs it, or changes nothing. */
+    private suspend fun hang(kept: Boolean, ready: CoroutineScope.() -> Trial) = turn.withLock { withContext(Dispatchers.IO) {
         runCatching {
-            hang(dark, null, listOf((if (dark) "night" else "day") to middle(ImageDecoder.createSource(context.contentResolver, uri), width, height)))
+            val new = ready()
+            val old = trial
+            if (kept) runCatching { keep(new) }.onFailure { new.delete() }.getOrThrow() else trial = new
+            old?.delete()
         }.isSuccess
     } }
 
-    /** Takes one that came with the launcher. Those that are drawn bring another for dark mode. False if it cannot be opened. */
-    suspend fun choose(wall: Wall, dark: Boolean, width: Int, height: Int) = turn.withLock { withContext(Dispatchers.Default) {
-        val names = if (dark) listOf("night") else if (wall.photo == 0) listOf("late", "day") else listOf("day")
-        val made = runCatching { names.map { it to wall.paint(context, it != "day", width, height) } }.getOrNull() ?: return@withContext false
-        // By now somebody may have moved on to the next.
-        ensureActive()
-        runCatching { hang(dark, wall, made) }.isSuccess
+    /** Keeps what hangs on trial, if anything does. */
+    suspend fun keep() = turn.withLock { withContext(Dispatchers.IO) { runCatching { trial?.let(::keep) }.isSuccess } }
+
+    /** Puts back what hung before the trial. */
+    suspend fun drop() = turn.withLock { withContext(Dispatchers.IO) {
+        val old = trial
+        trial = null
+        old?.delete()
     } }
 
-    /**
-     * Keeps [photos], which are this [wall] if they are ours, or fails before anything has changed.
-     * Shows what was kept: a few pixels can decide on its colours, and those have to be the same after a restart.
-     */
-    private fun hang(dark: Boolean, wall: Wall?, photos: List<Pair<String, Bitmap>>) {
-        // The one before may just be on its way to the phone.
-        val fresh = mutableMapOf<String, File>()
-        try {
-            for ((name, photo) in photos) fresh[name] = file(name).fresh { photo.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-            val kept = fresh.mapValues { (name, new) -> checkNotNull(saved(name, new)) }
-            for ((name, new) in fresh) file(name).become(new)
-            came(dark, wall)
-            kept.forEach(::set)
-            if (!dark && "late" !in fresh) forget("late")
-        } finally { fresh.values.forEach(File::delete) }
+    /** Whether this one from before hangs on trial. */
+    fun tries(past: Past) = trial?.from?.id == past.id
+
+    private fun keep(new: Trial) {
+        // It is not the wallpaper chosen in Android that takes the place of ours now.
+        if ("day" in new.photos && new.photos["day"] == null) prefs.edit { remove("sharedId") }
+        for (dark in listOf(false, true)) if (place(dark) in new.photos) shelve(dark) { from, to -> to.renew(copied(from)) }
+        for ((name, file) in new.files) {
+            file(name).become(file)
+            near(name, new)
+        }
+        for (dark in listOf(false, true)) if (place(dark) in new.photos) came(dark, new.wall, new.says)
+        for ((name, photo) in new.photos) if (photo == null) forget(name) else set(name, photo)
+        trial = null
+        tidy(new.photos.keys)
+    }
+
+    /** What hangs in one of these places is not from before. */
+    private fun tidy(names: Collection<String>) {
+        for (dark in listOf(false, true)) file(place(dark)).takeIf { place(dark) in names && it.exists() }?.let { photo ->
+            shelved().filter { it.same(if (dark) nightly else daily, photo) }.forEach(Past::delete)
+        }
+        past = shelved()
+    }
+
+    /** Keeps what has been found out about a photo together with it. */
+    private fun near(name: String, of: Trial) {
+        val known = of.near(name).renameTo(kept(name))
+        prefs.edit { putString(kept(name).name, if (known) "${file(name).lastModified()}" else null) }
+    }
+
+    private fun Past.same(wall: Wall?, photo: File) = this.wall == wall && (wall != null || file.length() == photo.length() && file.readBytes().contentEquals(photo.readBytes()))
+
+    private fun shelved() = shelf.listFiles().orEmpty().filter { it.extension == "jpg" || Wall.entries.any { wall -> wall.name == it.extension } }.map(::Past).sortedByDescending(Past::id)
+
+    /** Keeps what hangs for another time. The phone's own goes along if it may be read. */
+    private fun shelve(dark: Boolean, put: (File, File) -> Unit) {
+        val from = file(place(dark))
+        if (from.exists()) shelve(if (dark) nightly else daily, prefs.getString(place(dark) + SAID, null)) { put(from, it) }
+        else if (!dark && !muzei) phone?.sharp?.let { own -> shelve(null, null) { it.renew(written(own.asAndroidBitmap())) } }
+    }
+
+    /** Keeps this [wall] or what is [put] down, which [says] what it is. Nothing is there twice, and the oldest make way. */
+    private fun shelve(wall: Wall?, says: String?, put: (File) -> Unit) {
+        runCatching {
+            shelf.mkdirs()
+            val all = shelved()
+            val to = File(shelf, "${max(System.currentTimeMillis(), (all.firstOrNull()?.id ?: 0) + 1)}.${wall?.name ?: "jpg"}")
+            if (wall != null) to.createNewFile() else put(to)
+            if (says != null) Past(to).name(says)
+            for (it in all) if (it.same(wall, to)) it.delete()
+            val (works, others) = shelved().partition { it.wall == null && it.says != null }
+            (works.drop(Past.WORKS) + others.drop(Past.MOST)).forEach(Past::delete)
+        }
+        past = shelved()
     }
 
     private fun saved(name: String, from: File = file(name)) = from.takeIf(File::exists)?.let { opened(it) }?.let { picture(it, name != "day") }
@@ -240,13 +381,16 @@ class Pictures(private val context: Context) {
     }
 
     /** Which of ours it is, if it is one. */
-    fun wall(dark: Boolean) = if (dark) nightly else daily
+    fun wall(dark: Boolean): Wall? = (trial(dark) ?: return if (dark) nightly else daily).wall
     private var daily by mutableStateOf(named("dayWall"))
     private var nightly by mutableStateOf(named("nightWall"))
     private fun named(key: String) = prefs.getString(key, null).let { was -> Wall.entries.find { it.name == was } }
-    private fun came(dark: Boolean, wall: Wall?) {
+    private fun came(dark: Boolean, wall: Wall?, says: String? = null) {
         if (dark) nightly = wall else daily = wall
-        prefs.edit { putString(if (dark) "nightWall" else "dayWall", wall?.name) }
+        prefs.edit {
+            putString(place(dark) + "Wall", wall?.name)
+            putString(place(dark) + SAID, says)
+        }
     }
 
     /** Finds out how near everything in the wallpaper is. Unless it [may] take all that work, only if that is known already. If there was no memory for it, it only tries [again] when told to. */
@@ -255,27 +399,32 @@ class Pictures(private val context: Context) {
         val sharp = picture.sharp ?: return@withContext
         // There may be more memory by the time somebody asks again.
         if (picture.near != null || picture.lost != null && !(again && picture.lost == Depth.NO_ROOM)) return@withContext
-        // Whoever hangs a photo says last which it is.
-        val kept = turn.withLock {
-            val name = if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
+        val (kept, name, trial) = turn.withLock {
+            val trial = trial?.takeIf { here -> here.photos.values.any { it === picture } }
+            val name = trial?.photos?.entries?.find { it.value === picture }?.key
+                ?: if (picture === phone) "phone" else if (picture === night) "night" else if (picture === late) "late" else if (picture === day) "day" else return@withContext
             // Of ours it is known.
-            if (picture !== phone) wall(name == "night")?.let { wall ->
+            if (picture !== phone) (if (trial != null) trial.wall else if (name == "night") nightly else daily)?.let { wall ->
                 picture.lost = runCatching { picture.near = wall.near(context, name != "day", sharp.width, sharp.height) }.exceptionOrNull()?.let(Depth::why)
                 return@withContext
             }
+            if (trial != null) return@withLock Triple(trial.near(name), name, trial)
             val of = if (picture === phone) "$seen" else "${file(name).lastModified()}"
             // What was found in the photo before this one is of no use.
-            kept(name).also {
+            val kept = kept(name).also {
                 if (prefs.getString(it.name, null) != of) {
                     it.delete()
                     prefs.edit { putString(it.name, of) }
                 }
             }
+            Triple(kept, name, null)
         }
         if (!may && !kept.exists()) return@withContext
         seeking.withLock {
             if (picture.near == null) picture.lost = runCatching { picture.near = finder.near(sharp.asAndroidBitmap(), kept) }.exceptionOrNull()?.let(Depth::why)
         }
+        // Meanwhile the trial may have come to an end, one way or the other.
+        if (trial != null && kept.exists()) turn.withLock { if (picture === if (name == "night") night else day) near(name, trial) else if (this@Pictures.trial !== trial) kept.delete() }
     }
     private val finder by lazy { Finder(context) }
     /** One at a time: each takes all cores, and a lot of memory. */
@@ -317,7 +466,10 @@ class Pictures(private val context: Context) {
         val new = names.filter { of(it).exists() && !(turns && it != "night") }.associateWith { checkNotNull(saved(it, of(it))) }
         val fresh = mutableMapOf<String, File>()
         try {
-            for (name in new.keys) fresh[name] = file(name).fresh { to -> of(name).inputStream().use { it.copyTo(to) }; true }
+            for (name in new.keys) fresh[name] = file(name).fresh(copied(of(name)))
+            trial?.delete()
+            trial = null
+            for (dark in listOf(false, true)) if (place(dark) in names) shelve(dark) { from, to -> to.renew(copied(from)) }
             for ((name, it) in fresh) file(name).become(it)
         } finally { fresh.values.forEach(File::delete) }
         for (name in fresh.keys) {
@@ -328,20 +480,20 @@ class Pictures(private val context: Context) {
         val known = walls.map { was -> Wall.entries.find { it.name == was } }
         if (days) came(false, known.getOrNull(0))
         came(true, known.getOrNull(1))
+        tidy(names)
     } }
 
     /** Whether dark mode has a wallpaper to itself. */
     val nights get() = file("night").exists()
 
     /** Shows the phone's own wallpaper, once it has been given one from here. Ours for the day would only take its place again. */
-    fun follow(dark: Boolean) {
-        prefs.edit { remove("sharedId") }
-        if (dark) remove(true)
-        remove(false)
-    }
+    suspend fun follow(dark: Boolean, kept: Boolean = true) = hang(kept) { Trial((if (dark) NAMES else NAMES - "night").associateWith { null }) }
 
-    fun remove(dark: Boolean) {
-        forget(if (dark) "night" else "day")
+    suspend fun remove(dark: Boolean) = turn.withLock { withContext(Dispatchers.IO) { take(dark) } }
+
+    private fun take(dark: Boolean) {
+        shelve(dark) { from, to -> from.renameTo(to) }
+        forget(place(dark))
         if (!dark) forget("late")
         came(dark, null)
     }
