@@ -24,6 +24,7 @@ import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowUsageStatsManager.UsageStatsBuilder
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.time.Duration
 import java.util.concurrent.TimeUnit
@@ -102,7 +103,7 @@ class ThriftTest : Rig() {
     }
 
     @Test
-    fun `what is playing no longer ripples`() {
+    fun `what is playing no longer ripples, nor under the notification panel`() {
         start()
         val music = own<Music>("music")
         fun set(name: String, to: Any) = ReflectionHelpers.getField<MutableState<Any>>(music, "$name\$delegate").run { value = to }
@@ -114,6 +115,14 @@ class ThriftTest : Rig() {
         settle()
         rule.mainClock.autoAdvance = false
         frames(3)
+        assertFrames(30..200, frames(2))
+        fun covered(it: Boolean) = rule.runOnUiThread {
+            ReflectionHelpers.callInstanceMethod<Unit>(rule.activity.window.decorView.viewTreeObserver, "dispatchOnWindowFocusChange", ClassParameter.from(Boolean::class.java, !it))
+        }
+        covered(true)
+        frames(2)
+        assertFrames(0..0, frames(2))
+        covered(false)
         assertFrames(30..200, frames(2))
         save(true)
         frames(2)
