@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val Configuration.dark get() = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -187,13 +188,18 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 35 && window.frameRateBoostOnTouchEnabled == Thrift.on) window.frameRateBoostOnTouchEnabled = !Thrift.on
     }
 
+    /** While nobody looks it waits until no more apps come or go: a night of updates is then one change. */
     private fun load() {
         loading?.cancel()
-        loading = lifecycleScope.launch { apps.refresh() }
+        loading = lifecycleScope.launch {
+            if (cautley.seen == null) delay(QUIET)
+            apps.refresh()
+        }
     }
 
     private companion object {
         const val GESTURE = 1500
         const val MEMORY = 120_000
+        const val QUIET = 60_000L
     }
 }

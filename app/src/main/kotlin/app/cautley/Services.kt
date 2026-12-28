@@ -47,9 +47,14 @@ class Notices : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(it: StatusBarNotification, ranks: RankingMap?, why: Int) {
+        if (why == REASON_CLICK) asking[it.key]?.let { cautley.errands.did(it.id) }
+        super.onNotificationRemoved(it, ranks, why)
+    }
+
+    override fun onNotificationRemoved(it: StatusBarNotification) {
         found -= it.key
         going -= it.key
-        asking.remove(it.key)?.let { if (why == REASON_CLICK) cautley.errands.did(it.id) }
+        asking -= it.key
         tell()
     }
 
@@ -105,7 +110,7 @@ class Notices : NotificationListenerService() {
         fun again() = running?.read() ?: Unit
 
         /** Opens what the notification of this [call] does, which is then dealt with. */
-        fun open(call: Call) = call.open?.open() == true && true.also { runCatching { running?.cancelNotification(call.key) } }
+        fun open(context: Context, call: Call) = call.open?.open(context) == true && true.also { runCatching { running?.cancelNotification(call.key) } }
 
         fun owner(app: String, user: UserHandle) = app + user.hashCode()
 

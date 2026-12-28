@@ -136,11 +136,12 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Every app that Android can lock, and whether it has. */
     var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
-    /** Whether it is known yet which apps are hidden and which are locked. */
+    /** Whether it is known which apps are locked now. Until then nothing they say is shown. */
     var sure by mutableStateOf(false)
-        private set
     var usageAllowed by mutableStateOf(true)
         private set
+    /** Muzei, if it is on the phone. */
+    val muzei get() = (all + hidden).find { it.packageName == Muzei.APP && !it.work }
     /** The last one to be opened, until the home screen is back. */
     var latest: App? = null
 
@@ -290,7 +291,7 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     private suspend fun remember() = learning.withLock {
         if (habits.on) return@withLock
-        if (!sure) seeLocks()
+        seeLocks()
         habits.wake()
         // It can be turned off meanwhile.
         if (!choices.suggests) habits.rest()
@@ -366,8 +367,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     fun open(errand: Errand, from: Rect, options: Bundle?): Boolean {
         val open = when {
             errand.shortcut != null -> runCatching { launcher.startShortcut(errand.shortcut, from, options) }.isSuccess
-            errand.call != null -> Notices.open(errand.call)
-            errand.intent != null -> errand.intent.open()
+            errand.call != null -> Notices.open(context, errand.call)
+            errand.intent != null -> errand.intent.open(context)
             else -> context.go(Intent(Intent.ACTION_VIEW, errand.link))
         }
         if (open && errand.app != null) count(errand.app, errand.id.takeIf { errand.intent == null })

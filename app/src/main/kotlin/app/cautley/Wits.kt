@@ -37,7 +37,7 @@ class Wits(private val context: Context, private val born: Int, name: String) {
         val last = places.takeLast((places.size / 5).coerceAtMost(200))
         val before = now
         val new = before.taught(first, past, places.dropLast(last.size).takeLast(1500), 40, Random(past.last().at), asked) { job.ensureActive() }
-        val best = listOf(first, before, new).minBy {
+        val best = listOf(before, first, new).minBy {
             job.ensureActive()
             it.regret(past, last, asked)
         }

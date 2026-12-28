@@ -181,9 +181,9 @@ fun UsageEvents.done(): List<Moment> = buildList {
 }
 
 /** Android only lets what is in view open something else, and wants to be told that it may. */
-fun PendingIntent.open() = runCatching {
+fun PendingIntent.open(context: Context) = runCatching {
     val options = ActivityOptions.makeBasic()
     if (Build.VERSION.SDK_INT >= 36) options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
     else if (Build.VERSION.SDK_INT >= 34) @Suppress("DEPRECATION") options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-    send(options.toBundle())
+    send(context, 0, null, null, null, null, options.toBundle())
 }.isSuccess

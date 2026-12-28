@@ -149,6 +149,7 @@ abstract class Rig {
             app.getSharedPreferences("home", 0).edit().putBoolean("guided", true).putBoolean("asked", true).commit()
             placed = intArrayOf()
             given = 0
+            lunch = "Lunch with Alex"
             gone = emptySet()
             second = null
             kind = UserManager.USER_TYPE_PROFILE_MANAGED
@@ -162,12 +163,13 @@ abstract class Rig {
         private fun unblock() = ReflectionHelpers.getField<Runnable>(AndroidUiDispatcher.Main[ContinuationInterceptor], "dispatchCallback").run()
     }
 
-    /** A calendar with two things in it. */
+    /** A calendar with two things in it. It counts how often it is [asked]. */
     private class Diary : ContentProvider() {
         override fun onCreate() = true
         override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?) = MatrixCursor(columns).apply {
-            addRow(arrayOf<Any>(1L, "Lunch with Alex", NOON + 5_782_000, NOON + 9_382_000))
-            addRow(arrayOf<Any>(2L, "Dentist", NOON + 16_582_000, NOON + 18_382_000))
+            asked++
+            addRow(arrayOf<Any>(1L, lunch, NOON + 5_782_000, NOON + 9_382_000).copyOf(columns!!.size))
+            addRow(arrayOf<Any>(2L, "Dentist", NOON + 16_582_000, NOON + 18_382_000).copyOf(columns!!.size))
         }
         override fun getType(uri: Uri) = null
         override fun insert(uri: Uri, values: ContentValues?) = null
@@ -285,6 +287,9 @@ abstract class Rig {
         var placed = intArrayOf()
         /** How many numbers for widgets it has given away. */
         private var given = 0
+        var asked = 0
+        /** What the first thing in the calendar is called. */
+        var lunch = ""
         /** What apps can no longer be opened by. */
         var gone = emptySet<ComponentName>()
         /** On which side the last app was opened. */

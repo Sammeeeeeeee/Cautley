@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,14 +105,16 @@ fun Hint(errand: Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) 
         if (errand != null) last = errand
         stage.hinted = up::value
     }
-    val it = errand ?: last ?: return
-    if (errand == null && up.value < .01f) return
+    val there by remember { derivedStateOf { stage.above > .01f } }
+    val it = errand ?: last
+    // Nobody can tap what they cannot see.
+    if (it == null || !there) return
     Box(Modifier.fillMaxWidth().graphicsLayer {
         translationY = stage.pill.center.y - size.height / 2
         alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
         lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
     }, Alignment.Center) {
-        Pill(it, it.app?.home, stage, palette, errand != null, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.height(Dp(stage.chip / stage.dp + 8)).widthIn(max = Dp(stage.dockWide / stage.dp)), start)
+        Pill(it, it.app?.home, stage, palette, errand != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.height(Dp(stage.chip / stage.dp + 8)).widthIn(max = Dp(stage.dockWide / stage.dp)), start)
     }
 }
 

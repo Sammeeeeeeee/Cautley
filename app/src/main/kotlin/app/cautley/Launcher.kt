@@ -126,7 +126,6 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -193,11 +192,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
     }
-    // Android asks in front of the launcher before it locks an app.
-    LifecycleResumeEffect(apps.all) {
-        val look = scope.launch { apps.seeLocks() }
-        onPauseOrDispose { look.cancel() }
-    }
+    Locks(apps, choices)
     // Something locked can be in the dock, beside a letter, or in the list as far as it is scrolled.
     val secret by remember(groups) {
         derivedStateOf {
@@ -729,8 +724,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 closed = { dismissed = music.playing },
             )
             val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
-            val muzei = (apps.all + apps.hidden).find { it.packageName == Muzei.APP && !it.work }
-            if (changing && hanging != null) Walls(hanging == true, pictures, muzei, fitting, stage, palette, night, ::tell) { hanging = null }
+            if (changing && hanging != null) Walls(hanging == true, pictures, apps.muzei, fitting, stage, palette, night, ::tell) { hanging = null }
             else if (changing) Editor(now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
                 Modifier

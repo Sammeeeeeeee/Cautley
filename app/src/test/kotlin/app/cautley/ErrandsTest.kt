@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.provider.CalendarContract
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -158,6 +159,11 @@ class ErrandsTest : Rig() {
         settle()
         shot("hint")
         find("Robin, Messages").assertIsDisplayed()
+        // In the list only the one above the search bar is there.
+        list()
+        rule.onAllNodes(hasContentDescription("Robin, Messages")).assertCountEquals(1)
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
         back(NOON + 11 * 60_000)
         rule.mainClock.advanceTimeBy(1500)
         settle()
