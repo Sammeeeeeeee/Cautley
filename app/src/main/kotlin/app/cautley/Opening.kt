@@ -35,13 +35,14 @@ fun View.opening(from: Rect): Bundle {
 }
 
 @Composable
-fun Grow(opening: Opening?, grown: () -> Float, corner: Float, stage: Stage, palette: Palette) = Canvas(Modifier.fillMaxSize()) {
-    val art = opening?.art ?: return@Canvas
+fun Grow(opening: () -> Opening?, grown: () -> Float, corner: Float, stage: Stage, palette: Palette) = Canvas(Modifier.fillMaxSize()) {
+    val from = opening()?.from ?: return@Canvas
+    val art = opening()?.art ?: return@Canvas
     val t = grown()
     if (t <= 0f) return@Canvas
-    val at = lerp(opening.from, Rect(Offset.Zero, size), t.coerceIn(0f, 1f))
-    val icon = lerp(opening.from.width, 112 * stage.dp, smooth(0f, .9f, t))
-    art.open(this, at, CornerRadius(lerp(opening.from.width * .31f, corner, t)), icon, t, palette)
+    val at = lerp(from, Rect(Offset.Zero, size), t.coerceIn(0f, 1f))
+    val icon = lerp(from.width, 112 * stage.dp, smooth(0f, .9f, t))
+    art.open(this, at, CornerRadius(lerp(from.width * .31f, corner, t)), icon, t, palette)
 }
 
 /**

@@ -34,7 +34,7 @@ fun Modifier.seen(layer: GraphicsLayer) = graphicsLayer().drawWithContent {
  */
 @Composable
 fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) {
-    val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + GLASS) }
+    val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + "const int PILLS = $PILLS;" + GLASS) }
     val dock = rememberGraphicsLayer()
     val menu = rememberGraphicsLayer()
     val pill = rememberGraphicsLayer()
@@ -62,7 +62,7 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
         }
 
         pane(dock, stage.glass)
-        if (stage.above > .01f) pane(pill, stage.pill)
+        stage.pills.takeIf(List<Rect>::isNotEmpty)?.let { pane(pill, Rect(it.first().left, it.first().top, it.last().right, it.first().bottom)) }
         if (motion.menu > .01f) pane(menu, stage.menu)
         if (motion.out > .01f) {
             val rail = stage.rail
@@ -91,7 +91,9 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     setFloatUniform("bend", stage.round)
     val menu = stage.menu
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
-    set("hint", if (stage.above > .01f) stage.pill else Rect(stage.pill.center, 0f))
+    val pills = stage.pills
+    setFloatUniform("pills", FloatArray(2 * PILLS) { i -> pills.getOrNull(i / 2)?.let { if (i % 2 == 0) it.center.x else it.width / 2 } ?: 0f })
+    setFloatUniform("row", pills.firstOrNull()?.center?.y ?: 0f, pills.firstOrNull()?.let { it.height / 2 } ?: 0f)
     setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
     setFloatUniform("dp", stage.dp)
     setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (list.dark) 1f else 0f, stage.paged) })
@@ -101,6 +103,9 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
 /** How many times it looks at what is behind each pixel, and whether three times as often near an edge, where it splits the colours. */
 private const val LAVISH = "const int LOOKS = 32; const bool SPLITS = true;"
 private const val THRIFTY = "const int LOOKS = 16; const bool SPLITS = false;"
+
+/** How many pills it can show at a time. */
+const val PILLS = 12
 
 private const val GLASS = """
 uniform shader content;
@@ -114,7 +119,8 @@ uniform float shown;
 uniform float bend;
 uniform float4 menu;
 uniform float menuBend;
-uniform float4 hint;
+uniform float2 pills[PILLS];
+uniform float2 row;
 uniform float photo;
 uniform float milk;
 uniform float frost;
@@ -132,10 +138,21 @@ float pill(float2 p, float4 box, float r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+// All in one row, which only counts as far as its shadow falls.
+float pill(float2 p) {
+    float d = 1000.0 * dp;
+    if (row.y <= 0.0 || abs(p.y - row.x) > row.y + 80.0 * dp) return d;
+    for (int i = 0; i < PILLS; i++) {
+        if (pills[i].y <= 0.0) break;
+        d = min(d, pill(p, float4(pills[i].x, row.x, pills[i].y, row.y), min(row.y, pills[i].y)));
+    }
+    return d;
+}
+
 float shape(float2 p) {
     float d = pill(p, box, bend);
     if (menu.z > 0.0) d = min(d, pill(p, menu, menuBend));
-    if (hint.z > 0.0) d = min(d, pill(p, hint, hint.w));
+    d = min(d, pill(p));
     if (shown > 0.01) {
         float2 r = max(drop.zw, 0.01);
         float bead = (length((p - drop.xy) / r) - 1.0) * min(r.x, r.y);
@@ -191,7 +208,7 @@ half4 main(float2 p) {
         }
         s /= half(total);
         s = mix(s, half4(mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), 1.0), half(mix(mix(0.34, 0.54, photo), 0.16, dark)));
-        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : hint.z > 0.0 && pill(p, hint, hint.w) < 0.0 ? 1.0 : frost;
+        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : row.y > 0.0 && pill(p) < 0.0 ? 1.0 : frost;
         s = mix(s, half4(mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), 1.0), half(0.62 * max(max(calm, photo * dark * 0.8), milk) * mix(depth, 1.0, milk * 0.6)));
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);
         if (rim > 0.0) {

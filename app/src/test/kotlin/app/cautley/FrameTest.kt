@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
@@ -46,14 +47,21 @@ class FrameTest : Rig() {
     @After
     fun stop() = Composer.setTracer(null)
 
-    @Test
-    fun `nothing is composed again for every frame`() {
+    private fun trace() {
         start()
-        still()
+        rule.mainClock.autoAdvance = false
+        pass(120)
+        Composer.setTracer(object : CompositionTracer {
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                if ("app.cautley" in info) composed.getOrPut(info, ::HashSet) += frame
+            }
+            override fun traceEventEnd() {}
+            override fun isTraceInProgress() = true
+        })
     }
 
-    @Test
-    fun `nor with something suggested`() {
+    /** Somebody waits who has always had an answer. */
+    private fun waits() {
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationListenerAccessGranted(ComponentName(app, Notices::class.java), true)
         val owner = Notices.owner("app.messages", Process.myUserHandle())
         File(app.filesDir, "errands").writeText((1..12).joinToString("\n") { (NOON - it * 7_200_000L).let { at -> "came\t$at\t$at\t0\t$owner%7CRobin\ndid\t${at + 120_000}\t${at + 150_000}\t60\t$owner%7CRobin" } })
@@ -65,27 +73,50 @@ class FrameTest : Rig() {
         ears.onListenerConnected()
         rule.waitUntil(20_000) { settle(); own<Apps>("apps").certain(visit.now) != null }
         find("Robin, Messages").assertExists()
-        still()
     }
 
-    private fun still() {
-        rule.mainClock.autoAdvance = false
-        pass(120)
-        Composer.setTracer(object : CompositionTracer {
-            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
-                if ("app.cautley" in info) composed.getOrPut(info, ::HashSet) += frame
-            }
-            override fun traceEventEnd() {}
-            override fun isTraceInProgress() = true
-        })
+    private fun come() = rule.runOnUiThread {
+        visit.leavings++
+        visit.now += 60_000
+        visit.since = SystemClock.uptimeMillis()
+        visit.arrivals++
+    }
+
+    @Test
+    fun `coming home composes the clock again, and not all that is around it`() = comes()
+
+    @Test
+    fun `nor with something suggested`() {
+        waits()
+        comes()
+    }
+
+    private fun comes() {
+        trace()
+        rule.runOnUiThread { visit.covered = true }
+        pass(2)
+        come()
+        pass(2)
+        rule.runOnUiThread { visit.covered = false }
+        pass(100)
+        val names = composed.keys.map { it.substringBefore(" (").substringAfterLast('.') }
+        assertTrue("Clock" in names)
+        assertEquals(emptyList<String>(), names.filter { it in listOf("Launcher", "AppList", "TopApps", "Backdrop", "Floor", "rememberTop") })
+    }
+
+    @Test
+    fun `nothing is composed again for every frame`() = moves()
+
+    @Test
+    fun `nothing is with something suggested, either`() {
+        waits()
+        moves()
+    }
+
+    private fun moves() {
+        trace()
         val moves = listOf(
-            "coming home" to {
-                rule.runOnUiThread {
-                    visit.leavings++
-                    visit.since = SystemClock.uptimeMillis()
-                    visit.arrivals++
-                }
-            },
+            "coming home" to ::come,
             "the widgets" to { find("Widgets").performClick(); Unit },
             "away with them" to ::home,
             "the list" to {

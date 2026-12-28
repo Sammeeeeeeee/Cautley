@@ -3,7 +3,6 @@ package app.cautley
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -19,13 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,11 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,73 +45,76 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-/** What is likely to be done next, on the search bar. While somebody looks, nothing on it moves by itself. */
+/** What is likely to be done next, above the search bar. While somebody looks, nothing in it moves by itself. */
 @Composable
-fun Shelf(errands: List<Errand>, typed: Boolean, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
+fun Shelf(errands: () -> List<Errand>, typed: Boolean, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
     val motion = stage.motion
-    var shown by remember { mutableStateOf(errands) }
+    var shown by remember { mutableStateOf(errands()) }
     val scroll = rememberScrollState()
-    LaunchedEffect(errands, motion.listOpen) {
-        if (motion.listOpen && shown.isNotEmpty()) return@LaunchedEffect
-        shown = errands
+    Each({ errands() to motion.listOpen }) {
+        if (motion.listOpen && shown.isNotEmpty()) return@Each
+        shown = errands()
         scroll.scrollTo(0)
     }
     val there = shown.isNotEmpty() && !typed
     val stocked = animateFloatAsState(if (there) 1f else 0f, spring(.85f, 420f))
+    val widths = remember(shown) { mutableStateListOf(*Array(shown.size) { 0f }) }
+    val lined = remember(widths) { {
+        var x = SIDE * stage.dp - scroll.value
+        widths.map { Offset(x + it / 2, it / 2).also { one -> x += 2 * one.y + BETWEEN * stage.dp } }
+    } }
     SideEffect {
         stage.shelved = shown.isNotEmpty()
         stage.stocked = stocked::value
+        stage.lined = lined
     }
-    val open by remember { derivedStateOf { motion.listOpen || motion.open >= .01f } }
-    if (shown.isEmpty() || !open) return
+    val open by remember { derivedStateOf { stage.shelf > .01f * stage.tier } }
+    if (!open) return
     Row(
         Modifier
             .graphicsLayer {
-                translationY = stage.glass.top
-                shape = Pane(Rect(stage.bar.left, 0f, stage.bar.right, stage.shelf), stage.round)
-                clip = true
-                alpha = smooth(.5f, 1f, stage.shelf / stage.tier)
+                translationY = stage.shelfY - size.height / 2
+                alpha = smooth(.4f, 1f, stage.shelf / stage.tier)
             }
             .fillMaxWidth()
-            .height(Dp(stage.tier / stage.dp))
+            .height(Dp(stage.chip / stage.dp))
             .draggable(
                 rememberDraggableState { motion.drag(-it / stage.travel) }, Orientation.Vertical, enabled = motion.listOpen,
                 onDragStarted = { motion.grab() }, onDragStopped = { motion.settle(-it / stage.travel) },
             )
             .horizontalScroll(scroll, enabled = motion.listOpen && there)
-            .padding(horizontal = (SIDE + 10).dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-    ) {
-        if (there && !motion.tucked && !motion.atWork) for (it in shown) Pill(it, it.app?.list, stage, palette, motion.listOpen, Modifier.height(Dp(stage.tier / stage.dp)).padding(vertical = 6.dp).background(palette.text.copy(alpha = .09f), CircleShape), start)
-    }
+            .padding(horizontal = SIDE.dp),
+        Arrangement.spacedBy(BETWEEN.dp),
+    ) { shown.forEachIndexed { i, it -> Pill(it, it.app?.list, stage, palette, motion.listOpen && there, Modifier.onSizeChanged { widths[i] = it.width.toFloat() }, start) } }
 }
+
+private const val BETWEEN = 8
 
 /** The one thing that is all but certain, above the dock. */
 @Composable
-fun Hint(errand: Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
-    val up = animateFloatAsState(if (errand == null) 0f else 1f, spring(.7f, 380f))
+fun Hint(errand: () -> Errand?, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
+    val now = errand()
+    val up = animateFloatAsState(if (now == null) 0f else 1f, spring(.7f, 380f))
     // It keeps what it said until it has gone.
-    var last by remember { mutableStateOf(errand) }
+    var last by remember { mutableStateOf(now) }
     SideEffect {
-        if (errand != null) last = errand
-        stage.hints = errand != null
+        if (now != null) last = now
+        stage.hints = now != null
         stage.hinted = up::value
     }
     val there by remember { derivedStateOf { stage.above > .01f } }
-    val it = errand ?: last
+    val it = now ?: last
     // Nobody can tap what they cannot see.
     if (it == null || !there) return
     Box(Modifier.fillMaxWidth().graphicsLayer {
-        translationY = stage.pill.center.y - size.height / 2
+        translationY = stage.hintY - size.height / 2
         alpha = if (stage.posing) 0f else smooth(.3f, .9f, stage.above)
         lerp(.7f, 1f, stage.above).let { scaleX = it; scaleY = it }
     }, Alignment.Center) {
-        Pill(it, it.app?.home, stage, palette, errand != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.height(Dp(stage.chip / stage.dp + 8)).widthIn(max = Dp(stage.size.width / stage.dp - 2 * MARGIN)), start)
+        Pill(it, it.app?.home, stage, palette, now != null && !stage.motion.listOpen, Modifier.onSizeChanged { stage.wide = it.width.toFloat() }.widthIn(max = Dp(stage.size.width / stage.dp - 2 * MARGIN)), start)
     }
 }
 
@@ -134,7 +132,8 @@ private fun Pill(it: Errand, art: Art?, stage: Stage, palette: Palette, able: Bo
                 start(it, place[0]?.takeIf(LayoutCoordinates::isAttached)?.boundsInRoot() ?: Rect.Zero)
             }
             .then(modifier)
-            .padding(start = 8.dp, end = 14.dp)
+            .height(Dp(stage.chip / stage.dp))
+            .padding(start = 10.dp, end = 16.dp)
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(it.name, it.app?.name).joinToString() },
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
@@ -156,10 +155,4 @@ private fun DrawScope.camera(palette: Palette) {
         at(9f, 5f).let { lineTo(it.x, it.y) }
         at(3f, 1.5f).let { lineTo(it.x, it.y) }
     }, palette.text, style = pen)
-}
-
-/** The upper floor of the glass, with its round corners. */
-private data class Pane(val box: Rect, val round: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
-        Outline.Rounded(RoundRect(box, CornerRadius(round), CornerRadius(round), CornerRadius.Zero, CornerRadius.Zero))
 }
