@@ -130,40 +130,53 @@ def flows():
     swipe(.985, .3, .985, .5, 600, 4); shot("guide 4")
     sh(f"input tap {w//2} {int(h*.07)}"); nap(4); shot("guide 5")
     swipe(.7, .925, .3, .925, wait=4); shot("guide 6")
+    sh(f"input tap {int(w*.17)} {int(h*.085)}"); nap(3); shot("guide skipped")
     adb("root"); nap(3); adb("wait-for-device")
     sh("cmd appops set app.cautley GET_USAGE_STATS allow; cmd notification allow_listener app.cautley/app.cautley.Notices; pm grant app.cautley android.permission.READ_CALENDAR")
-    p = "/data/data/app.cautley/shared_prefs/home.xml"
-    sh("am force-stop app.cautley"); nap(1)
-    sh(f"sed -i '/name=\"guided\"/d;/name=\"asked\"/d;/name=\"others\"/d;s#</map>#<boolean name=\"guided\" value=\"true\"/><boolean name=\"asked\" value=\"true\"/><boolean name=\"others\" value=\"true\"/></map>#' {p}")
-    go(8); shot("home before a wallpaper")
-    def settings(): go(3); hold(w * .5, h * .14)
+    adb("push", "app/src/main/res/raw/horse.webp", "/sdcard/Pictures/horse.webp")
+    sh("content call --uri content://media --method scan_file --arg /storage/emulated/0/Pictures/horse.webp")
+    sh("am force-stop app.cautley"); go(8); shot("home before a wallpaper")
+    def bare(): go(3); (go(3) if at("Search apps", 1) else None)
+    def settings(): bare(); hold(w * .5, h * .12)
+    def dock():
+        p = at("Widgets"); return p[1] if p else int(h * .93)
     def wallpaper():
-        settings(); shot("settings"); tap("Wallpaper", 4); shot("wallpapers"); tap("Sierra Nevada", 5) or tap("Space", 3); shot("wallpaper chosen")
-        tap("Your own photo", 5); shot("android photo picker"); key(4); tap("Done", 3)
+        settings(); shot("settings"); tap("Wallpaper", 4); shot("wallpapers"); tap("Photos", 3); shot("wallpapers photos")
+        tap("Your own photo", 5) or tap("Own photo", 5) or sh(f"input tap {int(w*.12)} {int(h*.82)}"); nap(4); shot("android photo picker"); key(4)
+        bare(); change(wallpaper="Dunes"); bare(); shot("wallpaper hung")
     step(wallpaper)
     def widget():
-        go(3); swipe(.7, .925, .3, .925); shot("dock floor"); settings(); tap("Widgets", 3); shot("widgets page"); tap("Add widget", 6); shot("widget shelves")
-        swipe(.5, .8, .5, .3, 400); shot("widget shelves below"); swipe(.5, .3, .5, .8, 400)
-        q = [(d, b) for t, d, b, _ in nodes() if ", " in d]
-        say(q[:6])
-        if q: b = q[0][1]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); nap(5); shot("android asks for the widget")
-        tap("Create", 5) or tap("Add", 5); shot("widget added"); hold(w * .5, h * .78); shot("widget held")
+        bare(); swipe(.7, dock() / h, .3, dock() / h); shot("dock floor"); settings(); tap("Widgets", 3); tap("Add widget", 6)
+        q = [b for t, d, b, _ in nodes() if "Clock" in d and ", " in d]
+        if q: b = q[0]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); nap(5); shot("android asks for the widget")
+        tap("Create", 5) or tap("Add", 5); shot("widget added"); hold(w * .5, h * .78); shot("widget held"); tap("Done", 2)
+        settings(); tap("Widgets", 3); shot("widgets page with one"); q = [b for t, d, b, _ in nodes() if d.startswith("Remove ")]
+        if q: b = q[0]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); nap(1); shot("widget removed")
     step(widget)
     def looks():
-        settings(); tap("Looks", 3); shot("looks"); tap("Save this look", 5); shot("look saved")
-        q = [(d, b) for t, d, b, _ in nodes() if d.startswith("Save ") and "file" in d]
-        if q: b = q[0][1]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); nap(5); shot("android saves the file"); key(4)
+        settings(); tap("Looks", 4); shot("looks"); tap("Save this look", 5); shot("look saved"); q = [b for t, d, b, _ in nodes() if "file" in d.lower() and "save" in d.lower()]
+        if q: b = q[0]; sh(f"input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}"); nap(6); shot("android saves the file"); key(4)
+        tap("Add from a file", 6); shot("android opens a file"); key(4)
+        change(wallpaper="Sierra"); settings(); tap("Looks", 4); tap("Look 1", 4); shot("look question")
     step(looks)
     def lists():
-        go(3); swipe(.5, .7, .5, .25, wait=3); shot("list with keyboard"); sh("input text weather%sin%sparis"); nap(3); shot("search elsewhere"); go(3)
-        swipe(.985, .3, .985, .5, 600, 3); shot("letters"); go(3)
-        p = at("Widgets"); hold(w * .15, p[1] if p else h * .93); shot("app menu")
-        tap("Info", 4); shot("android app info"); go(3)
-        hold(w * .15, p[1] if p else h * .93); tap("Icon", 4); shot("one icon"); go(3)
+        bare(); swipe(.5, .7, .5, .25, wait=4); shot("list with keyboard"); sh("input text weather%sin%sparis"); nap(3); shot("search elsewhere"); bare()
+        swipe(.985, .3, .985, .5, 600, 3); shot("letters"); bare(); hold(w * .15, dock()); shot("app menu")
+        tap("Info", 5); shot("android app info"); bare(); hold(w * .15, dock()); tap("Icon", 4); shot("one icon"); bare()
         sh(f"input swipe {w//2} {int(h*.3)} {w//2} {int(h*.6)} 300"); nap(3); shot("notifications"); key(4)
-        settings(); tap("About", 3, scroll=True); shot("about"); settings(); tap("Icons", 4); shot("icons")
-        settings(); tap("Weather", 3); tap("Weather options", 6, scroll=True); shot("weather options"); go(12); shot("home with weather")
+        bare(); swipe(.5, .7, .5, .25, wait=3); key(4); swipe(.5, .7, .5, .4, wait=3); shot("list scrolled")
     step(lists)
+    def rooms():
+        for name in ("About", "Icons", "Gestures", "Permissions", "Hide and lock", "Search"): settings(); tap(name, 4, scroll=True); shot("page " + name)
+        settings(); tap("Hide and lock", 3, scroll=True); tap("Add apps", 4); shot("page add apps")
+        settings(); tap("Get icon packs", 1); settings(); tap("Icons", 3); tap("Get icon packs", 7, scroll=True); shot("get icon packs")
+        settings(); tap("Weather", 3); tap("Weather options", 5, scroll=True); shot("weather without a town"); tap("Town", 3); sh("input text London"); nap(5); shot("weather town typed"); key(66, 6); shot("weather town chosen"); bare(); nap(12); shot("home with weather")
+        bare(); hold(w * .5, h * .5); shot("clock editor")
+    step(rooms)
+    def others():
+        sh("am start -a android.intent.action.ATTACH_DATA -t image/webp -d content://media/external/images/media/$(content query --uri content://media/external/images/media --projection _id | grep -o '_id=[0-9]*' | tail -1 | cut -d= -f2) --grant-read-uri-permission"); nap(6); shot("android set as"); bare()
+        sh("cmd uimode night yes"); nap(5); bare(); shot("home dark"); settings(); shot("settings dark"); sh("cmd uimode night no")
+    step(others)
 
 # ---- Phones and settings nobody here has.
 def odd():
