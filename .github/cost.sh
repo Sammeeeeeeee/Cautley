@@ -9,18 +9,18 @@ pid() { adb shell pidof app.cautley | tr -d '\r'; }
 theirs() { adb shell 'cat /proc/$(pidof system_server)/stat /proc/$(pidof com.android.providers.calendar)/stat 2> /dev/null' | sed 's/^.*) //' | awk '{ all += ($12 + $13) * 10 } END { print all + 0 }'; }
 drawn() { adb shell dumpsys gfxinfo app.cautley | awk '/Total frames rendered/ { print $4; exit }'; }
 away() { adb shell am start -W -a android.settings.SETTINGS > /dev/null; sleep "${1:-1}"; }
-threads() { adb shell "cat /proc/$(pid)/task/*/stat" | sed -E 's/^[0-9]+ \((.*)\) (.*)$/\2 \1/' | awk '{ name = $51; for (i = 52; i <= NF; i++) name = name " " $i; all[name] += ($12 + $13) * 10 } END { for (name in all) print all[name] "\t" name }'; }
+threads() { adb shell "cat /proc/$(pid)/task/*/stat; sed 's/(.*)/(everything)/' /proc/$(pid)/stat" | sed -E 's/^[0-9]+ \((.*)\) (.*)$/\2 \1/' | awk '{ name = $51; for (i = 52; i <= NF; i++) name = name " " $i; all[name] += ($12 + $13) * 10 } END { for (name in all) print all[name] "\t" name }'; }
 
 # What it does.
-returns() { for _ in $(seq 10); do away; adb shell input keyevent HOME; sleep 2; done; }
+returns() { for _ in $(seq 20); do away; adb shell input keyevent HOME; sleep 2; done; }
 rests() { sleep 62; }
 lists() { for _ in $(seq 6); do adb shell input swipe 540 1500 540 500 180; sleep 1.2; adb shell input swipe 540 1100 540 500 120; sleep .8; adb shell input keyevent HOME; sleep 1.2; done; }
 hears() { for i in $(seq 40); do adb shell cmd notification post -t "Part $i" same "$i of 40" > /dev/null; done; sleep 1; }
 
 # How much of it is its own, drawing and Android's, then which threads and functions. The picture shows where it was.
 tells() {
-  awk -F '\t' -v what="$version, $1" -v rest="$2" 'NR == FNR { was[$2] = $1; next } { it = $1 - was[$2]; if ($2 == "RenderThread") drawing = it; else own += it } END { print "== " what ": " own " ms of its own, " drawing + 0 " ms drawing, " rest }' before.txt after.txt
-  awk -F '\t' 'NR == FNR { was[$2] = $1; next } $1 > was[$2] { print "   " $1 - was[$2] " ms\t" $2 }' before.txt after.txt | sort -rn | head -7
+  awk -F '\t' -v what="$version, $1" -v rest="$2" 'NR == FNR { was[$2] = $1; next } { did[$2] = $1 - was[$2] } END { print "== " what ": " did["everything"] - did["RenderThread"] " ms of its own, " did["RenderThread"] + 0 " ms drawing, " rest }' before.txt after.txt
+  awk -F '\t' 'NR == FNR { was[$2] = $1; next } $1 > was[$2] && $2 != "everything" { print "   " $1 - was[$2] " ms\t" $2 }' before.txt after.txt | sort -rn | head -7
 }
 costs() {
   threads > before.txt; a=$(theirs); f=$(drawn)
@@ -34,7 +34,7 @@ adb root; sleep 3; adb wait-for-device
 adb shell settings put global hide_error_dialogs 1; adb shell svc power stayon true
 for apk in "$@"; do
   adb shell cmd package set-home-activity $other
-  adb install -r -d -g "$apk" > /dev/null || exit 1
+  adb uninstall app.cautley > /dev/null 2>&1; adb install -g "$apk" > /dev/null || exit 1
   version=$(basename "$apk" .apk)
   adb shell appops set app.cautley GET_USAGE_STATS allow
   adb shell am start -W -n $home > /dev/null; sleep 8
@@ -55,7 +55,7 @@ P
   adb shell am force-stop app.cautley; sleep 20
   printf '0\t-\n' > before.txt; threads > after.txt; tells "start" "$(drawn) frames"; adb exec-out screencap -p > "$version.png"
   costs "a minute of the home screen" rests 61
-  costs "ten returns to it" returns 45
+  costs "twenty returns to it" returns 90
   costs "the list, opened and scrolled six times" lists 28
   away 4; costs "forty notifications, out of sight" hears 12
   adb shell input keyevent HOME; sleep 3
