@@ -8,3 +8,4 @@
 - **Right-to-left languages:** what you touch is where you see it
 - **Timers:** Samsung's show in more languages
 - **Full phone:** with no room for a new wallpaper or look, the old one stays
+- **Battery:** the calendar, app list and album cover are only read again when something has changed

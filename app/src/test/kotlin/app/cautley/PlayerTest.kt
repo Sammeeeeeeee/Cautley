@@ -14,7 +14,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
@@ -75,6 +79,25 @@ class PlayerTest : Rig() {
         shot("plain")
         find("Shuffle").assertDoesNotExist()
         assertTrue(rise() > high + 40 * 3)
+    }
+
+    @Test
+    fun `the cover of the same song is only made once`() {
+        start()
+        rest()
+        val music = own<Music>("music")
+        val cover = music.cover
+        fun again() {
+            rule.activityRule.scenario.run { moveToState(Lifecycle.State.CREATED); moveToState(Lifecycle.State.RESUMED) }
+            repeat(3) { rest(); Thread.sleep(50) }
+        }
+        again()
+        assertNotNull(cover)
+        assertSame(cover, music.cover)
+        shadowOf(player).setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "Cloudbusting")
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)).build())
+        again()
+        assertNotSame(cover, music.cover)
     }
 
     @Test

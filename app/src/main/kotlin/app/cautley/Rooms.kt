@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -455,14 +456,37 @@ private fun Phone(palette: Palette, modifier: Modifier = Modifier, worn: Boolean
     }
 }
 
+/** Finds out what is locked, once for every list of apps. While somebody [follows] it, also after every return: Android asks in front of the launcher before it locks an app. */
+@Composable
+fun Locks(apps: Apps, follows: Boolean) {
+    val scope = rememberCoroutineScope()
+    val asked = remember { arrayOf(emptyList<App>()) }
+    val all = apps.all
+    LifecycleResumeEffect(all, follows) {
+        val look = if (follows || asked[0] !== all) scope.launch {
+            apps.seeLocks()
+            asked[0] = all
+        } else null
+        onPauseOrDispose {
+            look?.cancel()
+            if (!follows) apps.sure = false
+        }
+    }
+}
+
+/** The home screen only follows it for what it suggests, for the blinds, and for what apps say is going on. */
+@Composable
+fun Locks(apps: Apps, choices: Choices) = Locks(apps, choices.suggests || choices.blinds && Blinds.there || Notices.lives.isNotEmpty())
+
 /** What is hidden or locked. */
 val Apps.away get() = hidden.map(App::id).toSet() + locks.filterValues { it }.keys
 
 /** What is hidden or locked. What no longer is stays until the page is opened again, in case of a slip. */
 @Composable
 fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit, add: () -> Unit, open: (App) -> Unit) = Hall("Hide and lock", palette, back) {
-    val first = remember { apps.away }
-    val shown = remember(apps.hidden, apps.all, apps.locks) { (first + apps.away).let { ids -> apps.named.filter { it.id in ids } } }
+    Locks(apps, true)
+    val first = remember { HashSet<String>() }
+    val shown = remember(apps.hidden, apps.all, apps.locks) { first += apps.away; apps.named.filter { it.id in first } }
     Blinds(choices.blinds && shown.any { it.id in apps.away })
     if (apps.locks.isEmpty()) BasicText("This phone can’t lock apps yet", Modifier.padding(horizontal = MARGIN.dp, vertical = 8.dp), Body.copy(color = palette.quiet))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = ending()) {
@@ -485,6 +509,7 @@ fun HiddenRoom(apps: Apps, choices: Choices, palette: Palette, back: () -> Unit,
 /** Every other app, to hide or lock. */
 @Composable
 fun ChoiceRoom(apps: Apps, choices: Choices, palette: Palette) = Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    Locks(apps, true)
     val query = rememberTextFieldState()
     val typed = query.text.toString()
     val first = remember { apps.away }

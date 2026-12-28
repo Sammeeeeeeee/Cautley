@@ -127,9 +127,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Every app that Android can lock, and whether it has. */
     var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
-    /** Whether it is known yet which apps are hidden and which are locked. */
+    /** Whether it is known which apps are locked now. Until then nothing they say is shown. */
     var sure by mutableStateOf(false)
-        private set
     var usageAllowed by mutableStateOf(true)
         private set
     /** The last one to be opened, until the home screen is back. */
@@ -281,7 +280,7 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     private suspend fun remember() = learning.withLock {
         if (habits.on) return@withLock
-        if (!sure) seeLocks()
+        seeLocks()
         habits.wake()
         // It can be turned off meanwhile.
         if (!choices.suggests) habits.rest()

@@ -2,15 +2,19 @@ package app.cautley
 
 import android.app.usage.UsageStatsManager
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.PowerManager
+import android.provider.CalendarContract
 import android.view.ViewTreeObserver
 import androidx.compose.runtime.MutableState
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -142,6 +146,66 @@ class ThriftTest : Rig() {
         found()
     }
 
+    private fun leave() = rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    private fun back() = rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    private fun rest() = repeat(5) { settle(); Thread.sleep(50) }
+
+    @Test
+    fun `the calendar is only asked when it has changed, and now and then`() {
+        start()
+        fun shows(title: String) = rule.waitUntil(20_000) { settle(); rule.onAllNodes(hasText(title, true)).fetchSemanticsNodes().isNotEmpty() }
+        shows("Lunch with Alex")
+        rest()
+        val visit = own<Visit>("visit")
+        val before = asked
+        for (covered in listOf(true, false)) {
+            rule.runOnUiThread { visit.covered = covered }
+            rest()
+        }
+        leave()
+        back()
+        rest()
+        rule.runOnUiThread { visit.now += 60_000 }
+        rest()
+        assertEquals(before, asked)
+        lunch = "Lunch with Kim"
+        app.contentResolver.notifyChange(CalendarContract.CONTENT_URI, null)
+        shows("Lunch with Kim")
+        assertEquals(before + 1, asked)
+        rule.runOnUiThread { visit.now += 15 * 60_000 }
+        rest()
+        assertEquals(before + 2, asked)
+    }
+
+    @Test
+    fun `out of sight, a night of updates is one change`() {
+        start()
+        val apps = own<Apps>("apps")
+        fun comes(name: String) {
+            install(name, 0)
+            shadowOf(app.getSystemService(LauncherApps::class.java)).notifyPackageAdded("app.${name.lowercase()}")
+            rest()
+        }
+        fun knows(name: String) = apps.named.any { it.name == name }
+        comes("Notes")
+        assertTrue(knows("Notes"))
+        leave()
+        comes("Clock")
+        ShadowLooper.idleMainLooper(40, TimeUnit.SECONDS)
+        comes("Files")
+        ShadowLooper.idleMainLooper(40, TimeUnit.SECONDS)
+        rest()
+        assertFalse(knows("Clock"))
+        ShadowLooper.idleMainLooper(30, TimeUnit.SECONDS)
+        rest()
+        assertTrue(knows("Clock") && knows("Files"))
+        comes("Mail")
+        assertFalse(knows("Mail"))
+        back()
+        rest()
+        assertTrue(knows("Mail"))
+    }
+
     @Test
     fun `what is used most is asked for once an hour`() {
         start()
@@ -151,8 +215,9 @@ class ThriftTest : Rig() {
                 UsageStatsManager.INTERVAL_BEST,
                 UsageStatsBuilder.newBuilder().setPackageName(name).setFirstTimeStamp(NOON - 1000).setLastTimeStamp(NOON).setTotalTimeInForeground(much).build(),
             )
-            rule.activityRule.scenario.run { moveToState(Lifecycle.State.CREATED); moveToState(Lifecycle.State.RESUMED) }
-            repeat(5) { settle(); Thread.sleep(50) }
+            leave()
+            back()
+            rest()
         }
         fun first() = own<Apps>("apps").used.first().name
         used("app.maps", 1000)

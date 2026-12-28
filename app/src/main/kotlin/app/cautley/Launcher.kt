@@ -126,7 +126,6 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -193,11 +192,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val groups = remember(apps.all) {
         apps.all.groupBy(App::initial).toSortedMap(compareBy({ it == '#' }, { it })) + listOf(NEW to apps.fresh).filter { it.second.isNotEmpty() }
     }
-    // Android asks in front of the launcher before it locks an app.
-    LifecycleResumeEffect(apps.all) {
-        val look = scope.launch { apps.seeLocks() }
-        onPauseOrDispose { look.cancel() }
-    }
+    Locks(apps, choices)
     // Something locked can be in the dock, beside a letter, or in the list as far as it is scrolled.
     val secret by remember(groups) {
         derivedStateOf {
