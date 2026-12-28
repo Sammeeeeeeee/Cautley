@@ -156,8 +156,21 @@ for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.desk
 done; done
 # The home app starts again at once when it is closed, and would write back what it knows.
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
-keep suggests=true errands=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
-adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png; adb shell input keyevent BACK
+keep suggests=true errands=true smart=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
+adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png
+# The search works out sums, and knows who there is. Whether the web answers is not up to it.
+adb shell pm grant app.cautley android.permission.READ_CONTACTS
+adb shell content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:
+who=$(adb shell content query --uri content://com.android.contacts/raw_contacts --projection _id | tail -1 | grep -o '[0-9]*' | tail -1)
+adb shell content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$who --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Zelda
+finds() {
+  press "Search apps" once; adb shell "input keycombination 113 29; input keyevent DEL; input text '$1'"; sleep 8; adb exec-out screencap -p > "search-$2.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "text=\"$3\"" && echo "== search: finds $2" || { echo "== search: NO $2"; return 1; }
+}
+finds "12*7" sum 84 || bad=1
+finds zel contact Zelda || bad=1
+finds "why%sis%sthe%ssky" web "why is the sky blue"
+adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 3
 # What it learns at night goes on without falling over.
 adb shell cmd jobscheduler run -f app.cautley 1; sleep 15; adb logcat -d -b crash | grep -q 'app.cautley' && { echo "== night: FELL OVER"; bad=1; }
 adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
@@ -175,7 +188,7 @@ code() {
 code home || { echo "== code: NOT SHOWN"; bad=1; }
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
-keep suggests= errands=
+keep suggests= errands= smart=
 
 # What goes on in another app stands with the clock: one that asks the way Android wants, and a timer, which counts. What only Samsung's own apps may say does not.
 adb shell cmd notification allow_listener app.cautley/app.cautley.Notices
