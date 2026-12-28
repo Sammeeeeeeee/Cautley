@@ -18,9 +18,11 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherApps.ShortcutQuery
 import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.ShortcutInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Insets
@@ -105,6 +107,13 @@ abstract class Rig {
 
         @Implementation
         public override fun getActivityList(name: String?, user: UserHandle): List<LauncherActivityInfo> = super.getActivityList(name, user).filter { it.componentName !in gone }
+
+        /** It only knows those that an app has made itself, which is all there are here. */
+        @Implementation
+        public override fun getShortcuts(ask: ShortcutQuery, user: UserHandle): List<ShortcutInfo> = super.getShortcuts(ask.setQueryFlags(ShortcutQuery.FLAG_MATCH_DYNAMIC or ShortcutQuery.FLAG_MATCH_PINNED), user).orEmpty()
+
+        @Implementation
+        public override fun startShortcut(it: ShortcutInfo, from: Rect?, options: Bundle?) = app.startActivity(Intent(it.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
         @Implementation
         fun getProfiles() = listOfNotNull(Process.myUserHandle(), second)
@@ -246,7 +255,7 @@ abstract class Rig {
     /** Forgets all that is not written down, as when Android has ended the launcher and starts it again. */
     protected fun restart() {
         val new = Cautley::class.java.getDeclaredConstructor().newInstance().also { ReflectionHelpers.callInstanceMethod<Unit>(ContextWrapper::class.java, it, "attachBaseContext", ReflectionHelpers.ClassParameter.from(Context::class.java, app.baseContext)) }
-        for (name in listOf("choices", "pictures", "looks")) Cautley::class.java.getDeclaredField("$name\$delegate").run {
+        for (name in listOf("choices", "pictures", "looks", "hunch", "errands")) Cautley::class.java.getDeclaredField("$name\$delegate").run {
             isAccessible = true
             set(app, get(new))
         }

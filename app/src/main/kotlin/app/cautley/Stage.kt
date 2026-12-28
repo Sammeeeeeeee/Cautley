@@ -158,7 +158,27 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var upper: () -> Float = { 0f }
 
     /** The dock grows a floor for the widgets. Letters and the list want the room back. */
-    val rise get() = max(motion.card.coerceAtLeast(0f) * upper() * fit, changed) * (1 - away)
+    val rise get() = max(motion.card.coerceAtLeast(0f) * upper() * fit, changed) * (1 - away) + shelf
+
+    /** On the search bar it grows one for the pills. They make way for whatever is typed, and for work. */
+    var shelved by mutableStateOf(false)
+    var stocked by mutableStateOf({ 0f })
+    val chip = with(density) { max(36 * dp, 15.sp.toPx() * 1.7f) }
+    val tier = chip + 12 * dp
+    val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
+
+    /** The one that is all but certain stands above the dock, as long as nothing else is open, and the clock makes room for it. */
+    var hinted by mutableStateOf({ 0f })
+    var wide by mutableFloatStateOf(0f)
+    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
+    val pill: Rect
+        get() {
+            val half = Size(wide, chip + 8 * dp) * (lerp(.7f, 1f, above) / 2)
+            return Rect(Offset(size.width / 2 - half.width, glass.top - 12 * dp * above - 2 * half.height + (1 - above.coerceAtMost(1f)) * 30 * dp), Size(2 * half.width, 2 * half.height))
+        }
+    /** Figures reach behind the dock, but not behind so small a thing. */
+    val room = chip + 54 * dp
+    val hint get() = above * room
     private val away get() = max(smooth(0f, .3f, motion.open), smooth(0f, .7f, motion.out))
 
     /** Whether there is another floor on top of that, and how much of it is there. */

@@ -145,6 +145,10 @@
             </intent-filter>
         </service>
         <service
+            android:name=".Night"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".Lock"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

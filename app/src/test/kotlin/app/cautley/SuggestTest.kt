@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
@@ -99,6 +100,29 @@ class SuggestTest : Rig() {
         assertTrue("${dock()}", "Maps" in dock())
         back(NOW + 2 * DAY)
         assertFalse("${dock()}", "Maps" in dock())
+    }
+
+    @Test
+    fun `whatever just missed the dock begins the list, and stays there while it is open`() {
+        begin()
+        suggest(true)
+        val rest = apps.all.filter { it !in apps.dock }.map(App::name)
+        // Of what is left, only one was ever opened from a home screen.
+        val next = apps.next.map(App::name)
+        assertEquals("${dock()} $next", 1, next.size)
+        assertTrue("$rest $next", next[0] in rest && next[0] !in dock())
+        rule.onRoot().performTouchInput { swipeUp(height * .6f, height * .1f, 200) }
+        rule.mainClock.advanceTimeBy(2000)
+        settle()
+        shot("next")
+        fun top(name: String) = rule.onNode(hasText(name)).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(rest.filter { it != next[0] }.all { top(it) > top(next[0]) })
+        val before = apps.next
+        SystemClock.setCurrentTimeMillis(NOW + 7 * HOUR)
+        done { apps.refresh() }
+        assertEquals(before, apps.next)
+        suggest(false)
+        assertEquals(emptyList<App>(), apps.next)
     }
 
     @Test

@@ -149,7 +149,7 @@ fun Stage.room() = object : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
     override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
     override fun calculateTopPadding() = Dp((first - row / 2) / dp)
-    override fun calculateBottomPadding() = Dp((size.height - keyboardTop) / dp + 110)
+    override fun calculateBottomPadding() = Dp((size.height - keyboardTop + if (shelved) tier else 0f) / dp + 110)
 }
 
 /** Rows go out before the status bar, and under the search bar. */
@@ -170,8 +170,8 @@ fun Modifier.faded(stage: Stage, shown: () -> Float) = graphicsLayer {
     fade(top, stage.statusBar + 30 * stage.dp)
     val alone = stage.gathered.coerceIn(0f, 1f)
     // Without a bar, they go out at the bottom of the screen.
-    val from = min(lerp(bar.center.y, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
-    val bottom = min(lerp(bar.bottom, size.height, alone), size.height)
+    val from = min(lerp(bar.center.y - stage.shelf, bar.top - 24 * stage.dp, alone), size.height - stage.navigationBar - 24 * stage.dp)
+    val bottom = min(lerp(bar.bottom - stage.shelf, size.height, alone), size.height)
     fade(bottom, from)
     drawRect(Color.Black, Offset(0f, bottom), Size(size.width, size.height - bottom), t, blendMode = BlendMode.DstOut)
 }

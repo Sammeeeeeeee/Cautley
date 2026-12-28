@@ -89,6 +89,7 @@ class Apps(private val context: Context, private val choices: Choices) {
     private val habits = Habits(context)
     /** The likeliest first, if that is wanted. */
     private var suggested = emptyList<String>()
+    private val done = context.cautley.errands
     private var arrived = 0L
     private val learning = Mutex()
     private val employer = Employer(context)
@@ -124,6 +125,14 @@ class Apps(private val context: Context, private val choices: Choices) {
         private set
     var dock by mutableStateOf(emptyList<App>())
         private set
+    /** What comes next in line for the dock. */
+    var next by mutableStateOf(emptyList<App>())
+        private set
+    /** What is likely to be done next, the likeliest first. */
+    var errands by mutableStateOf(emptyList<Errand>())
+        private set
+    /** Whoever is all but certain to get an answer next, while they wait. */
+    private var proven by mutableStateOf(emptySet<String>())
     /** Every app that Android can lock, and whether it has. */
     var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
@@ -310,6 +319,61 @@ class Apps(private val context: Context, private val choices: Choices) {
         draw()
     }
 
+    suspend fun plan(on: Boolean) {
+        choices.errands = on
+        if (on) done.again()
+        Notices.again()
+        plan()
+    }
+
+    /** Works out what is likely to be done next. Where the apps in use offer something that has never been done from here, that comes last. */
+    suspend fun plan() {
+        if (!choices.errands || !sure) {
+            if (!choices.errands) done.rest()
+            errands = emptyList()
+            proven = emptySet()
+            return
+        }
+        val mine = all.filter(::fits).groupBy(App::owner)
+        done.learn(mine.keys, ::deeds)
+        val calls = Notices.calls.filter { it.owner in mine }.sortedByDescending(Call::at).distinctBy(Call::id)
+        val chances = done.chances(calls.associate { it.id to it.at }).entries.sortedByDescending { it.value }.map { it.key }.take(3 * TOP)
+        val waiting = calls.associateBy(Call::id)
+        val offers = withContext(Dispatchers.IO) {
+            val known = (chances - waiting.keys).groupBy { it.substringBefore('|') }.flatMap { (owner, ids) -> mine[owner].orEmpty().take(1).flatMap { offered(it, ids.map { it.substringAfter('|') }) } }.associateBy(Errand::id)
+            val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting } }
+            chances.mapNotNull { id -> known[id] ?: waiting[id]?.let { Errand(id, mine.getValue(it.owner).first(), it.name, call = it) } }.flatMap { listOf(it) + it.hints() } + more
+        }
+        errands = listOfNotNull(context.meeting(System.currentTimeMillis(), choices)) + offers.distinctBy(Errand::id).take(3 * TOP)
+        proven = done.proven()
+    }
+
+    /** What the phone makes of a message, such as the way to an address in it. */
+    private fun Errand.hints() = call?.offers.orEmpty().map { Errand("$id|${it.title}", app, "${it.title}", it.getIcon(), intent = it.actionIntent) }
+
+    /** Only for as long as nearly everyone gets their answer straight away. */
+    fun certain(now: Long) = errands.filter { it.call != null && it.id in proven && now - it.call.at < 600_000 }.maxByOrNull { it.call!!.at }
+
+    /** What [app] offers: these [ids], or else what it would show first itself. Only the home app may ask. */
+    private fun offered(app: App, ids: List<String>? = null) = runCatching {
+        val ask = LauncherApps.ShortcutQuery().setPackage(app.packageName)
+        if (ids != null) ask.setShortcutIds(ids).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED)
+        else ask.setActivity(app.info.componentName).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC)
+        launcher.getShortcuts(ask, app.info.user).orEmpty().filter { it.isEnabled && !it.shortLabel.isNullOrBlank() }.sortedWith(compareBy({ it.isDeclaredInManifest }, ShortcutInfo::getRank))
+            .map { Errand("${app.owner}|${it.id}", app, "${it.shortLabel}", shortcut = it) }
+    }.getOrDefault(emptyList())
+
+    fun open(errand: Errand, from: Rect, options: Bundle?): Boolean {
+        val open = when {
+            errand.shortcut != null -> runCatching { launcher.startShortcut(errand.shortcut, from, options) }.isSuccess
+            errand.call != null -> Notices.open(errand.call)
+            errand.intent != null -> errand.intent.open()
+            else -> context.go(Intent(Intent.ACTION_VIEW, errand.link))
+        }
+        if (open && errand.app != null) count(errand.app, errand.id.takeIf { errand.intent == null })
+        return open
+    }
+
     /** Suggests again, just before the home screen can be seen. From then on nothing in the dock moves by itself. */
     fun arrive() {
         arrived = SystemClock.uptimeMillis()
@@ -331,6 +395,10 @@ class Apps(private val context: Context, private val choices: Choices) {
         context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids)
     }.getOrNull()
 
+    private fun deeds(since: Long): List<Moment> = if (!usageAllowed) emptyList() else runCatching {
+        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).done()
+    }.getOrDefault(emptyList())
+
     /** What the dock had last, even before a restart. */
     private val slots get() = prefs.getString("top", null)?.split('\n').orEmpty()
 
@@ -348,6 +416,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         val slots = settle(slots, ranked.map(App::id))
         prefs.edit { putString("top", slots.joinToString("\n")) }
         dock = slots.map { id -> ranked.first { it.id == id } }
+        next = (suggested - slots.toSet()).take(2 * TOP).mapNotNull { id -> all.find { it.id == id } }
     }
 
     private val turn = Mutex()
@@ -416,12 +485,15 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     fun open(app: App, shortcut: Shortcut, from: Rect, options: Bundle?) = runCatching {
         launcher.startShortcut(shortcut.info, from, options)
-        count(app)
+        count(app, "${app.owner}|${shortcut.info.id}")
     }.isSuccess
 
-    private fun count(app: App) {
+    /** One more time that [app] was opened, and for what [errand] if that is known. */
+    private fun count(app: App, errand: String? = null) {
         opens.add(app.id)
-        if (fits(app)) habits.add(app.id)
+        if (!fits(app)) return
+        habits.add(app.id)
+        if (errand != null) done.did(errand)
     }
 
     fun mayRemove(app: App) = app.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0

@@ -180,8 +180,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val pressed = remember { List(TOP) { MutableInteractionSource() } }
 
     val typed = query.text.isNotBlank()
-    val found = remember(apps.used, apps.opened, apps.dock, query.text.toString()) {
-        if (query.text.isBlank()) (apps.used - apps.dock.toSet()).map { Found(it) } else search(apps.opened, query.text.toString()).paired()
+    val found = remember(apps.used, apps.opened, apps.dock, apps.next, query.text.toString()) {
+        if (query.text.isBlank()) ((apps.next + apps.used).distinct() - apps.dock.toSet()).map { Found(it) } else search(apps.opened, query.text.toString()).paired()
     }
     val copies by rememberUpdatedState(found.mapNotNull { it.copy?.id })
     val sure = !typed || found.isNotEmpty() && isSure(found[0].app, query.text.toString())
@@ -352,6 +352,12 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(pictures.muzei, night) { if (pictures.muzei) Muzei.turns(context).collect { pictures.look(night) } }
     LaunchedEffect(choices.live) { Notices.again() }
     val lives by remember { derivedStateOf { apps.lives } }
+    // By the time anybody swipes up, they are there.
+    LaunchedEffect(visit.arrivals, choices.errands, apps.all, apps.sure, Notices.calls) { apps.plan() }
+    LaunchedEffect(choices.suggests, choices.errands) { Night.plan(context) }
+    fun start(it: Errand, from: Rect) {
+        if (apps.open(it, from.pixels(), view.opening(from))) visit.gone = true
+    }
     LaunchedEffect(visit.covered) { if (!visit.covered) motion.rise() }
     LaunchedEffect(stage) {
         // Android's back swipe starts at the same edges as the alphabet, so it gets them whenever there is something to go back from.
@@ -706,10 +712,12 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Settled(air, stage)
             TopApps(top, true, apps.latest, searching::value, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
+            Hint(if (lesson == null) apps.certain(now) else null, stage, palette, ::start)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
                 (if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app)?.let { taps.open(it, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp)) }
             }
+            Shelf(apps.errands, typed, stage, page, ::start)
             SearchTarget(stage, feel)
             if (apps.work.isNotEmpty()) Door(stage, page, !typed, news)
             if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })

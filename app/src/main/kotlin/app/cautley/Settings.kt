@@ -321,6 +321,7 @@ private fun Switches(apps: Apps, choices: Choices, grants: Grants, tell: (Note) 
         scope.launch(NonCancellable) { apps.suggest(it) }
         if (it && apps.full) tell(Note("Your favourites fill the dock"))
     }
+    Switch("Suggested actions", choices.errands, grants.notices, palette, each, DrawScope::pills) { scope.launch(NonCancellable) { apps.plan(it) } }
 }
 
 /** Without leave it is wanted all the same, and comes on as soon as Android allows it. As long as it makes no difference it is not [able] to change, and grey. If there is a reason [why], a tap tells it. */

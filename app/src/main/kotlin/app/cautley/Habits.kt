@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -30,7 +29,7 @@ class Moment(val id: String, val at: Long, val until: Long = at, val home: Boole
 class Habits(private val context: Context) {
     private val file = File(context.filesDir, "habits")
     private val disk = Dispatchers.IO.limitedParallelism(1)
-    private val hunch by lazy { Hunch(ByteBuffer.wrap(context.resources.openRawResource(R.raw.hunch).use { it.readBytes() })) }
+    private val hunch get() = context.cautley.hunch.now
     /** What is written down, and what was opened from here since. The oldest first. */
     private var known = emptyList<Moment>()
     private var own = emptyList<Moment>()
@@ -43,12 +42,15 @@ class Habits(private val context: Context) {
     suspend fun wake() {
         val now = System.currentTimeMillis()
         known = withContext(disk) {
-            runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read).filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
+            all().filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
                 // The first time is slow, so it is not left to the moment when the home screen comes.
                 .also { foresee(hunch, it, Moment("", now)) }
         }
         on = true
     }
+
+    /** Everything that is written down. */
+    fun all() = runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::read)
 
     /** Nothing more is written down, and nothing is lost. */
     fun rest() {

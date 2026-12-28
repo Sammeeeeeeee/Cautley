@@ -37,6 +37,7 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
     val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + GLASS) }
     val dock = rememberGraphicsLayer()
     val menu = rememberGraphicsLayer()
+    val pill = rememberGraphicsLayer()
     val letters = rememberGraphicsLayer()
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         if (stage.size.height == 0f) return@Canvas
@@ -61,6 +62,7 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
         }
 
         pane(dock, stage.glass)
+        if (stage.above > .01f) pane(pill, stage.pill)
         if (motion.menu > .01f) pane(menu, stage.menu)
         if (motion.out > .01f) {
             val rail = stage.rail
@@ -89,6 +91,7 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     setFloatUniform("bend", stage.round)
     val menu = stage.menu
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
+    set("hint", if (stage.above > .01f) stage.pill else Rect(stage.pill.center, 0f))
     setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
     setFloatUniform("dp", stage.dp)
     setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (list.dark) 1f else 0f, stage.paged) })
@@ -111,6 +114,7 @@ uniform float shown;
 uniform float bend;
 uniform float4 menu;
 uniform float menuBend;
+uniform float4 hint;
 uniform float photo;
 uniform float milk;
 uniform float frost;
@@ -131,6 +135,7 @@ float pill(float2 p, float4 box, float r) {
 float shape(float2 p) {
     float d = pill(p, box, bend);
     if (menu.z > 0.0) d = min(d, pill(p, menu, menuBend));
+    if (hint.z > 0.0) d = min(d, pill(p, hint, hint.w));
     if (shown > 0.01) {
         float2 r = max(drop.zw, 0.01);
         float bead = (length((p - drop.xy) / r) - 1.0) * min(r.x, r.y);
@@ -186,7 +191,7 @@ half4 main(float2 p) {
         }
         s /= half(total);
         s = mix(s, half4(mix(half3(1.0), tint.rgb, half(mix(0.10, 0.16, dark))), 1.0), half(mix(mix(0.34, 0.54, photo), 0.16, dark)));
-        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : frost;
+        float calm = menu.z > 0.0 && pill(p, menu, menuBend) < 0.0 ? 1.3 : hint.z > 0.0 && pill(p, hint, hint.w) < 0.0 ? 1.0 : frost;
         s = mix(s, half4(mix(half3(0.97), tint.rgb * 0.04 + 0.15, half(dark)), 1.0), half(0.62 * max(max(calm, photo * dark * 0.8), milk) * mix(depth, 1.0, milk * 0.6)));
         float rim = smoothstep(1.8 * dp, 0.4 * dp, -d);
         if (rim > 0.0) {

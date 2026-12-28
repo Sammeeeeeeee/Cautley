@@ -35,6 +35,8 @@ class Cautley : Application() {
     val pictures by lazy { Pictures(this) }
     val looks by lazy { Looks(this) }
     val forecast by lazy { Forecast(this, choices) }
+    val hunch by lazy { Wits(this, R.raw.hunch, "hunch") }
+    val errands by lazy { Errands(this) }
     /** Outlives a home screen that Android rebuilds halfway through. */
     val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** While the home screen is in view: has it look again at what is in the dock. */

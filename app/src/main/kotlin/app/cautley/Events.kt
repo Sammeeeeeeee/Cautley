@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.text.format.DateFormat
@@ -57,13 +58,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.core.net.toUri
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Something to be at or to do: when, if it has an hour, and up to when it matters. */
-class Next(val title: String, val at: Long?, val by: Long, val open: Intent, val task: Boolean = false)
+class Next(val title: String, val at: Long?, val by: Long, val open: Intent, val task: Boolean = false, val link: Uri? = null)
 
 fun Context.may(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -82,6 +84,7 @@ private fun Context.events(now: Long): List<Next> = runCatching {
         arrayOf(
             CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE,
             CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+            CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.DESCRIPTION,
         ),
         "${CalendarContract.Instances.ALL_DAY}=0 AND ${CalendarContract.Instances.VISIBLE}=1 AND " +
             "${CalendarContract.Instances.BEGIN}>=$from AND ${CalendarContract.Instances.SELF_ATTENDEE_STATUS}!=" +
@@ -93,7 +96,8 @@ private fun Context.events(now: Long): List<Next> = runCatching {
                 val title = row.getString(1)?.trim().orEmpty()
                 val begin = row.getLong(2)
                 if (title.isNotEmpty()) add(Next(title, begin, begin, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, row.getLong(0)))
-                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3))))
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, row.getLong(3)),
+                    link = listOf(4, 5).firstNotNullOfOrNull { row.getString(it)?.let(CALLS::find) }?.value?.toUri()))
             }
         }
     }
@@ -104,6 +108,15 @@ private fun Context.next(now: Long, choices: Choices) = listOf(
     if (choices.events && may(Manifest.permission.READ_CALENDAR)) events(now) else emptyList(),
     if (choices.tasks) Tasks.near(this, now) else emptyList(),
 ).flatten().filter { it.by - now in -GRACE..TimeUnit.DAYS.toMillis(1) }.sortedBy(Next::by).distinctBy { it.title to it.at }.take(2)
+
+/** The way into what is about to begin, or just has, if that is a call. */
+suspend fun Context.meeting(now: Long, choices: Choices): Errand? = withContext(Dispatchers.IO) {
+    if (!choices.events || !may(Manifest.permission.READ_CALENDAR)) null
+    else events(now).firstOrNull { it.link != null && it.by - now < GRACE }?.let { Errand("meeting", null, "Join ${it.title}", link = it.link) }
+}
+
+/** Where people meet: Meet, Zoom, Teams, Webex, Whereby and Jitsi. */
+private val CALLS = Regex("https://(meet\\.google\\.com|([\\w-]+\\.)?zoom\\.us/(j|my|w)|teams\\.microsoft\\.com/(l/meetup-join|meet)|teams\\.live\\.com/meet|[\\w-]+\\.webex\\.com|whereby\\.com|meet\\.jit\\.si)/[^\\s<>\"]+")
 
 /** One small line that goes with the clock: the date, what is going on, the next alarm, and the next things to be at or to do. */
 @Composable

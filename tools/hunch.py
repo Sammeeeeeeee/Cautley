@@ -1,32 +1,42 @@
-"""Makes app/src/main/res/raw/hunch, which says how likely each app is to be opened next. Hunch.kt runs it.
+"""Makes app/src/main/res/raw/hunch and nudge, which say how likely each app is to be opened next, and each thing to be done in one. Hunch.kt runs them, and goes on teaching them.
 
     pip install torch
-    curl -O https://yecl.org/livelab/traces/apps.tar.gz && tar xf apps.tar.gz
-    python3 tools/hunch.py appusage.sql app/src/main/res/raw/hunch
+    python3 tools/hunch.py data app/src/main/res/raw
 
-It learns from LiveLab, a year of 34 people's phones: https://yecl.org/livelab/traces.html
-With [1 2 3 4] after that it leaves out a quarter of them each time, and says how often the next app is among the likeliest four for those.
+They learn from what people have given away about their own phones. All of it belongs in data:
+    appusage.sql, call.sql and web_hashed.sql from https://yecl.org/livelab/traces.html, a year of 34 people's phones
+    lsapp.tsv.gz from https://github.com/aliannejadi/LSApp
+    total.csv from https://github.com/tsinghua-fib-lab/FingerTip-20K
+    sms.csv and calls.csv from https://doi.org/10.6084/m9.figshare.7267433
+With [1 2 3 4] after that it leaves out a quarter of them each time, and says how often the next one is the likeliest, or among the likeliest four or eight, for those.
 """
+import bisect
+import csv
+import gzip
 import pathlib
 import re
 import sys
-from datetime import datetime
+from collections import defaultdict
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import torch
 from torch import nn
 
-BACK, VIEWS, MINUTE, HOME = 1000, 8, 1 / 1440, "SpringBoard"
+BACK, VIEWS, MINUTE, DAY = 1000, 8, 1 / 1440, 86400
+HOME, PHONE, BROWSER = "SpringBoard", "com.apple.mobilephone", "com.apple.mobilesafari"
 
 
-def person(app, at, until, home):
-    """What Hunch.kt knows of each moment. Times are in days."""
+def person(app, at, until, home, zone=timezone.utc, came=()):
+    """What Hunch.kt knows of each moment. Times are in seconds, and in days from here on. [came] says when someone or something asked for an answer."""
     n = len(app)
     names, which = np.unique(app, return_inverse=True)
-    here = [datetime.fromtimestamp(round(it * 86400), ZoneInfo("America/Chicago")) for it in at]
+    here = [datetime.fromtimestamp(round(it), zone) for it in at]
+    until = np.maximum(np.minimum(until, np.r_[at[1:], np.inf]), at) / DAY
+    at = np.asarray(at) / DAY
     gap = np.maximum(0, at - np.r_[at[0] - 1, until[:-1]])
-    fresh = gap > 3.5 / 86400
+    fresh = gap > 3.5 / DAY
     woke = np.maximum.accumulate(np.where(fresh, np.arange(n), 0))
     after, soonest = np.full(n, np.inf), {}
     for i in reversed(range(n)):
@@ -37,29 +47,97 @@ def person(app, at, until, home):
     floats = dict(home=home, minute=[it.hour * 60 + it.minute + it.second / 60 for it in here], gap=minutes(gap), fresh=fresh,
                   spent=minutes(np.r_[0, np.maximum(0, until - at)[:-1]]), since=minutes(at - at[woke]))
     whole = dict(app=which, weekday=[it.weekday() for it in here], recent=recent)
-    return dict(apps=len(names), at=torch.tensor(at), after=torch.tensor(after), **{k: torch.tensor(np.asarray(v, "f4")) for k, v in floats.items()}, **{k: torch.tensor(np.asarray(v, "i8")) for k, v in whole.items()})
+    back = {name: i for i, name in enumerate(names)}
+    came = sorted((t / DAY, back[name]) for t, name in came if name in back)
+    return dict(apps=len(names), at=torch.tensor(at), after=torch.tensor(after), came=torch.tensor([t for t, _ in came], dtype=torch.float64), whose=torch.tensor([it for _, it in came], dtype=torch.long),
+                **{k: torch.tensor(np.asarray(v, "f4")) for k, v in floats.items()}, **{k: torch.tensor(np.asarray(v, "i8")) for k, v in whole.items()})
 
 
-def people(path):
-    """Everybody twice: with all apps in use, and with only what was opened from the home screen, as when Android does not tell."""
-    rows = {}
-    for line in open(path, errors="replace"):
-        if it := re.search(r"VALUES \((\d+), '([^']*)', '([^']*)', (-?\d+), (-?\d+)\)", line): rows.setdefault(it[2], []).append((int(it[4]), int(it[1]), it[3], max(0, int(it[5]))))
-    told, alone = [], []
-    for _, mine in sorted(rows.items()):
+def deeds(rows, zone=timezone.utc, came=()):
+    """The same for what was done: each takes half a minute, and it counts wherever it was done from."""
+    at = np.array([it[0] for it in rows], float)
+    return person(np.array([it[1] for it in rows]), at, at + 30, np.ones(len(rows), bool), zone, came)
+
+
+def livelab(data):
+    """Everybody twice: with all apps in use, and with only what was opened from the home screen, as when Android does not tell. And then whom they called and which sites they went to."""
+    rows, calls, sites = defaultdict(list), defaultdict(list), defaultdict(list)
+    for line in open(data / "appusage.sql", errors="replace"):
+        if it := re.search(r"VALUES \((\d+), '([^']*)', '([^']*)', (-?\d+), (-?\d+)\)", line): rows[it[2]].append((int(it[4]), int(it[1]), it[3], max(0, int(it[5]))))
+    for line in open(data / "call.sql", errors="replace"):
+        if it := re.search(r"VALUES \('([^']*)', \d+, '([^']*)', (\d+), (-?\d+), (\d+)", line): calls[it[1]].append((int(it[3]), "call:" + it[2], int(it[4]), int(it[5]) & 1))
+    for line in open(data / "web_hashed.sql", errors="replace"):
+        if it := re.search(r"VALUES \('([^']*)', (\d+), \d+, 'https?://([^/']*)", line): sites[it[1]].append((int(it[2]), "site:" + (m[0] if (m := re.search(r"[0-9a-f]{32}", it[3])) else it[3])))
+    told, alone, done, zone = [], [], [], ZoneInfo("America/Chicago")
+    for who, mine in sorted(rows.items()):
         mine.sort()
-        moments, end = [], -1e12
+        dialled, seen = sorted(it for it in calls[who] if it[3]), sorted(sites[who])
+        moments, did, end = [], [], -1e12
         for i, (at, _, app, long) in enumerate(mine):
             home = i > 0 and mine[i - 1][2] == HOME and at - end <= 3
-            if app != HOME: moments.append((app, mine[i - 1][0] if home else at, at + long, home))
+            start = mine[i - 1][0] if home else at
+            if app != HOME: moments.append((app, start, at + long, home))
+            if app == PHONE:
+                next = min((it[0] for it in mine[i + 1:i + 6] if it[2] not in (HOME, app)), default=1e12)
+                k = bisect.bisect_left(dialled, (at - 2,))
+                if k < len(dialled) and dialled[k][0] <= at + 120 and dialled[k][0] < next: did.append((start, dialled[k][1]))
+            if app == BROWSER:
+                k = bisect.bisect_left(seen, (at - 2,))
+                if k < len(seen) and seen[k][0] <= at + min(max(long, 5), 90): did.append((start, seen[k][1]))
             end = max(end, at + long)
         app, at, until, home = (np.array(it) for it in zip(*moments))
-        told.append(person(app, at / 86400, until / 86400, home))
+        told.append(person(app, at, until, home, zone))
         # Then an app seems to be in use until the home screen is back.
-        app, at = app[home], at[home]
-        homes = np.array([at for at, _, it, _ in mine if it == HOME] + [mine[-1][0] + 86400])
-        alone.append(person(app, at / 86400, np.minimum(homes[np.searchsorted(homes, at, side="right")], np.r_[at[1:], np.inf]) / 86400, np.ones(len(app), bool)))
-    return told, alone
+        homes = np.array([at for at, _, it, _ in mine if it == HOME] + [mine[-1][0] + DAY])
+        alone.append(person(app[home], at[home], homes[np.searchsorted(homes, at[home], side="right")], np.ones(home.sum(), bool), zone))
+        if len(did) > 60: done.append(deeds(did, zone, [(at, name) for at, name, long, out in calls[who] if not out and long == 0]))
+    return told, alone, done
+
+
+def lsapp(data):
+    rows, all = defaultdict(list), []
+    for line in gzip.open(data / "lsapp.tsv.gz", "rt", errors="replace"):
+        it = line.rstrip("\n").split("\t")
+        if len(it) == 5 and it[4] in ("Opened", "Closed") and it[2][:1] == "2": rows[it[0]].append((datetime.fromisoformat(it[2] + "+00:00").timestamp(), it[3], it[4] == "Opened"))
+    for _, mine in sorted(rows.items()):
+        mine.sort(key=lambda it: it[0])
+        moments = []
+        for at, app, opened in mine:
+            if opened and not (moments and moments[-1][0] == app and at - moments[-1][2] <= 300): moments.append([app, at, at])
+            elif moments and moments[-1][0] == app: moments[-1][2] = at
+        if len(moments) < 400 or moments[-1][1] - moments[0][1] < 10 * DAY: continue
+        app, at, until = (np.array(it) for it in zip(*moments))
+        all.append(person(app, at, until, np.r_[True, app[1:] != app[:-1]]))
+    return all
+
+
+def fingertip(data):
+    """Which app, and what for."""
+    rows = defaultdict(list)
+    for it in csv.DictReader(open(data / "total.csv", encoding="utf-8-sig", errors="replace")):
+        if re.fullmatch(r"\d{8}_\d{6}", it["time"]) and not re.search(r"launcher|com\.miui\.home|systemui|inputmethod|\.home$", it["app"]):
+            rows[it["user_id"]].append((datetime.strptime(it["time"] + "+0000", "%Y%m%d_%H%M%S%z").timestamp(), it["app"], it["app"] + "|" + it["intentClass"]))
+    rows = [sorted(it) for _, it in sorted(rows.items()) if len(it) >= 60]
+    return [person(np.array([it[1] for it in mine]), at := np.array([it[0] for it in mine]), at + 60, np.ones(len(mine), bool)) for mine in rows], [deeds([(it[0], it[2]) for it in mine]) for mine in rows]
+
+
+def copenhagen(data):
+    """Whom they wrote to and called, and who had written or called and got no answer yet."""
+    out, came, all = defaultdict(list), defaultdict(list), []
+    for it in csv.DictReader(open(data / "sms.csv")):
+        out[it["sender"]].append((int(it["timestamp"]), it["recipient"]))
+        came[it["recipient"]].append((int(it["timestamp"]), it["sender"]))
+    for it in csv.DictReader(open(data / "calls.csv")):
+        out[it["caller"]].append((int(it["timestamp"]), it["callee"]))
+        if int(it["duration"]) < 0: came[it["callee"]].append((int(it["timestamp"]), it["caller"]))
+    for who, mine in sorted(out.items()):
+        chats, last = [], 0
+        for at, whom in sorted(mine):
+            # As long as it goes on, it is one chat.
+            if not (chats and chats[-1][1] == whom and at - last < 300): chats.append((at, whom))
+            last = at
+        if len(chats) >= 12 and len({it[1] for it in chats}) >= 4: all.append(deeds(chats, came=came[who]))
+    return all
 
 
 def bell(x): return torch.exp(-x ** 2 / 2)
@@ -124,6 +202,34 @@ class Hunch(nn.Module):
         return scores.masked_fill(~known, -1e4), known
 
 
+def waiting(who, i, back=60):
+    """How lately each has asked for an answer without getting one: to an hour, and to a day."""
+    asked, done = torch.full((len(i), who["apps"]), 60.), torch.full((len(i), who["apps"]), 60.)
+    now = who["at"][i][:, None]
+    if len(who["came"]):
+        j = torch.searchsorted(who["came"], who["at"][i])[:, None] - torch.arange(1, back + 1)
+        asked.scatter_reduce_(1, who["whose"][j.clamp(min=0)], torch.where(j >= 0, (now - who["came"][j.clamp(min=0)]).float(), 60.), "amin")
+    j = i[:, None] - torch.arange(1, BACK + 1)
+    done.scatter_reduce_(1, who["app"][j.clamp(min=0)], torch.where(j >= 0, (now - who["at"][j.clamp(min=0)]).float(), 60.), "amin")
+    age = torch.where(asked < done, asked, 60.)
+    return torch.stack([torch.exp(-age * 24), torch.exp(-age * 2)], -1)
+
+
+class Nudge(Hunch):
+    """The same for what is done, and it knows who is waiting."""
+    def __init__(self):
+        super().__init__()
+        self.wait = nn.Parameter(torch.tensor([1., 1.]))
+        self.new = nn.Parameter(torch.tensor(-2.))
+
+    def forward(self, who, i, back=BACK):
+        scores, known = super().forward(who, i, back)
+        wait = waiting(who, i)
+        scores = torch.where(known, scores, self.new) + wait @ self.wait
+        known = known | (wait[..., 1] > .001)
+        return scores.masked_fill(~known, -1e4), known
+
+
 def some(who, many, days, least):
     """Moments at which something was opened from the home screen."""
     all = torch.where((who["home"] > 0) & (who["at"] > who["at"][0] + days))[0]
@@ -131,49 +237,65 @@ def some(who, many, days, least):
     return all[torch.randperm(len(all))[:many]]
 
 
-def taught(told, alone, rounds=3, many=5000):
-    hunch = Hunch()
-    lessons = lambda: [(who, part) for all, n in ((told, .7), (alone, .3)) for who in all for part in some(who, int(many * n), 1, 10).split(64)]
-    learn = torch.optim.AdamW(hunch.parameters(), 3e-3, weight_decay=1e-3)
-    pace = torch.optim.lr_scheduler.OneCycleLR(learn, 3e-3, total_steps=len(lessons()) * rounds + 20, pct_start=.15)
-    for _ in range(rounds):
-        all = lessons()
-        for k in torch.randperm(len(all)):
-            who, i = all[k]
-            # Now and then there is little to go by, as on a new phone.
-            scores, known = hunch(who, i, BACK if torch.rand(1) > .2 else int(torch.randint(40, BACK, (1,))))
-            right = who["app"][i]
-            fair = known[torch.arange(len(i)), right]
-            learn.zero_grad()
-            nn.functional.cross_entropy(scores[fair], right[fair]).backward()
-            nn.utils.clip_grad_norm_(hunch.parameters(), 1)
-            learn.step()
-            pace.step()
-    return hunch
+def taught(net, groups, steps, many=48):
+    """Each of the [groups] has a share in the lessons, and in it everybody has the same."""
+    groups = [(share, [(who, i) for who in all if len(i := some(who, 10 ** 6, 1, 8)) >= 8]) for share, all in groups]
+    shares = torch.tensor([share for share, _ in groups])
+    learn = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=1e-3)
+    pace = torch.optim.lr_scheduler.OneCycleLR(learn, 3e-3, total_steps=steps + 1, pct_start=.15)
+    for _ in range(steps):
+        all = groups[torch.multinomial(shares, 1)][1]
+        who, i = all[torch.randint(len(all), (1,))]
+        i = i[torch.randint(len(i), (many,))]
+        # Now and then there is little to go by, as on a new phone.
+        scores, known = net(who, i, BACK if torch.rand(1) > .2 else int(torch.randint(40, BACK, (1,))))
+        right = who["app"][i]
+        fair = known[torch.arange(len(i)), right]
+        if fair.sum() < 4: continue
+        learn.zero_grad()
+        nn.functional.cross_entropy(scores[fair], right[fair]).backward()
+        nn.utils.clip_grad_norm_(net.parameters(), 1)
+        learn.step()
+        pace.step()
+    return net
 
 
 @torch.no_grad()
-def among(hunch, who, many=1500):
-    i = some(who, many, 7, 50)
-    return torch.cat([(hunch(who, part)[0].topk(4, 1)[1] == who["app"][part][:, None]).any(1) for part in i.split(256)]).float().mean().item()
+def among(net, who, days, least, many=500):
+    """How often the next one is the likeliest, and among the likeliest four and eight."""
+    i = some(who, many, days, least)
+    if len(i) < 5: return None
+    places = []
+    for part in i.split(128):
+        scores, known = net(who, part)
+        right = who["app"][part][:, None]
+        places.append(torch.where(known.gather(1, right), (scores > scores.gather(1, right)).sum(1, keepdim=True), 99))
+    return [(torch.cat(places) < k).float().mean().item() * 100 for k in (1, 4, 8)]
 
 
-def written(hunch):
+def written(net):
     """All of it, in the order Hunch.kt reads it. What goes into a step comes first there, what comes out second."""
     out = []
-    for it in [hunch.like[0], hunch.like[2], hunch.little, hunch.plain, *hunch.mind[::2]]:
-        if it is hunch.little: out.append(torch.exp(it))
+    for it in [net.like[0], net.like[2], net.little, net.plain, *net.mind[::2]]:
+        if it is net.little: out.append(it)
         else: out += [it.weight.T, torch.zeros(it.out_features) if it.bias is None else it.bias]
+    if isinstance(net, Nudge): out += [net.wait, net.new]
     return b"".join(it.detach().numpy().astype(">f4").tobytes() for it in out)
 
 
 if __name__ == "__main__":
-    told, alone = people(sys.argv[1])
-    for part in sys.argv[3:]:
-        rest = lambda all: [who for i, who in enumerate(all) if i % 4 != int(part) - 1]
-        torch.manual_seed(0)
-        hunch = taught(rest(told), rest(alone))
-        print(part, *(f"{np.mean([among(hunch, who) for who in all[int(part) - 1::4]]):.4f}" for all in (told, alone)))
-    if len(sys.argv) == 3:
-        torch.manual_seed(0)
-        pathlib.Path(sys.argv[2]).write_bytes(written(taught(told, alone)))
+    torch.set_num_threads(1)
+    data = pathlib.Path(sys.argv[1])
+    told, alone, done = livelab(data)
+    opened, meant = fingertip(data)
+    chats, others = copenhagen(data), lsapp(data)
+    nets = {
+        "hunch": (Hunch, 5000, {"LiveLab": (.35, told, 7, 50), "alone": (.15, alone, 7, 50), "LSApp": (.35, others, 3, 50), "FingerTip": (.15, opened, 3, 50)}),
+        "nudge": (Nudge, 2500, {"LiveLab": (.45, done, 7, 50), "FingerTip": (.25, meant, 3, 30), "Copenhagen": (.3, chats, 4, 8)}),
+    }
+    for part in [int(it) - 1 for it in sys.argv[3:]] or [None]:
+        for name, (kind, steps, groups) in nets.items():
+            torch.manual_seed(0)
+            net = taught(kind(), [(share, [who for k, who in enumerate(all) if k % 4 != part]) for share, all, _, _ in groups.values()], steps)
+            if part is None: (pathlib.Path(sys.argv[2]) / name).write_bytes(written(net))
+            else: print(part + 1, name, *(f"{group} {np.mean([it for who in all[part::4] if (it := among(net, who, days, least))], 0).round(1).tolist()}" for group, (_, all, days, least) in groups.items()), flush=True)

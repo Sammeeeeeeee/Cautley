@@ -18,13 +18,14 @@ import kotlinx.coroutines.delay
 
 /**
  * Android tells only a service like this what is playing, and which notifications there are. It keeps how many each app has,
- * and of a Live Update, if those are wanted, what the home screen shows of it. Nothing is written down.
+ * and of a Live Update, if those are wanted, what the home screen shows of it. Of who has written or called, if that is wanted, only that and when is written down.
  */
 class Notices : NotificationListenerService() {
     private class Note(val owner: String, val group: String, val heads: Boolean, val number: Int)
     private val found = HashMap<String, Note>()
     /** In the order they came. */
     private val going = LinkedHashMap<String, Live>()
+    private val asking = LinkedHashMap<String, Call>()
     /** With the phone's own badges off, only what an app says about each kind of notification counts. */
     private var badges = true
 
@@ -45,9 +46,10 @@ class Notices : NotificationListenerService() {
         tell()
     }
 
-    override fun onNotificationRemoved(it: StatusBarNotification) {
+    override fun onNotificationRemoved(it: StatusBarNotification, ranks: RankingMap?, why: Int) {
         found -= it.key
         going -= it.key
+        asking.remove(it.key)?.let { if (why == REASON_CLICK) cautley.errands.did(it.id) }
         tell()
     }
 
@@ -60,6 +62,7 @@ class Notices : NotificationListenerService() {
     private fun clear() {
         found.clear()
         going.clear()
+        asking.clear()
     }
 
     private fun note(it: StatusBarNotification) {
@@ -67,6 +70,9 @@ class Notices : NotificationListenerService() {
         if (live == null) going -= it.key else going[it.key] = live
         val rank = Ranking()
         val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)
+        val call = if (cautley.choices.errands) Call.of(it, rank.takeIf { known }) else null
+        if (call == null || call.answered) asking -= it.key else asking[it.key] = call
+        if (call != null) cautley.errands.run { if (call.answered) did(call.id, call.at) else came(call.id, call.at) }
         val counts = it.isClearable && (!known || if (badges) rank.canShowBadge() else rank.channel?.canShowBadge() != false)
         if (!counts) return Unit.also { _ -> found -= it.key }
         val heads = it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
@@ -78,6 +84,7 @@ class Notices : NotificationListenerService() {
         val groups = found.values.filter { !it.heads }.map(Note::group).toSet()
         waiting = found.values.filter { !it.heads || it.group !in groups }.groupBy(Note::owner, Note::number).mapValues { it.value.sum() }
         lives = going.values.toList()
+        calls = asking.values.toList()
     }
 
     companion object {
@@ -87,12 +94,18 @@ class Notices : NotificationListenerService() {
         /** What is going on right now, whichever app says so. */
         var lives by mutableStateOf(emptyList<Live>())
             private set
+        /** Who is waiting for an answer. */
+        var calls by mutableStateOf(emptyList<Call>())
+            private set
         private var running: Notices? = null
         val bound get() = running != null
         private var shaken = false
 
         /** Looks at all of them again, after what is wanted has changed. */
         fun again() = running?.read() ?: Unit
+
+        /** Opens what the notification of this [call] does, which is then dealt with. */
+        fun open(call: Call) = call.open?.open() == true && true.also { runCatching { running?.cancelNotification(call.key) } }
 
         fun owner(app: String, user: UserHandle) = app + user.hashCode()
 

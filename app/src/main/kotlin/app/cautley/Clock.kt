@@ -59,7 +59,7 @@ import kotlin.math.roundToInt
 
 /** What the clock stands on with the dock this much higher, and as far up as it may go. */
 private fun Stage.foot(risen: Float) = dockY - 8 * dp - risen * stands()
-private val Stage.foot get() = foot(rise * (1 - smooth(0f, .4f, motion.open)))
+private val Stage.foot get() = foot((rise + hint) * (1 - smooth(0f, .4f, motion.open)))
 private val Stage.ceiling get() = statusBar + 8 * dp + asking
 /** How high that is at rest. */
 val Stage.standing get() = dockY - 8 * dp - ceiling
@@ -74,7 +74,7 @@ private fun Stage.shrunk(foot: Float, rest: Rest): Float {
 
 /** Where the middle of its foot will be, and how much smaller it is there, once nothing moves any more. */
 fun Stage.settled(): Pair<Offset, Float> {
-    val foot = foot(if (motion.cardOpen && !motion.lookOpen) upper() else 0f)
+    val foot = foot((if (motion.cardOpen && !motion.lookOpen) upper() else 0f) + hinted().coerceIn(0f, 1f) * room)
     return Offset(size.width / 2, foot) to shrunk(foot, form.rest)
 }
 
