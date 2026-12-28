@@ -49,7 +49,7 @@ def hold(x, y, wait=2.5): sh(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} 9
 def swipe(a, b, c, d, ms=250, wait=2):
     w, h = size(); sh(f"input swipe {int(w*a)} {int(h*b)} {int(w*c)} {int(h*d)} {ms}"); nap(wait)
 def key(k, wait=2): sh(f"input keyevent {k}"); nap(wait)
-def go(wait=4): sh(f"am start -W -a android.intent.action.MAIN -c android.intent.category.HOME"); nap(wait)
+def go(wait=4): sh("input keyevent 3"); nap(wait)
 def alive(): return sh("pidof app.cautley").strip()
 def crash():
     c = sh("logcat -b crash -d")
@@ -65,16 +65,17 @@ def change(**k):
 sh("settings put global hide_error_dialogs 1")
 sh("settings put system screen_off_timeout 1800000; svc power stayon true; locksettings set-disabled true")
 
+def front(): return re.search(r"topResumedActivity.*? (\S+)/", sh("dumpsys activity activities") + " none/").group(1)
 def ready():
     adb("install", "-g", apk, t=300)
     adb("root"); nap(3); adb("wait-for-device")
     sh(f"cmd package set-home-activity {HOME}")
     sh("cmd appops set app.cautley GET_USAGE_STATS allow; cmd notification allow_listener app.cautley/app.cautley.Notices")
-    sh(f"am start -W -n {HOME}"); nap(6)
-    p = "/data/data/app.cautley/shared_prefs/home.xml"
-    sh("am force-stop app.cautley"); nap(1)
-    sh(f"""u=$(stat -c %u:%g /data/data/app.cautley); mkdir -p $(dirname {p}); echo "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><boolean name='others' value='true'/><boolean name='guided' value='true'/><boolean name='asked' value='true'/></map>" > {p}; chown -R $u $(dirname {p}); restorecon -RF $(dirname {p})""")
-    go(8); change(wallpaper="Dunes"); nap(4); shot("ready")
+    sh(f"am start -W -n {HOME}"); nap(8); shot("first")
+    tap("Start guide", 4); w, h = size(); sh(f"input tap {int(w*.17)} {int(h*.085)}"); nap(3)
+    go(5); shot("ready")
+    if not at("Widgets"): say("NOT READY"); sys.exit(1)
+    settings_on = "/data/data/app.cautley/shared_prefs/home.xml"; say(sh(f"cat {settings_on}")[:1500])
 
 # ---- Coming home from an app that was opened from the list.
 def race():
@@ -85,32 +86,25 @@ def race():
         i = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", bin=True))).convert("RGB"); w, h = i.size
         return i.crop((0, int(h * .9), w, h))
     def off(a, b): return sum(1 for p in ImageChops.difference(a, b).convert("L").resize((200, 40)).getdata() if p > 30)
-    good = dock()
-    say("still", off(good, dock()))
-    def opened():
-        swipe(.5, .7, .5, .25); ok = tap("Settings", 3) or tap("Calendar", 3) or tap("Chrome", 3)
-        return ok
+    go(3); say("still", off(dock(), dock()))
     def way(name, times, back):
-        lost = 0
+        lost = tried = 0
         for i in range(times):
-            if not opened(): shot(f"{name} no app"); go(); continue
-            back(); d = off(good, dock()); lost += d > 200
-            say(name, i, "off by", d)
-            if d > 200: shot(f"{name} {i}")
-            go(3); go(3)
-            if off(good, dock()) > 200: key(4); go(3)
-        say("==", name, "broken", lost, "of", times)
+            go(3); good = dock(); w, h = size()
+            swipe(.5, .7, .5, .25, wait=3); sh(f"input tap {int(w*.2)} {int(h*.117)}"); nap(4)
+            if front() == "app.cautley": shot(f"{name} {i} no app opened"); go(3); go(3); continue
+            tried += 1; back(); d = off(good, dock()); say(name, i, "off by", d); shot(f"{name} {i} off by {d}"); lost += d > 200
+            if d > 200: nap(20); say("  20 s later", off(good, dock())); swipe(.5, .01, .5, .6, 300); key(4, 3); say("  after the notifications", off(good, dock())); shot(f"{name} {i} after notifications")
+        say("==", name, "different", lost, "of", tried, "tries of", times)
     way("home key", 8, lambda: key(3, 4))
     def gesture():
         w, h = size(); sh(f"input swipe {w//2} {h-5} {w//2} {int(h*.45)} 180"); nap(4)
     way("home swipe", 10, gesture)
-    way("back at once", 4, lambda: key(4, 4))
+    way("back at once", 3, lambda: key(4, 4))
     def late(): nap(125); key(4, 4)
     way("back after two minutes", 4, late)
-    def asleep(): key(223, 1); nap(125); key(224, 1); key(82, 2); key(3, 4)
-    way("home after sleep", 2, asleep)
-    def slept(): key(223, 1); nap(125); key(224, 1); key(82, 2); key(4, 4)
-    way("back after sleep", 2, slept)
+    def later(): nap(125); key(3, 4)
+    way("home after two minutes", 2, later)
 
 # ---- What a new person goes through, with Android's own pages.
 def flows():
@@ -181,10 +175,11 @@ def flows():
 # ---- Phones and settings nobody here has.
 def odd():
     ready()
+    def bare(): go(3); (go(3) if at("Search apps", 1) else None)
     def walk(tag, short=False):
-        w, h = size(); say(tag, w, h, alive()); go(3); go(3) if at("Search apps", 1) else None; shot(tag + " home")
-        swipe(.5, .7, .5, .25, wait=3); shot(tag + " list"); go(3)
-        hold(w * .5, h * .14); shot(tag + " settings")
+        w, h = size(); say(tag, w, h, alive()); bare(); shot(tag + " home")
+        swipe(.5, .7, .5, .25, wait=3); shot(tag + " list"); sh("input text ca"); nap(2); shot(tag + " typed"); bare()
+        hold(w * .5, h * .12); hold(w * .06, h * .3) if not at("Permissions", 2) else None; shot(tag + " settings")
         if not short: swipe(.5, .8, .5, .2, 400); shot(tag + " settings below")
         go(3); swipe(.985, .3, .985, .5, 600, 3); shot(tag + " letters"); go(3)
         p = at("Widgets", 2)

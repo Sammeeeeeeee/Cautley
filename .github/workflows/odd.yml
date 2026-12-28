@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [flows]
+        what: [race, odd]
     env:
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
