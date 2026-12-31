@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits }
+enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits, Debugging }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -188,6 +188,7 @@ fun Settings(
                     Room.Source -> SourceRoom(palette, ::back) { licence = it; path += Room.Licence }
                     Room.Licence -> licence?.let { LicenceRoom(it, palette, ::back) }
                     Room.Credits -> CreditRoom(palette, ::back)
+                    Room.Debugging -> DebuggingRoom(apps, palette, ::back, tell)
                 }
             }
         }

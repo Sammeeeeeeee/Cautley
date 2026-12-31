@@ -99,7 +99,7 @@ fun Shelf(errands: () -> List<Errand>, typed: Boolean, stage: Stage, palette: Pa
 
 private const val BETWEEN = 8
 
-/** What is all but certain, above the dock, as far as there is room. */
+/** What is likeliest, above the dock, as far as there is room. */
 @Composable
 fun Hints(errands: () -> List<Errand>, stage: Stage, palette: Palette, start: (Errand, Rect) -> Unit) {
     val now = errands()

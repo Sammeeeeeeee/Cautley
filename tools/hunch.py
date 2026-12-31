@@ -8,7 +8,7 @@ They learn from what people have given away about their own phones. All of it be
     lsapp.tsv.gz from https://github.com/aliannejadi/LSApp
     total.csv from https://github.com/tsinghua-fib-lab/FingerTip-20K
     sms.csv and calls.csv from https://doi.org/10.6084/m9.figshare.7267433
-With [1 2 3 4] after that it leaves out a quarter of them each time, and says how often the next one is the likeliest, or among the likeliest four or eight, for those.
+With [1 2 3 4] after that it leaves out a quarter of them each time, and says for those how often the next one is the likeliest, or among the likeliest four or eight, and the same for what they use most.
 """
 import bisect
 import csv
@@ -95,6 +95,7 @@ def livelab(data):
 
 
 def lsapp(data):
+    """It knows no home screen, so nobody can tell when somebody came back to the app they had just left. Elsewhere that is one in five, and here it may not seem to be none."""
     rows, all = defaultdict(list), []
     for line in gzip.open(data / "lsapp.tsv.gz", "rt", errors="replace"):
         it = line.rstrip("\n").split("\t")
@@ -107,7 +108,7 @@ def lsapp(data):
             elif moments and moments[-1][0] == app: moments[-1][2] = at
         if len(moments) < 400 or moments[-1][1] - moments[0][1] < 10 * DAY: continue
         app, at, until = (np.array(it) for it in zip(*moments))
-        all.append(person(app, at, until, np.r_[True, app[1:] != app[:-1]]))
+        all.append(person(app, at, until, np.r_[True, app[1:] != app[:-1]]) | dict(blind=True))
     return all
 
 
@@ -230,6 +231,22 @@ class Nudge(Hunch):
         return scores.masked_fill(~known, -1e4), known
 
 
+def asked(net, who, i, back=BACK):
+    """What the [net] makes of all that could be known."""
+    scores, known = net(who, i, back)
+    if "blind" not in who: return scores, known
+    known = known & (who["recent"][i][:, :1] != torch.arange(who["apps"]))
+    return scores.masked_fill(~known, -1e4), known
+
+
+def most(who, i, back=BACK):
+    """What was opened from the home screen most of all, a fortnight ago half as much as now."""
+    j = i[:, None] - torch.arange(1, back + 1)
+    then = lambda it: who[it][j.clamp(min=0)]
+    often = torch.zeros(len(i), who["apps"]).scatter_add_(1, then("app"), ((j >= 0) * then("home") * torch.exp2((then("at") - who["at"][i][:, None]).float() / 14)))
+    return often, often > 0
+
+
 def some(who, many, days, least):
     """Moments at which something was opened from the home screen."""
     all = torch.where((who["home"] > 0) & (who["at"] > who["at"][0] + days))[0]
@@ -248,7 +265,7 @@ def taught(net, groups, steps, many=48):
         who, i = all[torch.randint(len(all), (1,))]
         i = i[torch.randint(len(i), (many,))]
         # Now and then there is little to go by, as on a new phone.
-        scores, known = net(who, i, BACK if torch.rand(1) > .2 else int(torch.randint(40, BACK, (1,))))
+        scores, known = asked(net, who, i, BACK if torch.rand(1) > .2 else int(torch.randint(40, BACK, (1,))))
         right = who["app"][i]
         fair = known[torch.arange(len(i)), right]
         if fair.sum() < 4: continue
@@ -267,7 +284,7 @@ def among(net, who, days, least, many=500):
     if len(i) < 5: return None
     places = []
     for part in i.split(128):
-        scores, known = net(who, part)
+        scores, known = asked(net, who, part)
         right = who["app"][part][:, None]
         places.append(torch.where(known.gather(1, right), (scores > scores.gather(1, right)).sum(1, keepdim=True), 99))
     return [(torch.cat(places) < k).float().mean().item() * 100 for k in (1, 4, 8)]
@@ -298,4 +315,6 @@ if __name__ == "__main__":
             torch.manual_seed(0)
             net = taught(kind(), [(share, [who for k, who in enumerate(all) if k % 4 != part]) for share, all, _, _ in groups.values()], steps)
             if part is None: (pathlib.Path(sys.argv[2]) / name).write_bytes(written(net))
-            else: print(part + 1, name, *(f"{group} {np.mean([it for who in all[part::4] if (it := among(net, who, days, least))], 0).round(1).tolist()}" for group, (_, all, days, least) in groups.items()), flush=True)
+            else:
+                for what, it in (name, net), ("most used", most):
+                    print(part + 1, what, *(f"{group} {np.mean([found for who in all[part::4] if (found := among(it, who, days, least))], 0).round(1).tolist()}" for group, (_, all, days, least) in groups.items()), flush=True)

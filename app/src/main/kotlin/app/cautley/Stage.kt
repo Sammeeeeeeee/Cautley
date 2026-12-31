@@ -172,7 +172,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
     val shelfY get() = lerp(bar.center.y, bar.top - 10 * dp - chip / 2, shelf / tier)
 
-    /** What is all but certain stands above the dock, as long as nothing else is open, and the clock makes room for it. */
+    /** What is likeliest stands above the dock, as long as nothing else is open, and the clock makes room for it. */
     var hints by mutableStateOf(false)
     var hinted by mutableStateOf({ 0f })
     /** The middle of each from where the dock begins, and half its width. */

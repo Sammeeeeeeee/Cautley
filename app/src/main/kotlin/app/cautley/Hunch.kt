@@ -168,7 +168,7 @@ class Hunch(private val all: FloatArray) {
                 x[26] = longer
                 val bent = likeness[0].run(x).bent()
                 val like = likeness[1].run(bent)
-                for (v in like.indices) like[v] = exp(like[v].coerceIn(-12f, 12f)).also {
+                for (v in like.indices) like[v] = exp(like[v]).coerceIn(LEAST, MOST).also {
                     mine.like[v] += it
                     whole[v] += it
                 }
@@ -238,7 +238,8 @@ class Hunch(private val all: FloatArray) {
                 }
             }
             seen.forEachIndexed { j, (i, x, bent) ->
-                val it = FloatArray(VIEWS) { v -> (mine[i][v] + others[v]) * likes[j][v] }
+                // Past the bounds, a little more or less changes nothing.
+                val it = FloatArray(VIEWS) { v -> likes[j][v].let { like -> if (like > LEAST && like < MOST) (mine[i][v] + others[v]) * like else 0f } }
                 likeness[0].back(x, likeness[1].back(bent, it, slope).also { it.bent(bent) }, slope)
             }
         }
@@ -288,6 +289,9 @@ class Hunch(private val all: FloatArray) {
         const val VIEWS = 8
         /** How many numbers there are about an app itself. */
         const val ABOUT = 9
+        /** The least and the most that one moment can count. */
+        val LEAST = exp(-12f)
+        val MOST = exp(12f)
         /** How many apps back it looks. */
         const val LONG = 1000
         const val RARE = .02f

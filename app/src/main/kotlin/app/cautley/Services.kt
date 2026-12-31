@@ -82,10 +82,11 @@ class Notices : NotificationListenerService() {
         if (live == null) going -= it.key else going[it.key] = live
         val rank = Ranking()
         val known = runCatching { currentRanking.getRanking(it.key, rank) }.getOrDefault(false)
-        val call = if (cautley.choices.errands) Call.of(it, rank.takeIf { known }) else null
-        if (call == null || call.answered) asking -= it.key else asking[it.key] = call
         val code = if (cautley.choices.errands) Code.of(it) else null
         if (code == null) codes -= it.key else codes[it.key] = code
+        // Whoever sends a code waits for no answer.
+        val call = if (cautley.choices.errands && code == null) Call.of(it, rank.takeIf { known }) else null
+        if (call == null || call.answered) asking -= it.key else asking[it.key] = call
         if (call != null) cautley.errands.run { if (call.answered) did(call.id, call.at) else came(call.id, call.at) }
         val counts = it.isClearable && (!known || if (badges) rank.canShowBadge() else rank.channel?.canShowBadge() != false)
         if (!counts) return Unit.also { _ -> found -= it.key }

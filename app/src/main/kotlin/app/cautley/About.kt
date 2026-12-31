@@ -1,7 +1,10 @@
 package app.cautley
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import androidx.annotation.FontRes
 import androidx.annotation.RawRes
 import androidx.compose.animation.core.Animatable
@@ -25,9 +28,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -54,10 +59,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.contentValuesOf
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 private const val HOME = "https://github.com/Sammeeeeeeee/Cautley"
@@ -77,12 +85,44 @@ fun AboutRoom(palette: Palette, back: () -> Unit, enter: (Room) -> Unit) = Hall(
         }
         Line("What’s new", palette) { visit("releases/tag/v$version") }
         Line("Report a problem", palette) {
-            visit("issues/new?body=" + android.net.Uri.encode("\n\nCautley $version, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"))
+            visit("issues/new?body=" + Uri.encode("\n\n${phone(version)}"))
         }
         Line("Source code", palette) { visit("") }
         Line("Licences", palette) { enter(Room.Source) }
         Line("Wallpaper credits", palette) { enter(Room.Credits) }
+        Line("Debugging", palette) { enter(Room.Debugging) }
     }
+}
+
+private fun phone(version: String) = "Cautley $version, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"
+
+/** What helps to find out why something goes wrong. */
+@Composable
+fun DebuggingRoom(apps: Apps, palette: Palette, back: () -> Unit, tell: (Note) -> Unit) = Hall("Debugging", palette, back) {
+    val context = LocalContext.current
+    val version = version()
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(ending())) {
+        Line("Export usage data", palette) {
+            if (!busy) scope.launch {
+                busy = true
+                val file = context.download("Cautley ${LocalDate.now()}.txt", "${phone(version)}\n${apps.report()}")
+                busy = false
+                tell(Note(if (file == null) "The file can’t be saved" else "Saved in Downloads"))
+                if (file != null) context.go(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+            }
+        }
+    }
+}
+
+/** Puts a file with this [text] into Downloads, where it can be found by hand as well. */
+private suspend fun Context.download(name: String, text: String): Uri? = withContext(NonCancellable + Dispatchers.IO) {
+    runCatching {
+        val file = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValuesOf(MediaStore.Downloads.DISPLAY_NAME to name, MediaStore.Downloads.MIME_TYPE to "text/plain"))!!
+        runCatching { contentResolver.openOutputStream(file)!!.use { it.write(text.toByteArray()) } }.onFailure { contentResolver.delete(file, null, null) }.getOrThrow()
+        file
+    }.getOrNull()
 }
 
 /** The app's own sign, which writes itself. A tap sends it round. */
