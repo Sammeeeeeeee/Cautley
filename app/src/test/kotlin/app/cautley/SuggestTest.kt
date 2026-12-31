@@ -74,13 +74,12 @@ class SuggestTest : Rig() {
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         SystemClock.setCurrentTimeMillis(at)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        repeat(3) { settle(); Thread.sleep(50) }
-        settle()
+        rest()
     }
 
     private fun tapped(name: String) {
         rule.runOnUiThread { apps.all.first { it.name == name }.let { apps.open(it, android.graphics.Rect(), null) } }
-        repeat(3) { settle(); Thread.sleep(50) }
+        rest()
     }
 
     @Test
@@ -229,7 +228,7 @@ class SuggestTest : Rig() {
         begin()
         suggest(true)
         done { apps.hide(apps.all.first { it.name == "Maps" }, true) }
-        repeat(3) { settle(); Thread.sleep(50) }
+        rest()
         assertFalse("Maps" in dock())
         assertEquals(0, written("maps"))
         tapped("Phone")

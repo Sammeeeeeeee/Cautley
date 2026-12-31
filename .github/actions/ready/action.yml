@@ -1,0 +1,21 @@
+name: Ready
+description: Java, and all that was downloaded before
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+
+    # Whatever has changed since, most of the last one still serves.
+    - uses: actions/cache@v5
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+          ~/.m2/repository
+        key: gradle-${{ github.workflow }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: |
+          gradle-${{ github.workflow }}-
+          gradle-

@@ -85,8 +85,6 @@ class ErrandsTest : Rig() {
         Process.myUserHandle(), minOf(at, Visit().now),
     )
 
-    private fun rest() = repeat(4) { settle(); Thread.sleep(50) }
-
     private fun begin(vararg first: StatusBarNotification) {
         for (it in first) shadowOf(ears).addActiveNotification(it)
         start()

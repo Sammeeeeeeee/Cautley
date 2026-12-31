@@ -159,7 +159,7 @@ class LineTest : Rig() {
         ears.onListenerConnected()
         comes("Your driver")
         // Its sign comes from the app, which takes a moment.
-        repeat(20) { Thread.sleep(20); settle() }
+        rest()
         shot("live")
         assertEquals(listOf("Your driver is near"), Notices.lives.map(Live::title))
         rule.onNode(hasText("4 min  Your driver is near")).performClick()

@@ -35,7 +35,7 @@ class StandingTest : Rig() {
             if (on) it.first.onPackagesSuspended(names, user) else it.first.onPackagesUnsuspended(names, user)
         }
         until { says() == if (on) "Paused" else null }
-        rest()
+        pass()
     }
 
     private fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
@@ -45,7 +45,7 @@ class StandingTest : Rig() {
     }
 
     /** Long enough for a ring to come, fill and go. */
-    private fun rest() {
+    private fun pass() {
         rule.mainClock.advanceTimeBy(1500)
         settle()
     }
@@ -55,7 +55,7 @@ class StandingTest : Rig() {
     private fun reach(id: Int, much: Float) {
         shadowOf(stores).setSessionProgress(id, much)
         until { Apps.coming.values.singleOrNull() == much }
-        rest()
+        pass()
     }
 
     private fun work(id: Int, on: Boolean) {
@@ -114,7 +114,7 @@ class StandingTest : Rig() {
         // As on a phone, it is still on Android's list when Android says that it is done.
         shadowOf(stores).run { stores.openSession(id); setSessionFails(id) }
         until { Apps.coming.isEmpty() }
-        rest()
+        pass()
         assertNotNull(stores.getSessionInfo(id))
         assertNull(says())
         assertEquals(0, differ(whole, dock()))
@@ -129,10 +129,10 @@ class StandingTest : Rig() {
         work(id, false)
         assertEquals(before, ring())
         work(id, true)
-        rest()
+        pass()
         assertEquals(before, ring())
         work(id, false)
-        rest()
+        pass()
         assertEquals(0, ring())
     }
 

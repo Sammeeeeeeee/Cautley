@@ -138,7 +138,7 @@ class ThriftTest : Rig() {
         fun pick(wall: Wall) {
             photo.outputStream().use { wall.paint(app, false, 360, 780).compress(Bitmap.CompressFormat.JPEG, 90, it) }
             done { pictures.choose(Uri.fromFile(photo), false, 360, 780) }
-            repeat(5) { settle(); Thread.sleep(100) }
+            rest()
             assertNull(pictures.day!!.near)
         }
         fun found() = rule.waitUntil(120_000) { settle(); pictures.day?.near != null }
@@ -157,7 +157,6 @@ class ThriftTest : Rig() {
 
     private fun leave() = rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
     private fun back() = rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-    private fun rest() = repeat(5) { settle(); Thread.sleep(50) }
 
     @Test
     fun `the calendar is only asked when it has changed, and now and then`() {

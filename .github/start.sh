@@ -1,6 +1,7 @@
 #!/bin/bash
-# Puts the last release on a phone, updates it to the new one, and sees whether that stays open: with the clock in front, with it behind the wallpaper, as the home app, with a wallpaper that is only tried, with what Android has to allow, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with a dock that suggests, with what goes on in other apps, with a photo from a gallery, and with a work profile.
-# usage: start.sh <last.apk> <new.apk> <tester.apk>
+# Puts the last release on a phone, updates it to the new one, and sees whether that stays open, also as the home app, with what Android has to allow, and with a dock that suggests.
+# With the tester it goes on: with the clock behind the wallpaper, while it saves its battery, behind a photo nobody has seen before, in the weather, by day and by night, tilted, with the smart search, with what goes on in other apps, with a photo from a gallery, with a work profile, and with a wallpaper that is only tried.
+# usage: start.sh <last.apk> <new.apk> [<tester.apk>]
 set -u
 home=app.cautley/.MainActivity
 prefs=/data/data/app.cautley/shared_prefs/home.xml
@@ -79,15 +80,62 @@ adb exec-out screencap -p > last.png
 
 adb install -r -g "$2" || exit 1
 keep behind=false; stays front
+adb shell cmd package set-home-activity $home; stays home
+# What Android does not allow yet is asked once.
+keep asked=; stays setup
+press "Done"
+
+# It learns from what Android has seen, and says so in the dock.
+adb shell appops set app.cautley GET_USAGE_STATS allow
+adb shell cmd package set-home-activity $home; open; sleep 5
+for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.deskclock com.google.android.contacts com.android.chrome; do
+  adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 1.5; adb shell input keyevent HOME; sleep 1
+done; done
+# The home app starts again at once when it is closed, and would write back what it knows.
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+keep suggests=true errands=true smart=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
+# What it learns at night goes on without falling over.
+adb shell cmd jobscheduler run -f app.cautley 1; sleep 15; adb logcat -d -b crash | grep -q 'app.cautley' && { echo "== night: FELL OVER"; bad=1; }
+adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
+echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
+[ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
+adb shell cut -f3,5 "$files/habits" | sort | uniq -c
+[ -n "${3-}" ] || exit $bad
+
+# The list has what is likely to be done next.
+adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png
+# The search works out sums, and knows who there is. Whether the web answers is not up to it.
+adb shell pm grant app.cautley android.permission.READ_CONTACTS
+adb shell content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:
+who=$(adb shell content query --uri content://com.android.contacts/raw_contacts --projection _id | tail -1 | grep -o '[0-9]*' | tail -1)
+adb shell content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$who --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Zelda
+finds() {
+  press "Search apps" once; adb shell "input keycombination 113 29; input keyevent DEL; input text '$1'"; sleep 8; adb exec-out screencap -p > "search-$2.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "text=\"$3\"" && echo "== search: finds $2" || { echo "== search: NO $2"; return 1; }
+}
+finds "12*7" sum 84 || bad=1
+finds zel contact Zelda || bad=1
+finds "why%sis%sthe%ssky" web "why is the sky blue"
+adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 3
+# A code stands above the dock. From Android 15 only the home app may read one, so with another home app it should not.
+adb install -g "$3" > /dev/null
+code() {
+  adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; sleep 3
+  adb shell am start -W -n app.cautley.tester/.Main --es send Code > /dev/null; sleep 4; open; sleep 12; adb exec-out screencap -p > "code-$1.png"
+  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Copy 482913"; local got=$?
+  adb shell am force-stop app.cautley.tester; return $got
+}
+code home || { echo "== code: NOT SHOWN"; bad=1; }
+adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
+# Whoever listens is started again at once as well.
+adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; keep suggests= errands= smart=
+
 keep behind=true; stays behind
 # Only a real phone can draw the first three.
 adb shell cmd uimode night yes
 for wall in Sun Dunes Bands Sierra; do adb shell am broadcast -p app.cautley -a app.cautley.CHANGE --es wallpaper $wall; sleep 6; stays $wall; done
 adb shell cmd uimode night no
-adb shell cmd package set-home-activity $home; stays home
-# What Android does not allow yet is asked once.
-keep asked=; stays setup
-press "Done"
 
 # Saving its battery it draws in another way. Android only does so off the charger.
 adb shell dumpsys battery unplug; adb shell cmd power set-mode 1; sleep 2
@@ -147,48 +195,6 @@ at=$(where 12); keep "place=$at"; sky "$at" 75 0 3 -6; stays snow
 adb shell am force-stop app.cautley; adb shell rm -f $cache/weather.json; keep "place=$(printf 'London\t51.51\t-0.13')"
 open; sleep 12; echo "== forecast: $(adb shell cat $cache/weather.json 2>&1 | head -c 200)"
 keep sun= tilt= weather= place=
-
-# It learns from what Android has seen, and says so in the dock.
-adb shell appops set app.cautley GET_USAGE_STATS allow
-adb shell cmd package set-home-activity $home; open; sleep 5
-for i in 1 2 3 4 5 6; do for app in com.android.settings com.google.android.deskclock com.google.android.contacts com.android.chrome; do
-  adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep 1.5; adb shell input keyevent HOME; sleep 1
-done; done
-# The home app starts again at once when it is closed, and would write back what it knows.
-adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
-keep suggests=true errands=true smart=true; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; adb shell cmd package set-home-activity $home; stays dock
-adb shell input swipe 540 1500 540 300 200; sleep 12; adb exec-out screencap -p > pills.png
-# The search works out sums, and knows who there is. Whether the web answers is not up to it.
-adb shell pm grant app.cautley android.permission.READ_CONTACTS
-adb shell content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:
-who=$(adb shell content query --uri content://com.android.contacts/raw_contacts --projection _id | tail -1 | grep -o '[0-9]*' | tail -1)
-adb shell content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$who --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Zelda
-finds() {
-  press "Search apps" once; adb shell "input keycombination 113 29; input keyevent DEL; input text '$1'"; sleep 8; adb exec-out screencap -p > "search-$2.png"
-  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "text=\"$3\"" && echo "== search: finds $2" || { echo "== search: NO $2"; return 1; }
-}
-finds "12*7" sum 84 || bad=1
-finds zel contact Zelda || bad=1
-finds "why%sis%sthe%ssky" web "why is the sky blue"
-adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 3
-# What it learns at night goes on without falling over.
-adb shell cmd jobscheduler run -f app.cautley 1; sleep 15; adb logcat -d -b crash | grep -q 'app.cautley' && { echo "== night: FELL OVER"; bad=1; }
-adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 3; adb exec-out screencap -p > dock-again.png
-echo "== habits: $(adb shell cat "$files/habits" | wc -l)"
-[ "$(adb shell cat "$files/habits" | wc -l)" -ge 20 ] || { echo "== dock: LEARNS NOTHING"; bad=1; }
-adb shell cut -f5 "$files/habits" | sort | uniq -c
-# A code stands above the dock. From Android 15 only the home app may read one, so with another home app it should not.
-adb install -g "$3" > /dev/null
-code() {
-  adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; adb shell cmd notification allow_listener app.cautley/app.cautley.Notices; sleep 3
-  adb shell am start -W -n app.cautley.tester/.Main --es send Code > /dev/null; sleep 4; open; sleep 12; adb exec-out screencap -p > "code-$1.png"
-  adb shell "uiautomator dump /sdcard/screen.xml > /dev/null; cat /sdcard/screen.xml" | grep -q "Copy 482913"; local got=$?
-  adb shell am force-stop app.cautley.tester; return $got
-}
-code home || { echo "== code: NOT SHOWN"; bad=1; }
-adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
-if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
-keep suggests= errands= smart=
 
 # What goes on in another app stands with the clock: one that asks the way Android wants, and a timer, which counts. What only Samsung's own apps may say does not.
 adb shell cmd notification allow_listener app.cautley/app.cautley.Notices

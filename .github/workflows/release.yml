@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 concurrency: release
 
@@ -25,6 +26,8 @@ jobs:
       CERTIFICATE: 72ce4dfef0c838a4c6fd6714fc32aea94435959a835e53743462cc4648af5fc7
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Version
         id: version
@@ -35,12 +38,8 @@ jobs:
           tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           if grep -Fxq "v$version" <<< "$tags"; then echo "v$version is already out"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/ready
         if: steps.version.outputs.new
-        with:
-          distribution: temurin
-          java-version: 21
-          cache: gradle
 
       - name: Key
         if: steps.version.outputs.new
@@ -52,9 +51,19 @@ jobs:
           base64 -di <<< "$KEYSTORE" > cautley.jks
           printf 'file=cautley.jks\nalias=cautley\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
 
+      # What a pull request has tried need not be tried again, unless something else has come in.
+      - name: Tests
+        id: tests
+        if: steps.version.outputs.new
+        run: |
+          if pull=$(git rev-parse -q --verify HEAD^2) && git diff --quiet HEAD "$pull"; then
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$pull/check-runs?per_page=100" --jq '[.check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("test")))] | length > 0 and all(.conclusion == "success")' || true)
+          fi
+          if [ "${passed-}" = true ]; then echo "The pull request has passed them"; else echo "run=:app:testDebugUnitTest" >> "$GITHUB_OUTPUT"; fi
+
       - name: Build
         if: steps.version.outputs.new
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
+        run: ./gradlew ${{ steps.tests.outputs.run }} :app:assembleRelease --console=plain
 
       - name: Release
         if: steps.version.outputs.new

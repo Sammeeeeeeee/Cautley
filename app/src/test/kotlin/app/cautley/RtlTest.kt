@@ -55,7 +55,7 @@ class RtlTest : Rig() {
         opened()
         for ((name, at) in dock) {
             rule.onRoot().performTouchInput { click(at) }
-            repeat(3) { settle(); Thread.sleep(50) }
+            rest()
             assertEquals("app.${name.lowercase()}", opened())
         }
     }

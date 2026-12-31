@@ -37,7 +37,7 @@ class LampTest : Hourly() {
     private fun out() {
         rule.waitUntil(60_000) { settle(); pictures.day?.front != null }
         // How the photo leans is found out elsewhere.
-        repeat(5) { Thread.sleep(40); settle() }
+        rest()
     }
 
     private fun lamp(on: Boolean) = rule.runOnUiThread { choices.sun = on }.also { out() }

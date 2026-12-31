@@ -93,9 +93,9 @@ class SearchTest : Rig() {
         open = true
         settle()
         find("Search apps").performTextReplacement(words)
-        repeat(4) { settle(); Thread.sleep(50) }
+        rest()
         rule.mainClock.advanceTimeBy(1000)
-        repeat(4) { settle(); Thread.sleep(50) }
+        rest()
     }
     private fun there(name: String) = rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
 

@@ -140,8 +140,7 @@ class LooksTest : Rig() {
         start()
         hang(Wall.Dusk)
         ask("face" to "dial", "wallpaper" to "Moon")
-        Thread.sleep(300)
-        settle()
+        rest()
         assertEquals(Face.Stacked to Wall.Dusk, choices.face to pictures.wall(false))
         choices.others = true
         ask("face" to "dial", "shade" to "dark", "hue" to "-30", "events" to "off", "seconds" to "nonsense", "homeIcons" to "real", "wallpaper" to "nonsense")

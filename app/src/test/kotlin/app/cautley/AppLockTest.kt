@@ -197,7 +197,7 @@ class AppLockTest : Rig() {
     fun `Android is only asked again what is locked while that matters`() {
         fun comeBack() {
             for (state in listOf(Lifecycle.State.CREATED, Lifecycle.State.RESUMED)) rule.activityRule.scenario.moveToState(state)
-            repeat(5) { settle(); Thread.sleep(50) }
+            rest()
         }
         can(lock = true)
         start()
