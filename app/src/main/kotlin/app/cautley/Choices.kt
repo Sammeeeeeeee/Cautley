@@ -68,6 +68,8 @@ class Choices(context: Context) {
     var weather by flag("weather", false)
     var kinds by text("kinds", { all -> Element.entries.filter { it.name in all.split(' ') }.toSet() }, Element.entries.joinToString(" ")) { some -> Element.entries.filter(some::contains).joinToString(" ") }
     var place by text("place", "")
+    /** The town whose time stands with the clock. */
+    var world by text("world", Abroad::of) { it?.toString().orEmpty() }
     var hour by Kept(prefs.getInt("hour", 0)) { prefs.edit { putInt("hour", it) } }
     var favourites by text("favourites", { it.split('\n').filter(String::isNotEmpty) }) { it.joinToString("\n") }
     /** Where to take what is typed, when it is no app. */

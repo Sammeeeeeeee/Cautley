@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.text.util.LocalePreferences
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -74,22 +76,37 @@ fun WeatherRoom(choices: Choices, forecast: Forecast, palette: Palette, back: ()
 @Composable
 private fun Where(choices: Choices, forecast: Forecast, palette: Palette) {
     val context = LocalContext.current
-    val focus = LocalFocusManager.current
     val place = remember(choices.place) { forecast.place() }
-    var typed by remember(place) { mutableStateOf(place?.name.orEmpty()) }
-    var found by remember(place) { mutableStateOf<List<Town>?>(emptyList()) }
-    var looked by remember(place) { mutableStateOf("") }
+    Named(place?.name.orEmpty(), palette, { flow { emit(forecast.find(it)) } }, Town::name, { choices.place = "$it" }) {
+        val now = System.currentTimeMillis()
+        val hour = forecast.hours.find { it.at * 1000 >= now }
+        if (hour != null) Quiet("${hour.says()}, ${degrees(hour.warm)}", palette)
+        BasicText("Weather data by Open-Meteo.com", Modifier.clickable(null, null, role = Role.Button) { context.go(Intent(Intent.ACTION_VIEW, Forecast.SOURCE.toUri())) }.padding(horizontal = 18.dp, vertical = 8.dp), Label.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/** The [name] of a town, which can be typed over. Under it stands what there is to [choose] from, or else what is [below]. */
+@Composable
+fun <T> Named(name: String, palette: Palette, find: (String) -> Flow<List<T>?>, says: (T) -> String, choose: (T) -> Unit, clear: () -> Unit = {}, below: @Composable () -> Unit = {}) {
+    val focus = LocalFocusManager.current
+    var typed by remember(name) { mutableStateOf(name) }
+    var found by remember(name) { mutableStateOf<List<T>?>(emptyList()) }
+    var looked by remember(name) { mutableStateOf("") }
     LaunchedEffect(typed) {
         found = emptyList()
         looked = ""
-        if (typed == place?.name.orEmpty() || typed.trim().length < 2) return@LaunchedEffect
+        if (typed == name || typed.trim().length < 2) return@LaunchedEffect
         // Not at every letter.
         delay(500)
-        found = forecast.find(typed)
+        find(typed).collect { found = it }
         looked = typed
     }
     BasicTextField(
-        typed, { typed = it },
+        typed,
+        {
+            typed = it
+            if (it.isBlank()) clear()
+        },
         Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = "Town" },
         textStyle = Body.copy(color = palette.text, fontWeight = FontWeight.SemiBold), singleLine = true, cursorBrush = SolidColor(palette.ink),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words),
@@ -103,15 +120,12 @@ private fun Where(choices: Choices, forecast: Forecast, palette: Palette) {
     val all = found
     if (all == null) Quiet("No connection", palette)
     else if (all.isEmpty() && looked.isNotEmpty() && looked == typed) Quiet("No such town", palette)
-    else for (town in all) Line(town.name, palette) {
-        choices.place = "$town"
+    else for (town in all) Line(says(town), palette) {
+        typed = says(town)
+        choose(town)
         focus.clearFocus()
     }
-    if (typed != place?.name.orEmpty()) return
-    val now = System.currentTimeMillis()
-    val hour = forecast.hours.find { it.at * 1000 >= now }
-    if (hour != null) Quiet("${hour.says()}, ${degrees(hour.warm)}", palette)
-    BasicText("Weather data by Open-Meteo.com", Modifier.clickable(null, null, role = Role.Button) { context.go(Intent(Intent.ACTION_VIEW, Forecast.SOURCE.toUri())) }.padding(horizontal = 18.dp, vertical = 8.dp), Label.copy(color = palette.ink, fontWeight = FontWeight.SemiBold))
+    if (typed == name) below()
 }
 
 @Composable
