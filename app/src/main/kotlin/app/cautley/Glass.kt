@@ -37,7 +37,6 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
     val shader = remember(Thrift.on) { RuntimeShader((if (Thrift.on) THRIFTY else LAVISH) + GLASS) }
     val dock = rememberGraphicsLayer()
     val menu = rememberGraphicsLayer()
-    val pill = rememberGraphicsLayer()
     val letters = rememberGraphicsLayer()
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         if (stage.size.height == 0f) return@Canvas
@@ -45,7 +44,7 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
         val dp = stage.dp
         shader.look(stage, colours, seen)
 
-        /** The glass inside [box], with room for its shadow. Every pane knows all of the glass, so they may overlap. */
+        /** The glass inside [box], with room for its shadow. Every pane knows all of the glass, so they may overlap, but not end in the middle of any: there is nothing to look at beyond the edge. */
         fun pane(layer: GraphicsLayer, box: Rect) {
             val left = floor(box.left - 52 * dp).coerceAtLeast(0f)
             val top = floor(box.top - 40 * dp).coerceAtLeast(0f)
@@ -61,17 +60,21 @@ fun Glass(behind: GraphicsLayer, stage: Stage, colours: Colours, seen: Boolean) 
             drawLayer(layer)
         }
 
-        pane(dock, stage.glass)
-        stage.pills.takeIf(List<Rect>::isNotEmpty)?.let { pane(pill, Rect(it.first().left, it.first().top, it.last().right, it.first().bottom)) }
-        if (motion.menu > .01f) pane(menu, stage.menu)
-        if (motion.out > .01f) {
-            val rail = stage.rail
-            val drop = stage.drop
-            // The neck between the two is a little wider than either.
-            pane(letters, Rect(minOf(rail.left, drop.left), minOf(rail.top, drop.top), maxOf(rail.right, drop.right), maxOf(rail.bottom, drop.bottom)).inflate(13 * dp))
+        val pills = stage.pills
+        var low = if (pills.isEmpty()) stage.glass else stage.glass.with(pills.first()).with(pills.last())
+        // The neck between the two is a little wider than either.
+        var side = if (motion.out > .01f) stage.rail.with(stage.drop).inflate(13 * dp) else null
+        if (motion.menu > .01f) {
+            val held = stage.menu
+            val near = held.inflate(64 * dp)
+            if (near.overlaps(low)) low = low.with(held) else if (side != null && near.overlaps(side)) side = side.with(held) else pane(menu, held)
         }
+        pane(dock, low)
+        side?.let { pane(letters, it) }
     }
 }
+
+private fun Rect.with(other: Rect) = Rect(minOf(left, other.left), minOf(top, other.top), maxOf(right, other.right), maxOf(bottom, other.bottom))
 
 private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     val palette = colours.at(stage.paged)
@@ -79,9 +82,12 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     fun set(name: String, box: Rect) = setFloatUniform(name, box.center.x, box.center.y, box.width / 2, box.height / 2)
     setFloatUniform("size", stage.size.width, stage.size.height)
     set("box", stage.glass)
-    set("rail", stage.rail)
+    val rail = stage.rail
+    val halves = stage.halves
+    setFloatUniform("rail", rail.center.x, rail.width / 2, rail.top + rail.width / 2, rail.bottom - rail.width / 2)
+    setFloatUniform("halves", halves.x, halves.y)
     set("drop", stage.drop)
-    setFloatUniform("neck", lerp(52f, 18f, motion.free.coerceIn(0f, 1f)) * stage.dp)
+    setFloatUniform("neck", lerp(52f, 6f, motion.free.coerceIn(0f, 1f)) * stage.dp)
     setFloatUniform("shown", motion.out)
     setFloatUniform("photo", if (palette.photo) 1f else 0f)
     // What shows through the window cannot be blurred, so there the glass itself is milkier.
@@ -115,6 +121,7 @@ uniform float2 size;
 uniform float2 from;
 uniform float4 box;
 uniform float4 rail;
+uniform float2 halves;
 uniform float4 drop;
 uniform float neck;
 uniform float shown;
@@ -164,7 +171,8 @@ float shape(float2 p, float2 one) {
     if (shown > 0.01) {
         float2 r = max(drop.zw, 0.01);
         float bead = (length((p - drop.xy) / r) - 1.0) * min(r.x, r.y);
-        d = min(d, join(pill(p, rail, rail.z), bead, neck));
+        float y = p.y < (halves.x + halves.y) * 0.5 ? clamp(p.y, rail.z, halves.x) : clamp(p.y, halves.y, rail.w);
+        d = min(d, join(length(p - float2(rail.x, y)) - rail.y, bead, neck));
     }
     return d;
 }

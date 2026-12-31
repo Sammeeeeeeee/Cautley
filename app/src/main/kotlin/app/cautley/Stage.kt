@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -115,18 +116,27 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val rail: Rect
         get() {
             val x = side(28 * dp - (1 - motion.out) * 70 * dp)
-            val tall = (letters.size - 1) * gap / 2 + 22 * dp
             val wide = 17 * dp * (1 + motion.pulse * .06f)
-            return Rect(x - wide, railY - tall, x + wide, railY + tall)
+            return Rect(x - wide, letterAside(0) - 22 * dp, x + wide, letterAside(letters.lastIndex) + 22 * dp)
         }
+    /** Where the round end of its upper half and that of the lower one have their middles. As long as it is whole, that is the same place. */
+    val halves: Offset
+        get() = rail.run {
+            val apart = split(motion.free) * (DROP * dp + AIR * dp + width / 2)
+            Offset(max(motion.drop - apart, top + width / 2), min(motion.drop + apart, bottom - width / 2))
+        }
+    private fun split(free: Float) = ((free - .3f) / .7f).coerceAtLeast(0f)
 
     val drop: Rect
         get() {
             val unfolded = motion.lateOut(.05f).coerceAtLeast(0f)
-            val away = 28 * dp + (unfolded - 1) * 70 * dp + 64 * dp * unfolded * (1 - motion.free)
-            val size = lerp(38f, 23f, motion.free) * dp * unfolded * (1 + motion.pulse * .13f)
+            // When it swings too far, the edge of the screen is close.
+            val aside = (1 - motion.free).let { if (it > 0) 64 * it else 14 * it }
+            val away = 28 * dp + (unfolded - 1) * 70 * dp + aside * dp * unfolded
+            val size = lerp(38f, DROP, motion.free) * dp * unfolded * (1 + motion.pulse * .13f)
             val rush = (abs(motion.dropSpeed) / (2600 * dp)).coerceAtMost(.2f)
-            val half = Size(size * (1 - rush * .7f), size * (1 + rush))
+            val fall = (abs(motion.freeSpeed) * .022f).coerceAtMost(.16f)
+            val half = Size(size * (1 - rush * .7f) * (1 + fall), size * (1 + rush) * (1 - fall * .8f))
             return Rect(Offset(side(away) - half.width, motion.drop - half.height), Size(half.width * 2, half.height * 2))
         }
 
@@ -134,11 +144,13 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val gap get() = min(30 * dp, (dockY - 38 * dp - statusBar - 84 * dp) / max(letters.size - 1, 1))
 
     fun letterY(i: Int) = railY + (i - (letters.size - 1) / 2f) * gap
-    /** The same, moved over for the drop when that is in line with them. */
+    /** The same, moved over for the drop when that is in line with them. The closest jump first. */
     fun letterAside(i: Int): Float {
         val y = letterY(i)
         val n = (y - motion.drop) / gap
-        return y + motion.free * 15 * dp * 2 * n / (1 + n * n)
+        val far = (abs(n) - 1).coerceAtLeast(0f)
+        val room = ((DROP + AIR + 15) * dp - gap).coerceAtLeast(0f)
+        return y + split(motion.lateFree((far * .009f).coerceAtMost(.12f))) * room * n.coerceIn(-1f, 1f) * exp(-far / 5)
     }
     fun letterAt(y: Float) = letters.indices.minBy { abs(letterAside(it) - y) }
 
@@ -229,6 +241,10 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     private fun side(inset: Float) = if (motion.side > 0) size.width - inset else inset
 }
+
+/** How big the drop is in line with the letters, and the air on both sides of it. */
+private const val DROP = 24f
+private const val AIR = 5f
 
 /** A floor with one row on it. */
 const val ROOM = 86

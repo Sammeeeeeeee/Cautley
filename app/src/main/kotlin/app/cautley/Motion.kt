@@ -49,8 +49,10 @@ class Motion(private val scope: CoroutineScope) {
     val reel get() = wheel.value
     /** Kicked by every new letter, then rings out. */
     val pulse get() = beat.value
-    /** 0 while the drop hangs off the rail, 1 once it is back in line with the letters. */
+    /** 0 while the drop hangs off the rail, 1 once it stands in line with the letters, between two halves of the rail. */
     val free get() = loose.value
+    val freeSpeed get() = loose.velocity
+    fun lateFree(seconds: Float) = frees.at(seconds)
     /** The search bar gathers into a bubble at 1, and is below the screen when [sunk] is 1. */
     val gathered get() = shrunk.value
     val sunk get() = under.value
@@ -95,6 +97,7 @@ class Motion(private val scope: CoroutineScope) {
     private val sheet = Trail { list.value }
     private val sides = Trail { edge.value }
     private val homes = Trail { back.value }
+    private val frees = Trail { loose.value }
 
     /** Going up, the top leads. Coming down, the bottom leads. Either way nothing runs into its neighbour. */
     fun rowOpen(row: Float) = sheet.at(lerp(row * .011f, (14 - row).coerceAtLeast(0f) * .01f, order.value))
@@ -106,6 +109,7 @@ class Motion(private val scope: CoroutineScope) {
         launch { sheet.follow() }
         launch { sides.follow() }
         launch { homes.follow() }
+        launch { frees.follow() }
     }
 
     /** Where the finger has put the sheet. A quick flick can end before a single frame has drawn it. */
@@ -278,9 +282,9 @@ class Motion(private val scope: CoroutineScope) {
         kick(26f)
     }
 
-    /** The finger has left the letters: the drop falls back into the rail, which bulges round it. */
+    /** The finger has left the letters: the drop falls into the rail, and splits it. */
     fun letGo() {
-        scope.launch { loose.animateTo(1f, spring(.56f, 260f)) }
+        scope.launch { loose.animateTo(1f, spring(.5f, 230f)) }
         kick(-34f)
     }
 
