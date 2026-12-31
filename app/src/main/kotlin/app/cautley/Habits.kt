@@ -85,9 +85,10 @@ class Habits(private val context: Context) {
         showed += "$here\t$id\t${(dock + next).indexOf(id) + 1}\t${dock.joinToString(" ")}\n"
     }
 
-    /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. What is [mixed] is made again, as far as Android remembers. */
-    suspend fun learn(seen: (Long) -> List<Moment>?) = withContext(NonCancellable) {
-        if (!on) return@withContext
+    /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. What is [mixed] is made again, as far as Android remembers, and then there is more to learn from it. */
+    suspend fun learn(seen: (Long) -> List<Moment>?): Boolean = withContext(NonCancellable) {
+        if (!on) return@withContext false
+        val before = mixed
         val since = if (mixed) 0 else known.lastOrNull()?.until ?: 0
         val over = own.filter { it.until != OPEN }
         val stood = showed.also { showed = "" }
@@ -104,10 +105,11 @@ class Habits(private val context: Context) {
                 (known.filter { it.at < all.first().at || it.id !in told } + all).sortedBy(Moment::at).also(::write) to emptyList()
             } else known to (all ?: over).filter { it.at >= since }.also { runCatching { file.appendText(it.joinToString("", transform = ::line)) } }
         }
-        if (!on) return@withContext
+        if (!on) return@withContext false
         known = (old + new).takeLast(MANY)
         // Android can be a little late, and then the last one is still to come.
         own = own.filter { it !in over || it.until - 1000 > (known.lastOrNull()?.until ?: 0) }
+        before && !mixed
     }
 
     suspend fun forget(ids: Set<String>) {

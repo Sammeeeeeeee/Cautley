@@ -326,7 +326,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         learning.withLock {
             habits.forget(choices.hidden + named.filterNot(::fits).map(App::id))
             // To save the battery it is content with what was opened from here. Android remembers the rest for some days.
-            if (!usageAllowed || !Thrift.on) habits.learn { seen(max(it, choices.since), it > 0) }
+            val again = (!usageAllowed || !Thrift.on) && habits.learn { seen(max(it, choices.since), it > 0) }
+            // What it had learnt before went with the mix, so it does not wait for the night.
+            if (again) context.cautley.run { work.launch { hunch.learn(habits.all()) } }
         }
     }
 

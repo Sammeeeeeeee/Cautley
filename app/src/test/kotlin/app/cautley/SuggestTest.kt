@@ -291,6 +291,7 @@ class SuggestTest : Rig() {
         assertEquals(4, written("maps"))
         back(NOW + 60_000)
         assertEquals("only once", now, file.readLines())
+        assertTrue("it learns from that at once", File(app.filesDir, "hunch.own").exists())
     }
 
     @Test
