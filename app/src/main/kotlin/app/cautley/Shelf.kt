@@ -57,16 +57,16 @@ import androidx.compose.ui.unit.dp
 
 /** What is likely to be done next, above the search bar. While somebody looks, nothing in it moves by itself. */
 @Composable
-fun Shelf(errands: () -> List<Errand>, apps: Apps, typed: Boolean, stage: Stage, palette: Palette, lift: Lift, start: (Errand, Rect) -> Unit, hold: (Errand, Rect) -> Unit) {
+fun Shelf(apps: Apps, typed: Boolean, stage: Stage, palette: Palette, grip: Grip, start: (Errand, Rect) -> Unit) {
     val motion = stage.motion
-    var shown by remember { mutableStateOf(errands()) }
+    var shown by remember { mutableStateOf(apps.errands) }
     val scroll = rememberScrollState()
-    Each({ Triple(errands(), motion.listOpen, apps.leaving) }) {
+    Each({ Triple(apps.errands, motion.listOpen, apps.leaving) }) {
         if (motion.listOpen && shown.isNotEmpty()) {
             shown = shown.filterNot { it.id != apps.leaving && apps.away(it) }
             return@Each
         }
-        shown = errands()
+        shown = apps.errands
         scroll.scrollTo(0)
     }
     val there = shown.isNotEmpty() && !typed
@@ -78,7 +78,7 @@ fun Shelf(errands: () -> List<Errand>, apps: Apps, typed: Boolean, stage: Stage,
             var x = stage.side - scroll.value
             shown.mapIndexed { i, it ->
                 val wide = widths[it.id] ?: 0f
-                stage.pane(x, wide, grown[i].value, lift.up(it.id)).also { x += (wide + BETWEEN * stage.dp) * grown[i].value }
+                stage.pane(x, wide, grown[i].value, grip.lift.up(it.id)).also { x += (wide + BETWEEN * stage.dp) * grown[i].value }
             }
         }
     }
@@ -104,7 +104,7 @@ fun Shelf(errands: () -> List<Errand>, apps: Apps, typed: Boolean, stage: Stage,
             .padding(horizontal = Dp(stage.side / stage.dp)),
     ) {
         shown.forEachIndexed { i, it ->
-            key(it.id) { Pill(it, it.app?.list, stage, palette, motion.listOpen && there, lift, grown[i]::value, Modifier.room(grown[i]::value).padding(end = BETWEEN.dp).onSizeChanged { size -> widths[it.id] = size.width.toFloat() }, start, hold) }
+            key(it.id) { Pill(it, it.app?.list, stage, palette, motion.listOpen && there, grip, grown[i]::value, Modifier.room(grown[i]::value).padding(end = BETWEEN.dp).onSizeChanged { size -> widths[it.id] = size.width.toFloat() }, start) }
         }
     }
 }
@@ -129,7 +129,7 @@ private const val BETWEEN = 8
 
 /** What is likeliest, above the dock, as far as there is room. */
 @Composable
-fun Hints(errands: () -> List<Errand>, leaving: () -> String?, stage: Stage, palette: Palette, lift: Lift, start: (Errand, Rect) -> Unit, hold: (Errand, Rect) -> Unit) {
+fun Hints(errands: () -> List<Errand>, apps: Apps, stage: Stage, palette: Palette, grip: Grip, start: (Errand, Rect) -> Unit) {
     val now = errands()
     val up = animateFloatAsState(if (now.isEmpty()) 0f else 1f, spring(.7f, 380f))
     // They keep what they said until they have gone.
@@ -145,9 +145,9 @@ fun Hints(errands: () -> List<Errand>, leaving: () -> String?, stage: Stage, pal
     if (all.isEmpty() || !there) return
     // Whatever joins the others grows out of nothing. The first ones come up together.
     val first = remember { all.map(Errand::id) }
-    val grown = all.map { key(it.id) { grown(if (it.id in first) 1f else 0f, it.id == leaving()) } }
+    val grown = all.map { key(it.id) { grown(if (it.id in first) 1f else 0f, it.id == apps.leaving) } }
     Layout(
-        { all.forEachIndexed { i, it -> key(it.id) { Pill(it, it.app?.home, stage, palette, now.isNotEmpty() && !stage.motion.listOpen, lift, grown[i]::value, Modifier, start, hold) } } },
+        { all.forEachIndexed { i, it -> key(it.id) { Pill(it, it.app?.home, stage, palette, now.isNotEmpty() && !stage.motion.listOpen, grip, grown[i]::value, Modifier, start) } } },
         Modifier.padding(start = Dp(stage.side / stage.dp)).graphicsLayer {
             transformOrigin = TransformOrigin(0f, .5f)
             translationY = stage.hintY - size.height / 2
@@ -160,13 +160,13 @@ fun Hints(errands: () -> List<Errand>, leaving: () -> String?, stage: Stage, pal
         val from = each.runningFold(0f) { x, it -> x + it.width + BETWEEN * stage.dp }
         val whole = each.indices.takeWhile { from[it] + each[it].width <= most }
         fun left(i: Int) = (0 until i).fold(0f) { x, it -> x + (each[it].width + BETWEEN * stage.dp) * (grown.getOrNull(it)?.value ?: 1f) }
-        stage.stood = { whole.map { stage.pane(left(it), each[it].width.toFloat(), grown.getOrNull(it)?.value ?: 1f, all.getOrNull(it)?.id?.let(lift::up) ?: 0f) } }
+        stage.stood = { whole.map { stage.pane(left(it), each[it].width.toFloat(), grown.getOrNull(it)?.value ?: 1f, all.getOrNull(it)?.id?.let(grip.lift::up) ?: 0f) } }
         layout(most, each.maxOf { it.height }) { for (i in whole) each[i].placeWithLayer(0, 0) { translationX = left(i) } }
     }
 }
 
 @Composable
-private fun Pill(it: Errand, art: Art?, stage: Stage, palette: Palette, able: Boolean, lift: Lift, grown: () -> Float, modifier: Modifier, start: (Errand, Rect) -> Unit, hold: (Errand, Rect) -> Unit) {
+private fun Pill(it: Errand, art: Art?, stage: Stage, palette: Palette, able: Boolean, grip: Grip, grown: () -> Float, modifier: Modifier, start: (Errand, Rect) -> Unit) {
     val feel = LocalFeel.current
     val touch = remember { MutableInteractionSource() }
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -175,12 +175,12 @@ private fun Pill(it: Errand, art: Art?, stage: Stage, palette: Palette, able: Bo
     Row(
         modifier
             .onGloballyPositioned { place[0] = it }
-            .combinedClickable(touch, null, able, role = Role.Button, onLongClick = { hold(it, bounds()) }, hapticFeedbackEnabled = false) {
+            .combinedClickable(touch, null, able, role = Role.Button, onLongClick = { grip.hold(it, bounds()) }, hapticFeedbackEnabled = false) {
                 feel.press()
                 start(it, bounds())
             }
             .graphicsLayer {
-                val up = lift.up(it.id)
+                val up = grip.lift.up(it.id)
                 val there = grown()
                 alpha = there.coerceIn(0f, 1f)
                 scaleX = there * (1 + .06f * up)
@@ -192,7 +192,7 @@ private fun Pill(it: Errand, art: Art?, stage: Stage, palette: Palette, able: Bo
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(it.name, it.app?.name).joinToString() },
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.size(24.dp).graphicsLayer { rotationZ = lift.turn(it.id) }) {
+        Canvas(Modifier.size(24.dp).graphicsLayer { rotationZ = grip.lift.turn(it.id) }) {
             if (it.app == null) camera(palette) else if (it.icon == null) art?.draw(this, center.x, center.y, size.width, palette) else sign?.let { sign(it, 20 * density, palette.text) }
         }
         BasicText(it.name, Modifier.widthIn(max = 200.dp), Label.copy(color = palette.text), overflow = TextOverflow.Ellipsis, maxLines = 1)

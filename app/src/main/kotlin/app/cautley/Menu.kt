@@ -76,7 +76,7 @@ fun Menu(
     val motion = stage.motion
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    if (held == null || !motion.popped()) return
+    if (held == null || stage.pilled || !motion.popped()) return
     var swapping by remember(held) { mutableStateOf(false) }
     val app = held.app
     val pinned = app.id in choices.favourites
@@ -125,13 +125,31 @@ fun Menu(
     }
 }
 
+/** Holds on to a pill. */
+class Grip(private val stage: Stage, val lift: Lift, private val feel: Feel) {
+    var errand by mutableStateOf<Errand?>(null)
+        private set
+
+    fun hold(it: Errand, from: Rect) {
+        feel.lift()
+        lift.pop(it.id)
+        errand = it
+        stage.pilled = true
+        stage.held = from
+        stage.motion.moveMenu(true)
+    }
+}
+
 /** What can be done with the pill being held. */
 @Composable
-fun Refuse(errand: Errand?, stage: Stage, palette: Palette, dismiss: (Errand, Boolean) -> Unit) {
-    if (errand == null || !stage.motion.popped()) return
+fun Refuse(grip: Grip, apps: Apps, stage: Stage, palette: Palette, tell: (Note) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val errand = grip.errand
+    if (errand == null || !stage.pilled || !stage.motion.popped()) return
     fun act(ever: Boolean) {
         stage.motion.moveMenu(false)
-        dismiss(errand, ever)
+        scope.launch { apps.dismiss(errand, ever) }
+        if (ever) tell(Note("Won’t show again", { scope.launch { apps.welcome(errand) } }))
     }
     Popup(stage, 200f) {
         Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 6.dp)) {

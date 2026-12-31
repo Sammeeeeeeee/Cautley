@@ -217,7 +217,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val lift = remember { Lift(scope) }
     val carry = remember(stage) { Carry(scope, stage, apps, lift, feel) }
     var held by remember { mutableStateOf<Held?>(null) }
-    var refused by remember { mutableStateOf<Errand?>(null) }
+    val grip = remember(stage) { Grip(stage, lift, feel) }
     var chosen by remember { mutableStateOf(Page()) }
     val away by remember { derivedStateOf { !chosen.sheet && motion.settings >= .001f } }
     var opening by remember { mutableStateOf<Opening?>(null) }
@@ -280,7 +280,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     // By now it may be on its way along the dock instead.
                     if (carry.app != null) return@launch
                     held = Held(app, offers, archivable, locked)
-                    refused = null
                     stage.pilled = false
                     stage.held = from
                     motion.moveMenu(true)
@@ -363,15 +362,6 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(choices.suggests, choices.errands) { Night.plan(context) }
     fun start(it: Errand, from: Rect) {
         if (apps.open(it, from.pixels(), view.opening(from))) visit.gone = true
-    }
-    fun hold(it: Errand, from: Rect) {
-        feel.lift()
-        lift.pop(it.id)
-        held = null
-        refused = it
-        stage.pilled = true
-        stage.held = from
-        motion.moveMenu(true)
     }
     val hits = rememberCatch(apps, choices.smart, visit, query.text, if (sure) found.size else 0, ::start)
     Each({ visit.covered }) { if (!visit.covered) motion.rise() }
@@ -684,112 +674,115 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                 }
             },
     ) {
-        Box(Modifier.fillMaxSize().modelled(home) { away }) {
-            Box(
-                Modifier.fillMaxSize().seen(behind),
-            ) {
-                Backdrop(picture, change, clockPalette, bareness, stage, page, { out.value }, lamp)
-                Far(air, stage, clockPalette)
-                Clock(visit, stage, clockPalette, picture, change, bareness, depth, lamp, choices)
-                Near(air, stage, clockPalette)
-                if (working) Glow(stage, page, apps.workPaused, sought)
-                Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
-                    AppList(found, top, pressed, typed, !atWork, sought, list, stretch, stage, page, taps, hits)
-                    TopApps(top, false, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
-                    if (working) WorkList(apps, atWork, visit.isHome, sought, workList, stretch, stage, page, taps)
-                }
-                // Above the list, which would otherwise take every touch while it is closed.
-                if (!motion.listOpen) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .combinedClickable(
-                                null,
-                                indication = null,
-                                onLongClickLabel = "Settings",
-                                onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
-                                onDoubleClick = lock.takeIf { Lock.allowed },
-                                onClick = motion::hideLetters,
-                            )
-                            .semantics {
-                                customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
-                            },
-                    )
-                    ClockTarget(visit, stage, lock.takeIf { Lock.allowed }) {
-                        feel.lift()
-                        motion.moveLook(true)
+        Apart {
+            Box(Modifier.fillMaxSize().modelled(home) { away }) {
+                Box(
+                    Modifier.fillMaxSize().seen(behind),
+                ) {
+                    Backdrop(picture, change, clockPalette, bareness, stage, page, { out.value }, lamp)
+                    Far(air, stage, clockPalette)
+                    Clock(visit, stage, clockPalette, picture, change, bareness, depth, lamp, choices)
+                    Near(air, stage, clockPalette)
+                    if (working) Glow(stage, page, apps.workPaused, sought)
+                    Box(Modifier.fillMaxSize().nestedScroll(pull).faded(stage) { smooth(.1f, .4f, motion.open) }) {
+                        AppList(found, top, pressed, typed, !atWork, sought, list, stretch, stage, page, taps, hits)
+                        TopApps(top, false, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
+                        if (working) WorkList(apps, atWork, visit.isHome, sought, workList, stretch, stage, page, taps)
                     }
-                    if (lesson == null) Ask(apps, visit.isHome, stage, colours.high) else Upper("Skip guide", stage, colours.high) { teach(null) }
+                    // Above the list, which would otherwise take every touch while it is closed.
+                    if (!motion.listOpen) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .combinedClickable(
+                                    null,
+                                    indication = null,
+                                    onLongClickLabel = "Settings",
+                                    onLongClick = { if (!motion.lettersOpen) motion.moveSettings(true) },
+                                    onDoubleClick = lock.takeIf { Lock.allowed },
+                                    onClick = motion::hideLetters,
+                                )
+                                .semantics {
+                                    customActions = listOf(CustomAccessibilityAction("App list") { motion.move(true); true })
+                                },
+                        )
+                        ClockTarget(visit, stage, lock.takeIf { Lock.allowed }) {
+                            feel.lift()
+                            motion.moveLook(true)
+                        }
+                        if (lesson == null) Ask(apps, visit.isHome, stage, colours.high) else Upper("Skip guide", stage, colours.high) { teach(null) }
+                    }
+                    Events(visit, lives, choices, stage, clockPalette)
+                    LetterApps(groups, stage, page, taps)
+                    if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Close" }.clickable(null, null) { motion.moveLook(false) })
                 }
-                Events(visit, lives, choices, stage, clockPalette)
-                LetterApps(groups, stage, page, taps)
-                if (motion.lookOpen) Box(Modifier.fillMaxSize().semantics { contentDescription = "Close" }.clickable(null, null) { motion.moveLook(false) })
+                Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
+                Settled(air, stage)
+                TopApps(top, true, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
+                Letters(stage, page)
+                Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, apps, stage, palette, grip, ::start)
+                if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
+                Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
+                    hits.go(if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp), taps)
+                }
+                Shelf(apps, typed, stage, page, grip, ::start)
+                SearchTarget(stage, feel)
+                if (apps.work.isNotEmpty()) Door(stage, page, !typed, news)
+                if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
+                Floor(
+                    pager, music, widgets, ids, extras, stage, palette,
+                    open = { name, from -> apps.all.filter { it.packageName == name }.minByOrNull(App::work)?.let { taps.open(it, from) } },
+                    add = { chosen = Page(widgets = true); motion.moveSettings(true) },
+                    tell = { told = it },
+                    closed = { dismissed = music.playing },
+                )
+                val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
+                if (changing && hanging != null) Walls(hanging == true, pictures, apps.muzei, fitting, stage, palette, night, ::tell) { hanging = null }
+                else if (changing) Editor(visit.now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
+                if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
+                    Modifier
+                        .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
+                        .size(Dp(stage.touch / stage.dp))
+                        .semantics { contentDescription = "Widgets"; selected = motion.cardOpen }
+                        .clickable(null, null) {
+                            feel.press()
+                            motion.moveCard(!motion.cardOpen)
+                            dismissed = !motion.cardOpen && music.playing
+                        },
+                )
             }
-            Glass(behind, stage, colours, picture?.sharp != null || choices.bare(picture))
-            Settled(air, stage)
-            TopApps(top, true, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
-            Letters(stage, page)
-            Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, { apps.leaving }, stage, palette, lift, ::start, ::hold)
-            if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
-            Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
-                hits.go(if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp), taps)
+            lesson?.let { now ->
+                Guide(now, stage, groups[motion.letter].orEmpty().size, typed, touched) {
+                    teach(Lesson.entries.drop(now.ordinal + 1).firstOrNull { it != Lesson.App || apps.dock.isNotEmpty() })
+                }
             }
-            Shelf({ apps.errands }, apps, typed, stage, page, lift, ::start, ::hold)
-            SearchTarget(stage, feel)
-            if (apps.work.isNotEmpty()) Door(stage, page, !typed, news)
-            if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
-            Floor(
-                pager, music, widgets, ids, extras, stage, palette,
-                open = { name, from -> apps.all.filter { it.packageName == name }.minByOrNull(App::work)?.let { taps.open(it, from) } },
-                add = { chosen = Page(widgets = true); motion.moveSettings(true) },
-                tell = { told = it },
-                closed = { dismissed = music.playing },
-            )
-            val changing by remember { derivedStateOf { motion.look > .01f && motion.open < .3f } }
-            if (changing && hanging != null) Walls(hanging == true, pictures, apps.muzei, fitting, stage, palette, night, ::tell) { hanging = null }
-            else if (changing) Editor(visit.now, choices, picture, depth, stage, palette, night, dusk, ::tell, fitting.keep) { hanging = system && pictures.night != null }
-            if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) Box(
-                Modifier
-                    .offset { IntOffset((stage.slot(4) - stage.touch / 2).roundToInt(), (stage.dockY - stage.touch / 2).roundToInt()) }
-                    .size(Dp(stage.touch / stage.dp))
-                    .semantics { contentDescription = "Widgets"; selected = motion.cardOpen }
-                    .clickable(null, null) {
-                        feel.press()
-                        motion.moveCard(!motion.cardOpen)
-                        dismissed = !motion.cardOpen && music.playing
-                    },
-            )
-        }
-        lesson?.let { now ->
-            Guide(now, stage, groups[motion.letter].orEmpty().size, typed, touched) {
-                teach(Lesson.entries.drop(now.ordinal + 1).firstOrNull { it != Lesson.App || apps.dock.isNotEmpty() })
+            Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
+                motion.moveMenu(false)
+                if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
+            }, { chosen = Page(it); motion.moveSettings(true) }) { app, instead ->
+                motion.moveMenu(false)
+                scope.launch { apps.favourite(app, instead) }
             }
+            Refuse(grip, apps, stage, if (motion.listOpen) page else palette) { told = it }
+            Settings(apps, choices, pictures, music, widgets, { visit.arrivals }, chosen, stage, colours.page, home, night, files, { told = it }, {
+                touched = false
+                motion.moveSettings(false)
+                teach(Lesson.Search)
+            }, {
+                hanging = it
+                motion.moveSettings(false)
+                motion.moveLook(true)
+            }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
+            Setup(apps, choices, pictures, music, visit, colours.page) { asking = it }
+            Told(told, stage, colours.page)
+            Grow({ opening }, { grown.value }, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
         }
-        Menu(held, apps, choices, stage, if (motion.listOpen || motion.lettersOpen) page else palette, { app, it ->
-            motion.moveMenu(false)
-            if (apps.open(app, it, stage.held.pixels(), view.opening(stage.held))) visit.gone = true
-        }, { chosen = Page(it); motion.moveSettings(true) }) { app, instead ->
-            motion.moveMenu(false)
-            scope.launch { apps.favourite(app, instead) }
-        }
-        Refuse(refused, stage, if (motion.listOpen) page else palette) { it, ever ->
-            scope.launch { apps.dismiss(it, ever) }
-            if (ever) told = Note("Won’t show again", { scope.launch { apps.welcome(it) } })
-        }
-        Settings(apps, choices, pictures, music, widgets, { visit.arrivals }, chosen, stage, colours.page, home, night, files, { told = it }, {
-            touched = false
-            motion.moveSettings(false)
-            teach(Lesson.Search)
-        }, {
-            hanging = it
-            motion.moveSettings(false)
-            motion.moveLook(true)
-        }) { taps.open(it, stage.size.center.let { at -> Rect(at, 28 * stage.dp) }) }
-        Setup(apps, choices, pictures, music, visit, colours.page) { asking = it }
-        Told(told, stage, colours.page)
-        Grow({ opening }, { grown.value }, corner, stage, if (motion.listOpen || motion.lettersOpen) page else palette)
     }
 }
+
+/** Composed by itself. All in one piece, the launcher is longer than the tests can take apart. */
+@Composable
+private fun Apart(content: @Composable () -> Unit) = content()
 
 /** Does [what] for every new [key]. As that is only read in here, nothing around it is composed again. */
 @Composable

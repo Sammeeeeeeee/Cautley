@@ -159,10 +159,15 @@ float2 closer(float x, float2 a, float2 b) {
     return abs(x - b.x) - b.y < abs(x - a.x) - a.y ? b : a;
 }
 
-// They stand in a row, so only the closest one matters. It is looked for once: a loop over them all, in every shape, was more than an emulator could take.
+// They stand in a row, so only the closest one matters. It is looked for once: a loop over them all, in every shape, was more than an emulator could take. One call inside another comes to nothing where there is no graphics chip, as in the tests.
 float2 closest(float x) {
-    float2 a = closer(x, closer(x, pills0.xy, pills0.zw), closer(x, pills1.xy, pills1.zw));
-    return closer(x, a, closer(x, closer(x, pills2.xy, pills2.zw), closer(x, pills3.xy, pills3.zw)));
+    float2 a = closer(x, pills0.xy, pills0.zw);
+    a = closer(x, a, pills1.xy);
+    a = closer(x, a, pills1.zw);
+    a = closer(x, a, pills2.xy);
+    a = closer(x, a, pills2.zw);
+    a = closer(x, a, pills3.xy);
+    return closer(x, a, pills3.zw);
 }
 
 float pill(float2 p, float2 one) {
