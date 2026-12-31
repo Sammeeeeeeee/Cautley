@@ -47,9 +47,9 @@ android {
         isIncludeAndroidResources = true
         all {
             it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
-            // For machines that share the work: -Ppart=1/3 is the first of three.
+            // For machines that share the work: -Ppart=1/3 is the first of three. By 17, as then each takes about as long.
             val (part, of) = (providers.gradleProperty("part").orNull ?: "1/1").split("/").map(String::toInt)
-            it.exclude { file -> !file.isDirectory && Math.floorMod(file.name.substringBefore(".").substringBefore("$").hashCode(), of) != part - 1 }
+            it.exclude { file -> !file.isDirectory && Math.floorMod(file.name.substringBefore(".").substringBefore("$").hashCode() / 17, of) != part - 1 }
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }

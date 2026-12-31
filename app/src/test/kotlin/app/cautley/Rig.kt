@@ -159,6 +159,8 @@ abstract class Rig {
         }
         /** Compose has one line for all tests, to say that something has changed. If a test ends while something waits there, it never gets through, nor does anything after it. */
         override fun after() {
+            // Or its messages would still be there for whichever test comes next.
+            ReflectionHelpers.getStaticField<Notices?>(Notices::class.java, "running")?.onListenerDisconnected()
             ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
         }
         /** The same goes for what comes between two tests, from work still going on in the background. Robolectric has thrown that away, but Compose goes on waiting for it. */
