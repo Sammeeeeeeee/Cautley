@@ -68,7 +68,6 @@ class LookFileTest : Rig() {
         rule.onNode(hasText(text)).performClick()
         settle()
     }
-    private fun until(what: () -> Boolean) = rule.waitUntil(20_000) { settle(); what() }
     private fun says(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
 
     /** Picks [file] in the app that keeps files, which comes up over the launcher. */

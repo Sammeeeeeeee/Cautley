@@ -23,7 +23,6 @@ import java.io.File
 /** Only the tick keeps a wallpaper, and the one before it can be hung again. */
 @Config(qualifiers = "en-rGB-w360dp-h780dp-mdpi")
 class TrialTest : Rig() {
-    private fun wait(until: () -> Boolean) = rule.waitUntil(60_000) { settle(); until() }
     private fun file(name: String) = File(app.filesDir, name)
     private fun tab(name: String) {
         rule.onNode(hasText(name)).performScrollTo().performClick()
@@ -36,13 +35,13 @@ class TrialTest : Rig() {
     private fun tries(wall: Wall) {
         tab(wall.kind.name)
         choose(wall.says)
-        wait { pictures.wall(false) == wall }
+        until { pictures.wall(false) == wall }
     }
     private fun tick() {
         tap("Done")
         shut()
     }
-    private fun shut() = wait { rule.mainClock.advanceTimeBy(500); rule.onAllNodes(hasText("Subjects")).fetchSemanticsNodes().isEmpty() }
+    private fun shut() = until { rule.mainClock.advanceTimeBy(500); rule.onAllNodes(hasText("Subjects")).fetchSemanticsNodes().isEmpty() }
     private fun photo(wall: Wall) = File(app.cacheDir, "${wall.name}.jpg").apply { outputStream().use { wall.paint(app, false, 360, 780).compress(Bitmap.CompressFormat.JPEG, 90, it) } }
     private fun leftovers() = app.filesDir.list()!!.filter { it.matches(Regex(".*\\.\\d+\\..*")) }
     private fun earlier() = pictures.past.map { it.wall ?: "photo" }
@@ -69,9 +68,9 @@ class TrialTest : Rig() {
             walls()
             tries(Wall.Dune)
             tries(Wall.Horse)
-            wait { choices.behind }
+            until { choices.behind }
             leave()
-            wait { pictures.wall(false) == Wall.Silk && !choices.behind }
+            until { pictures.wall(false) == Wall.Silk && !choices.behind }
             shut()
             assertEquals(way, .8f, choices.hides)
             for ((name, bytes) in was) assertArrayEquals("$way $name", bytes, file(name).readBytes())
@@ -95,7 +94,7 @@ class TrialTest : Rig() {
         tick()
         assertEquals(Wall.Horse, pictures.wall(false))
         restart()
-        wait { pictures.day != null }
+        until { pictures.day != null }
         assertEquals(Wall.Horse, pictures.wall(false))
         assertTrue(choices.behind)
         assertEquals(.5f, choices.hides)
@@ -113,7 +112,7 @@ class TrialTest : Rig() {
         find("Done").performClick()
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        wait { pictures.day != null && pictures.wall(false) == Wall.Horse && file("late.jpg").exists().not() }
+        until { pictures.day != null && pictures.wall(false) == Wall.Horse && file("late.jpg").exists().not() }
         shut()
         assertEquals(Wall.Horse, pictures.wall(false))
         assertTrue(choices.behind)
@@ -130,7 +129,7 @@ class TrialTest : Rig() {
         assertEquals("day.jpg${file("day.jpg").lastModified()}", app.getSharedPreferences("home", 0).getString("shared", null))
         assertTrue(leftovers().isNotEmpty())
         restart()
-        wait { pictures.day != null }
+        until { pictures.day != null }
         assertEquals(Wall.Silk, pictures.wall(false))
         assertFalse(choices.behind)
         assertEquals(emptyList<String>(), leftovers())
@@ -149,14 +148,14 @@ class TrialTest : Rig() {
                 shut()
             }
             rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, Intent().setData(Uri.fromFile(photo(Wall.Fuji)))) }
-            wait { pictures.of(false) !== pictures.day }
+            until { pictures.of(false) !== pictures.day }
             assertNull(pictures.wall(false))
             rule.mainClock.advanceTimeBy(1000)
             settle()
             find("Done").assertExists()
             if (gone) tick() else tap("Close")
             shut()
-            wait { pictures.of(false) === pictures.day }
+            until { pictures.of(false) === pictures.day }
             assertEquals(if (gone) null else Wall.Silk, pictures.wall(false))
         }
     }
@@ -173,14 +172,14 @@ class TrialTest : Rig() {
         for (wall in listOf(Wall.Dune, Wall.Silk, Wall.Dune, Wall.Moon)) hang(wall)
         assertEquals("each is there once, and not what hangs", listOf(Wall.Dune, Wall.Silk, "photo"), earlier())
         restart()
-        wait { pictures.past.size == 3 }
+        until { pictures.past.size == 3 }
 
         walls()
         tab("Earlier")
         shot("earlier")
         val photo = pictures.past.last()
         rule.onNode(hasContentDescription("Photo, ", substring = true)).performScrollTo().performClick()
-        wait { pictures.tries(photo) }
+        until { pictures.tries(photo) }
         assertEquals("only tried", 3, pictures.past.size)
         tick()
         assertArrayEquals("not one bit is lost", bytes, file("day.jpg").readBytes())
@@ -190,7 +189,7 @@ class TrialTest : Rig() {
         walls()
         tab("Earlier")
         choose("${Wall.Silk.says}, ${Wall.Silk.by}")
-        wait { pictures.wall(false) == Wall.Silk }
+        until { pictures.wall(false) == Wall.Silk }
         tick()
         assertTrue(file("late.jpg").exists())
         assertEquals(listOf("photo", Wall.Moon, Wall.Dune), earlier())

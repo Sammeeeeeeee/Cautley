@@ -230,6 +230,12 @@ abstract class Rig {
         quiet && quiet()
     }
 
+    /** Waits for the first sign of something, and until it is done: until then a tap may count for nothing. */
+    protected fun until(what: () -> Boolean) {
+        rule.waitUntil(60_000) { settle(); what() }
+        rest()
+    }
+
     /** The threads that all work is done on only say so in words. */
     private fun quiet() = "${Dispatchers.Default.asExecutor()}".let { says -> QUIET.all { it in says } } && shadowOf(Looper.getMainLooper()).isIdle
 
