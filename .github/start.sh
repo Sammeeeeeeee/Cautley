@@ -128,7 +128,8 @@ code() {
 code home || { echo "== code: NOT SHOWN"; bad=1; }
 adb shell cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity
 if code other; then echo "== code: shown with another home app too"; else echo "== code: Android hides it with another home app"; fi
-keep suggests= errands= smart=
+# Whoever listens is started again at once as well.
+adb shell cmd notification disallow_listener app.cautley/app.cautley.Notices; keep suggests= errands= smart=
 
 keep behind=true; stays behind
 # Only a real phone can draw the first three.
