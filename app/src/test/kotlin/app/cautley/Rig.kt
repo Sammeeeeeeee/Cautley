@@ -211,7 +211,7 @@ abstract class Rig {
                     .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, inset(16))).build(),
             )
         }
-        settle()
+        rest()
     }
 
     protected fun settle() {

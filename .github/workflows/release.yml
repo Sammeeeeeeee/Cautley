@@ -38,12 +38,8 @@ jobs:
           tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           if grep -Fxq "v$version" <<< "$tags"; then echo "v$version is already out"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/setup-java@v6
+      - uses: ./.github/actions/ready
         if: steps.version.outputs.new
-        with:
-          distribution: temurin
-          java-version: 21
-          cache: gradle
 
       - name: Key
         if: steps.version.outputs.new
