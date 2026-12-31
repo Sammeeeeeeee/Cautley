@@ -1,8 +1,11 @@
 package app.cautley
 
 import android.app.UiModeManager
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -15,10 +18,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSensor
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 class SettingsTest : Rig() {
@@ -69,6 +74,20 @@ class SettingsTest : Rig() {
             back()
             shows("What’s new")
         }
+        val file = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "1")
+        val saved = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(file, saved)
+        press("Debugging")
+        shot("Debugging")
+        press("Export usage data")
+        rule.waitUntil(20_000) { settle(); saved.size() > 0 }
+        settle()
+        assertTrue("$saved".startsWith("Cautley "))
+        shadowOf(app).nextStartedActivity.run {
+            assertEquals(Intent.ACTION_CHOOSER, action)
+            assertEquals(file, getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        back()
         back()
         back()
         rule.onNode(hasText("Settings")).assertDoesNotExist()

@@ -25,6 +25,7 @@ import android.content.pm.ShortcutInfo
 import android.database.MatrixCursor
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.provider.CalendarContract
@@ -55,7 +56,7 @@ import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowUsageStatsManager.EventBuilder
 import java.io.File
 
-/** What is likely to be done next stands above the search bar, and above the dock if it is all but certain. */
+/** What is likely to be done next stands above the search bar, and above the dock if it can hardly wait. */
 class ErrandsTest : Rig() {
     private val apps: Apps get() = own("apps")
     private val file get() = File(app.filesDir, "errands")
@@ -74,11 +75,12 @@ class ErrandsTest : Rig() {
         app.getSharedPreferences("home", 0).edit().putBoolean("errands", true).commit()
     }
 
-    private fun says(who: String, text: String = "Hi", from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false) = StatusBarNotification(
+    private fun says(who: String, text: String = "Hi", from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false, group: Boolean = false) = StatusBarNotification(
         "app.${from.lowercase()}", "app.${from.lowercase()}", id, null, 10_100, 0, 0,
         Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle(who).setContentText(text).setCategory(Notification.CATEGORY_MESSAGE).setWhen(at)
             .setContentIntent(PendingIntent.getActivity(app, id, Intent("open.$who"), PendingIntent.FLAG_IMMUTABLE)).apply {
                 if (mine) setStyle(Notification.MessagingStyle(Person.Builder().setName("Me").build()).addMessage("Hi", at - 60_000, Person.Builder().setName(who).build()).addMessage("Ho", at, null as Person?))
+                if (group) addExtras(Bundle().apply { putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true) })
             }.build(),
         Process.myUserHandle(), minOf(at, Visit().now),
     )
@@ -119,8 +121,6 @@ class ErrandsTest : Rig() {
         begin(says("Robin"), says("Dad", at = NOON - 3_600_000))
         assertEquals("Robin", names().first())
         assertTrue("${names()}", "Dad" in names() && "Go home" in names())
-        // Nobody asked for more on the home screen: six times is not enough.
-        find("Robin, Messages").assertDoesNotExist()
         list()
         shot("pills")
         find("Robin, Messages").assertIsDisplayed()
@@ -158,10 +158,8 @@ class ErrandsTest : Rig() {
     }
 
     @Test
-    fun `whoever always gets an answer stands above the dock, for a while`() {
-        before("Robin", List(11) { it != 5 })
-        begin(says("Dad"))
-        find("Dad, Messages").assertDoesNotExist()
+    fun `whoever waits for an answer stands above the dock for an hour`() {
+        begin()
         shot("hint_before")
         comes(says("Robin"))
         rule.mainClock.advanceTimeBy(1500)
@@ -177,7 +175,11 @@ class ErrandsTest : Rig() {
         assertEquals(dock, left(), 1f)
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
-        back(NOON + 11 * 60_000)
+        back(NOON + 40 * 60_000)
+        rule.mainClock.advanceTimeBy(1500)
+        settle()
+        find("Robin, Messages").assertIsDisplayed()
+        back(NOON + 61 * 60_000)
         rule.mainClock.advanceTimeBy(1500)
         settle()
         find("Robin, Messages").assertDoesNotExist()
@@ -189,12 +191,11 @@ class ErrandsTest : Rig() {
     }
 
     @Test
-    fun `all who are certain stand there side by side, as far as there is room`() {
+    fun `all who wait stand there side by side, the latest first, as far as there is room`() {
         val all = listOf("Robin", "Dad", "Somebody with a very long name")
-        all.forEachIndexed { i, it -> before(it, List(11) { true }, i) }
-        begin(says("Robin", at = NOON - 120_000))
+        begin(says(all[2], at = NOON - 120_000))
         comes(says("Dad", at = NOON - 60_000))
-        comes(says(all[2]))
+        comes(says("Robin"))
         rule.mainClock.advanceTimeBy(1500)
         settle()
         shot("hints")
@@ -213,6 +214,7 @@ class ErrandsTest : Rig() {
         shot("hint_code")
         find("Copy 482913, Messages").assertIsDisplayed()
         assertEquals("Copy 482913", names().first())
+        assertFalse("${names()}", "Bank" in names())
         tap("Copy 482913, Messages")
         rest()
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
@@ -238,12 +240,16 @@ class ErrandsTest : Rig() {
     }
 
     @Test
-    fun `eight times out of ten is not enough`() {
-        before("Robin", List(12) { it != 5 && it != 9 })
+    fun `whoever seldom gets an answer does not stand there, and a group has to earn it`() {
+        before("Robin", List(4) { it == 0 })
+        before("Dad", List(4) { it > 0 }, 1)
+        before("Family", List(4) { it > 0 }, 2)
+        before("Friends", List(4) { true }, 3)
         begin(says("Robin"))
-        rule.mainClock.advanceTimeBy(1500)
-        settle()
-        find("Robin, Messages").assertDoesNotExist()
+        comes(says("Dad", at = NOON - 1000))
+        for (it in listOf("Family", "Friends", "Neighbours")) comes(says(it, at = NOON - 2000, group = true))
+        assertTrue("${names()}", names().containsAll(listOf("Robin", "Family", "Neighbours")))
+        assertEquals(listOf("Dad", "Friends"), apps.certain(NOON).map(Errand::name))
     }
 
     @Test

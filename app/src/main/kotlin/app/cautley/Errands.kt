@@ -24,7 +24,7 @@ import java.io.File
 class Errand(val id: String, val app: App?, val name: String, val icon: Icon? = null, val shortcut: ShortcutInfo? = null, val call: Call? = null, val intent: PendingIntent? = null, val link: Uri? = null, val code: Code? = null, val at: Long? = call?.at ?: code?.at)
 
 /** Somebody waits for an answer: they have written, or called. */
-class Call(val key: String, val id: String, val owner: String, val name: String, val at: Long, val open: PendingIntent?, val offers: List<Notification.Action>, val answered: Boolean) {
+class Call(val key: String, val id: String, val owner: String, val name: String, val at: Long, val open: PendingIntent?, val offers: List<Notification.Action>, val answered: Boolean, val group: Boolean) {
     companion object {
         fun of(it: StatusBarNotification, rank: Ranking?): Call? = it.notification.run {
             if (flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) return null
@@ -38,7 +38,8 @@ class Call(val key: String, val id: String, val owner: String, val name: String,
             // What the phone itself makes of the message, such as the way to an address in it.
             Call(it.key, "$owner|${chat?.id ?: name}", owner, name, `when`.takeIf { at -> at in 1..it.postTime } ?: it.postTime, contentIntent, rank?.smartActions.orEmpty().filter { !it.title.isNullOrBlank() && it.actionIntent != null },
                 // Whoever writes back in the notification itself has the last word there.
-                extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }?.lastOrNull()?.let { it.senderPerson == null } == true)
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }?.lastOrNull()?.let { it.senderPerson == null } == true,
+                extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
         }
     }
 }
@@ -62,6 +63,11 @@ class Code(val key: String, val owner: String, val number: String, val at: Long)
             else NUMBER.findAll(says).map { it.groupValues[1].filter(Char::isDigit) }.toSet().singleOrNull()?.takeUnless(YEAR::matches)
     }
 }
+
+/** The odds of somebody new, and what it takes to stand above the dock. Much of what is said in a group needs no answer, so there it takes three in a row, or nearly always. */
+const val STRANGER = .75f
+const val LIKELY = .6f
+const val LIKELIER = .85f
 
 /** What was done lately, and who asked for an answer when. It is none of the dock's business, nor the other way round. */
 class Errands(private val context: Context) {
@@ -100,7 +106,7 @@ class Errands(private val context: Context) {
         val now = System.currentTimeMillis()
         val old = known
         known = withContext(disk) {
-            val before = old ?: read()
+            val before = old ?: all()
             val more = seen(maxOf(looked, file.lastModified()))
             Diary(before.did + new.did + more, before.came + new.came).kept { it.id.substringBefore('|') in owners && it.at <= now }.also { if (old == null || it.size != before.size || new.size + more.size > 0) write(it) }
         }
@@ -114,14 +120,15 @@ class Errands(private val context: Context) {
         wits.now.chances(known?.did.orEmpty(), Moment("", System.currentTimeMillis()), waiting)
     }
 
-    suspend fun proven() = withContext(Dispatchers.Default) { known?.proven().orEmpty() }
+    suspend fun odds() = withContext(Dispatchers.Default) { known?.odds().orEmpty() }
 
     suspend fun study() {
-        val past = withContext(disk) { read() }
+        val past = withContext(disk) { all() }
         wits.learn(past.did) { now -> past.came.filter { it.at < now.at && now.at - it.at < 3 * 86_400_000L }.associate { it.id to it.at } }
     }
 
-    private fun read(): Diary {
+    /** Everything that is written down. */
+    fun all(): Diary {
         val all = runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
             val (what, at, until, ahead, id) = line.split('\t').takeIf { it.size == 5 } ?: return@mapNotNull null
             what to Moment(Uri.decode(id), at.toLongOrNull() ?: return@mapNotNull null, until.toLongOrNull() ?: return@mapNotNull null, true, ahead.toIntOrNull() ?: return@mapNotNull null)
@@ -160,10 +167,10 @@ class Diary(val did: List<Moment> = emptyList(), val came: List<Moment> = emptyL
     }
 
     /**
-     * Who may stand above the dock while they wait: those who were the very next thing at least nine of the last ten times that they had waited a minute.
-     * In the Copenhagen data that is right 95 times in 100, where the net at its surest is only right 80 times.
+     * How often each was the very next thing done, of the last ten times that they had waited a minute. It starts from three times out of four, as in the Copenhagen data.
+     * There, whoever waits and is at least [LIKELY] is the next one 80 times in 100, and 90 times if anything at all is done within the hour.
      */
-    fun proven(): Set<String> {
+    fun odds(): Map<String, Float> {
         val right = HashMap<String, MutableList<Boolean>>()
         val counted = HashSet<String>()
         var next = 0
@@ -179,7 +186,7 @@ class Diary(val did: List<Moment> = emptyList(), val came: List<Moment> = emptyL
             if (answer > next && did[answer - 1].id == it.id || !counted.add(it.id)) continue
             right.getOrPut(it.id) { ArrayList() } += did[answer].id == it.id
         }
-        return right.filterValues { it.size >= 10 && it.takeLast(10).count { it } >= 9 }.keys
+        return right.mapValues { (_, all) -> all.takeLast(10).let { (it.count { it } + 3) / (it.size + 4f) } }
     }
 
     private companion object {

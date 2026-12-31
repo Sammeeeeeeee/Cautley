@@ -4,6 +4,8 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
+import android.os.Process
 import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
@@ -128,6 +130,25 @@ class SuggestTest : Rig() {
     }
 
     @Test
+    fun `what it goes by can be looked into, but not who people are, nor what is hidden`() {
+        fun person(name: String) = Uri.encode("${Notices.owner("app.messages", Process.myUserHandle())}|$name")
+        File(app.filesDir, "errands").writeText("did\t${NOW - HOUR}\t${NOW - HOUR}\t60\t${person("Robin")}\ncame\t${NOW - DAY}\t${NOW - DAY}\t60\t${person("Dad")}\ncame\t${NOW - HOUR}\t${NOW - HOUR}\t60\t${person("Robin")}\n")
+        begin()
+        suggest(true)
+        done { apps.hide(apps.all.first { it.name == "Radio" }, true) }
+        val before = apps.dock.map(App::id)
+        tapped(apps.dock[1].name)
+        back(NOW + 60_000)
+        val said = done { apps.report() }.lines().map { it.split('\t') }.groupBy({ it[0] }) { it.drop(1) }
+        assertEquals(listOf(before[1], "2", before.joinToString(" ")), said["shown"]!!.single().drop(1))
+        assertEquals(listOf("other|0", "other|1", "other|0").map { it.replace("other", Notices.owner("app.messages", Process.myUserHandle())) }, (said["did"]!! + said["came"]!!).map { it.last() })
+        assertTrue("${said["used"]}", said["used"]!!.any { "app.maps/" in it.last() })
+        assertTrue("${said["event"]}", listOf("app.desk", "app.maps", "other").all { name -> said["event"]!!.any { it.last() == name } })
+        val all = said.values.flatten().flatten().joinToString()
+        for (it in listOf("Robin", "Dad", "radio")) assertFalse(it, all.contains(it, true))
+    }
+
+    @Test
     fun `off, it writes nothing down and forgets nothing`() {
         begin()
         suggest(true)
@@ -221,11 +242,27 @@ class SuggestTest : Rig() {
         for ((at, name) in listOf(0 to "desk", 5 to "maps", 65 to "notes", 90 to "desk", 91 to "camera", 91 to "browser", 120 to "", 300 to "browser", 310 to "desk", 400 to "phone")) {
             if (name.isEmpty()) event(NOW + at * 1000, "android", UsageEvents.Event.SCREEN_NON_INTERACTIVE) else event(NOW + at * 1000, "app.$name")
         }
-        val seen = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk"), listOf("maps", "notes", "camera", "browser", "phone").associate { "app.$it" to it })
-        assertEquals(
-            listOf("maps from 0 to 65 home", "notes from 65 to 90", "browser from 90 to 120 home", "browser from 300 to 310"),
-            seen.map { "${it.id} from ${(it.at - NOW) / 1000} to ${(it.until - NOW) / 1000}${if (it.home) " home" else ""}" },
-        )
+        fun seen(came: Long) = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk"), listOf("maps", "notes", "camera", "browser", "phone").associate { "app.$it" to it }, came)
+            .map { "${it.id} from ${(it.at - NOW) / 1000} to ${(it.until - NOW) / 1000}${if (it.home) " home" else ""}" }
+        val over = listOf("maps from 0 to 65 home", "notes from 65 to 90", "browser from 90 to 120 home", "browser from 300 to 310")
+        assertEquals("the last one may still be in use", over, seen(NOW + 305_000))
+        assertEquals("until the home screen is back", over + "phone from 310 to 500 home", seen(NOW + 500_000))
+    }
+
+    @Test
+    fun `what was opened from elsewhere counts on the very next return`() {
+        begin()
+        suggest(true)
+        // Out of a notification, and Android does not say yet that the home screen is back.
+        event(NOW + 60_000, "app.notes")
+        back(NOW + 120_000)
+        assertEquals(1, written("notes"))
+        // By now it does, and that it was back a moment before it said so here.
+        event(NOW + 119_960, "app.desk")
+        event(NOW + 130_000, "app.camera")
+        back(NOW + 180_000)
+        assertEquals(1, written("notes"))
+        assertTrue("it was opened from the home screen", file.readLines().last().run { "\t1\t" in this && "app.camera" in this })
     }
 
     @Test
@@ -234,7 +271,7 @@ class SuggestTest : Rig() {
         val before = List(25) { Moment("app.maps/.Main0", NOW - DAY + it * 60_000, NOW - DAY + it * 60_000 + 30_000) }
         habits.wake()
         habits.arrive()
-        habits.add("app.notes/.Main0")
+        habits.add("app.notes/.Main0", emptyList(), emptyList())
         SystemClock.setCurrentTimeMillis(NOW + 40_000)
         habits.arrive()
         habits.learn { before }

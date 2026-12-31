@@ -2,6 +2,7 @@ package app.cautley
 
 import android.app.ActivityOptions
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -23,6 +24,7 @@ import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import android.os.UserHandle
 import android.provider.MediaStore
+import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,6 +34,7 @@ import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
@@ -40,7 +43,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.text.Collator
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -48,10 +54,19 @@ import kotlin.math.pow
 
 const val TOP = 4
 
-/** How long before something begins, and how long after it began or came in, it is all but certain to be done next. */
+/** How long before something begins, and how long after it began or came in, it is likely to be done next. */
 private const val SOON = 120_000L
 private const val LATELY = 600_000L
+/** For how long whoever has written or called may stand above the dock. */
+private const val WAITING = 3_600_000L
+/** How long the dock waits for Android to say what was used meanwhile. */
+private const val PATIENCE = 150L
 private const val ARCHIVE = "app.cautley.ARCHIVE"
+/** What says which app is in front, and whether anybody looks. */
+private val TELLING = setOf(
+    UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.SCREEN_INTERACTIVE, UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+    UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN, UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP,
+)
 /** Work comes, goes, is paused and is resumed. */
 private val SHIFTS = listOf(Intent.ACTION_MANAGED_PROFILE_ADDED, Intent.ACTION_MANAGED_PROFILE_REMOVED, Intent.ACTION_MANAGED_PROFILE_AVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
 
@@ -94,6 +109,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** The likeliest first, if that is wanted. */
     private var suggested = emptyList<String>()
     private val done = context.cautley.errands
+    /** Whether the home screen has come back since the dock was last worked out, and when that was. */
+    private var back = false
     private var arrived = 0L
     private val learning = Mutex()
     private val employer = Employer(context)
@@ -137,8 +154,8 @@ class Apps(private val context: Context, private val choices: Choices) {
         private set
     /** The last call that was joined from here, by when it began. */
     private var joined by mutableStateOf<Long?>(null)
-    /** Whoever is all but certain to get an answer next, while they wait. */
-    private var proven by mutableStateOf(emptySet<String>())
+    /** How surely each gets the next answer when they wait. */
+    private var odds by mutableStateOf(emptyMap<String, Float>())
     /** Every app that Android can lock, and whether it has. */
     var locks by mutableStateOf(emptyMap<String, Boolean>())
         private set
@@ -220,12 +237,11 @@ class Apps(private val context: Context, private val choices: Choices) {
             habits.rest()
             guess()
         }
-        if (habits.on) {
+        if (habits.on) coroutineScope {
+            val told = launch { learn() }
+            // What was used last says the most about what comes next.
+            withTimeoutOrNull(PATIENCE) { told.join() }
             again()
-            val last = habits.last
-            learn()
-            // Mostly Android only confirms what was known here already.
-            if (habits.last != last) again()
         }
         val seen = changes
         val (people, found) = withContext(Dispatchers.Default) {
@@ -340,7 +356,7 @@ class Apps(private val context: Context, private val choices: Choices) {
         if (!choices.errands || !sure) {
             if (!choices.errands) done.rest()
             errands = emptyList()
-            proven = emptySet()
+            odds = emptyMap()
             return
         }
         val mine = all.filter(::fits).groupBy(App::owner)
@@ -356,14 +372,15 @@ class Apps(private val context: Context, private val choices: Choices) {
         val now = System.currentTimeMillis()
         val code = Notices.code?.takeIf { it.owner in mine && now - it.at < LATELY }?.let { Errand("code", mine.getValue(it.owner).first(), "Copy ${it.number}", code = it) }
         errands = listOfNotNull(context.meeting(now, choices), code) + offers.distinctBy(Errand::id).take(3 * TOP)
-        proven = done.proven()
+        odds = done.odds()
     }
 
     /** What the phone makes of a message, such as the way to an address in it. */
     private fun Errand.hints() = call?.offers.orEmpty().map { Errand("$id|${it.title}", app, "${it.title}", it.getIcon(), intent = it.actionIntent) }
 
-    /** What is all but certain: a call that begins, a code that has come in, and whoever nearly always gets their answer straight away. The first of them first. */
-    fun certain(now: Long) = errands.filter { it.at != null && now - it.at in -SOON..<LATELY && it.at != joined && (it.call == null || it.id in proven) }.sortedBy(Errand::at)
+    /** What is likely enough to stand above the dock: a call that begins, a code that has come in, and then whoever waits for an answer, unless they seldom get one. The latest first. */
+    fun certain(now: Long) = errands.filter { it.at != null && now - it.at in -SOON..<(if (it.call == null) LATELY else WAITING) && it.at != joined && (it.call == null || (odds[it.id] ?: STRANGER) >= if (it.call.group) LIKELIER else LIKELY) }
+        .sortedWith(compareBy<Errand> { it.call != null }.thenByDescending(Errand::at))
 
     /** What [app] offers: these [ids], or else what it would show first itself. Only the home app may ask. */
     private fun offered(app: App, ids: List<String>? = null) = runCatching {
@@ -403,28 +420,67 @@ class Apps(private val context: Context, private val choices: Choices) {
 
     /** The home screen is back. */
     fun arrive() {
+        back = true
         arrived = SystemClock.uptimeMillis()
         habits.arrive()
     }
 
-    /** Suggests again, as long as whatever was open still covers the home screen. From then on nothing in the dock moves by itself. */
+    /** Suggests again, once for each return. From then on nothing in the dock moves by itself. */
     private suspend fun again() {
-        if (!habits.on || all.isEmpty() || SystemClock.uptimeMillis() - arrived >= 100) return
+        // After a second somebody may be about to touch it.
+        if (!back || !habits.on || all.isEmpty() || SystemClock.uptimeMillis() - arrived >= 1000) return
         guess()
         arrange()
+        back = false
     }
+
+    /** Android has one of its own for when there is no other. */
+    private fun homes() = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).filter { it.priority >= 0 }.map { it.activityInfo.packageName }.toSet()
 
     /** Which apps were in use [since] then, as far as Android remembers and may tell. */
     private fun seen(since: Long): List<Moment>? = if (!usageAllowed) null else runCatching {
-        // Android has one of its own for when there is no other.
-        val homes = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).filter { it.priority >= 0 }.map { it.activityInfo.packageName }.toSet()
+        val homes = homes()
         val ids = named.filter { fits(it) && it.packageName !in homes }.associate { it.packageName to it.id }
-        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids)
+        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids, habits.left)
     }.getOrNull()
 
     private fun deeds(since: Long): List<Moment> = if (!usageAllowed) emptyList() else runCatching {
         context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).done()
     }.getOrDefault(emptyList())
+
+    /** All that the dock and the pills go by, one thing a line, for whoever looks into how good they are. Whatever is hidden, locked, at work or gone is only another app, and people are numbers. */
+    suspend fun report(): String {
+        seeLocks()
+        val mine = named.filter(::fits)
+        val favourites = choices.favourites
+        return withContext(Dispatchers.IO) {
+            val homes = homes()
+            val (ids, owners) = mine.map(App::id).toSet() to mine.map(App::owner).toSet()
+            val names = mine.map(App::packageName).toSet() + homes
+            val people = HashMap<String, Int>()
+            fun app(id: String) = if (id in ids) id else "other"
+            fun who(id: String) = id.substringBefore('|').let { if (it in owners) it else "other" } + "|" + people.getOrPut(id) { people.size }
+            buildString {
+                fun line(vararg of: Any) = of.joinTo(this, "\t", postfix = "\n")
+                line("on", TimeZone.getDefault().id, "dock ${choices.suggests}", "since ${choices.since}", "pills ${choices.errands}", "usage $usageAllowed")
+                line("homes", homes.joinToString(" "))
+                line("favourites", favourites.joinToString(" ", transform = ::app))
+                for (it in habits.all()) line("used", it.at, it.until, it.home, it.ahead, app(it.id))
+                for ((at, id, place, dock) in habits.shown()) line("shown", at, app(id), place, dock.split(' ').joinToString(" ", transform = ::app))
+                done.all().run {
+                    for (it in did) line("did", it.at, it.until, it.ahead, who(it.id))
+                    for (it in came) line("came", it.at, it.ahead, who(it.id))
+                }
+                if (usageAllowed) runCatching {
+                    val all = context.getSystemService(UsageStatsManager::class.java).queryEvents(0, System.currentTimeMillis())
+                    val event = UsageEvents.Event()
+                    while (all.getNextEvent(event)) if (event.eventType in TELLING) line("event", event.timeStamp, event.eventType, if (event.packageName in names) event.packageName else "other")
+                }
+                // What was learnt here, which only goes with this version.
+                for (it in listOf("hunch", "nudge")) File(context.filesDir, "$it.own").takeIf(File::exists)?.let { own -> line(it, Base64.encodeToString(own.readBytes(), Base64.NO_WRAP)) }
+            }
+        }
+    }
 
     /** What the dock had last, even before a restart. */
     private val slots get() = prefs.getString("top", null)?.split('\n').orEmpty()
@@ -519,7 +575,8 @@ class Apps(private val context: Context, private val choices: Choices) {
     private fun count(app: App, errand: String? = null) {
         opens.add(app.id)
         if (!fits(app)) return
-        habits.add(app.id)
+        fun known(all: List<App>) = all.map { if (fits(it)) it.id else "other" }
+        habits.add(app.id, known(dock), known(next))
         if (errand != null) done.did(errand)
     }
 
