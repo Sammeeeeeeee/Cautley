@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
 /** What Settings opens at: the home screen in small, one of its rooms, an icon for one app, or only widgets. */
 class Page(val app: App? = null, val widgets: Boolean = false, val room: Room? = null)
 
-enum class Room { Weather, Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits, Debugging }
+enum class Room { Weather, World, Icons, Widgets, Shelves, Looks, Search, Hidden, Choice, Gestures, Access, About, Source, Licence, Credits, Debugging }
 
 /** The home screen steps back until all of it can be held, and whatever is touched there can be changed. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -147,6 +147,7 @@ fun Settings(
             FlowRow(Modifier.fillMaxWidth().rising(stage, 2), Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns()) {
                 val each = Modifier.weight(1f)
                 Line("Weather options", palette, each) { path += Room.Weather }
+                Line("World time", palette, each) { path += Room.World }
                 Line("Widgets", palette, each) { path += Room.Widgets }
                 Line("Search", palette, each) { path += Room.Search }
                 Line("Hide and lock", palette, each) { path += Room.Hidden }
@@ -171,6 +172,7 @@ fun Settings(
             Box(Modifier.fillMaxSize().background(palette.ground).clickable(null, null) {}) {
                 when (room) {
                     Room.Weather -> WeatherRoom(choices, context.cautley.forecast, palette, ::back)
+                    Room.World -> WorldRoom(choices, palette, ::back)
                     Room.Icons -> IconRoom(apps, choices, visits, palette, ::back)
                     Room.Widgets -> WidgetRoom(widgets, choices, grants, palette, ::back, tell) { path += Room.Shelves }
                     Room.Shelves -> Shelves(widgets, apps, palette)
