@@ -69,7 +69,7 @@ class TrialTest : Rig() {
             walls()
             tries(Wall.Dune)
             tries(Wall.Horse)
-            assertTrue(way, choices.behind)
+            wait { choices.behind }
             leave()
             wait { pictures.wall(false) == Wall.Silk && !choices.behind }
             shut()

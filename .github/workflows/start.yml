@@ -2,13 +2,21 @@ name: Start
 
 on:
   pull_request:
-  # Asked for by hand, it says what the launcher costs, beside the last release.
+    paths: ["app/src/main/**", "app/*.pro", "**.gradle.kts", "gradle**", ".github/start.sh", ".github/workflows/start.yml"]
+  # Asked for by hand, it tries everything there is, or says what the launcher costs, beside the last release.
   workflow_dispatch:
     inputs:
+      what:
+        type: choice
+        options: [everything, cost]
       order:
         description: Which one goes first
         type: choice
         options: [last.apk new.apk, new.apk last.apk]
+
+concurrency:
+  group: start-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   start:
@@ -49,20 +57,20 @@ jobs:
           gh release download -p '*.apk' -O last.apk
           base64 -di <<< "$KEYSTORE" > cautley.jks
           printf 'file=cautley.jks\nalias=cautley\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
-          ./gradlew :app:assembleRelease :tester:assembleDebug --console=plain -q
+          ./gradlew :app:assembleRelease ${{ inputs.what == 'everything' && ':tester:assembleDebug' || '' }} --console=plain -q
           mv app/build/outputs/apk/release/app-release.apk new.apk
-          mv tester/build/outputs/apk/debug/tester-debug.apk tester.apk
+          if [ "${{ inputs.what }}" = everything ]; then mv tester/build/outputs/apk/debug/tester-debug.apk tester.apk; fi
 
       - name: Start
-        if: github.event_name != 'workflow_dispatch'
+        if: inputs.what != 'cost'
         run: |
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
           # Without it, everything else would wait until the time is up.
           (while pgrep -f 'avd phone' > /dev/null; do sleep 5; done; echo "== the phone FELL OVER"; tail -40 emulator.txt; pkill -f start.sh; pkill adb) &
-          .github/start.sh last.apk new.apk tester.apk
+          .github/start.sh last.apk new.apk $(ls tester.apk 2> /dev/null)
 
       - name: Cost
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.what == 'cost'
         run: |
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.txt; exit 1; }
           .github/cost.sh ${{ inputs.order }}

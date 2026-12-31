@@ -55,8 +55,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
 import org.junit.Rule
 import org.junit.rules.ExternalResource
@@ -219,6 +221,16 @@ abstract class Rig {
         }
     }
 
+    /** Settles until nothing is under way behind the scenes either. To sleep for a while instead is too short on a slow machine, and too long on any other. */
+    protected fun rest() = rule.waitUntil(60_000) {
+        val quiet = quiet()
+        settle()
+        quiet && quiet()
+    }
+
+    /** The threads that all work is done on only say so in words. */
+    private fun quiet() = "${Dispatchers.Default.asExecutor()}".let { says -> QUIET.all { it in says } } && shadowOf(Looper.getMainLooper()).isIdle
+
     /** What [what] comes to. It may wait for something that ends on this very thread, so the thread is not held up. */
     @OptIn(ExperimentalCoroutinesApi::class)
     protected fun <T> done(what: suspend () -> T): T {
@@ -300,6 +312,7 @@ abstract class Rig {
         /** Who else is on the phone, and as what. */
         var second: UserHandle? = null
         var kind = ""
+        private val QUIET = listOf("global CPU queue size = 0,", "blocking tasks = 0,", "CPUs acquired = 0}")
         /** 21 June 2026, 10:23:38 in London. */
         const val NOON = 1_782_033_818_000L
         val CLOCK = SemanticsMatcher("the clock") { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Change the clock" }

@@ -55,7 +55,7 @@ class PlayerTest : Rig() {
 
     private fun rise() = rule.onNodeWithText("Running Up That Hill").fetchSemanticsNode().boundsInRoot.center.y
     private fun column(says: String) = find(says).fetchSemanticsNode().boundsInRoot.center.x
-    private fun rest() {
+    private fun pass() {
         rule.mainClock.advanceTimeBy(1500)
         settle()
     }
@@ -63,7 +63,7 @@ class PlayerTest : Rig() {
     @Test
     fun `what the app offers has a row of its own, which comes and goes`() {
         start()
-        rest()
+        pass()
         shot("player")
         val high = rise()
         tap("Like")
@@ -75,7 +75,7 @@ class PlayerTest : Rig() {
         find("Unlike").assertExists()
 
         shadowOf(player).executeOnPlaybackStateChanged(plays())
-        rest()
+        pass()
         shot("plain")
         find("Shuffle").assertDoesNotExist()
         assertTrue(rise() > high + 40 * 3)
@@ -84,12 +84,12 @@ class PlayerTest : Rig() {
     @Test
     fun `the cover of the same song is only made once`() {
         start()
-        rest()
+        pass()
         val music = own<Music>("music")
         val cover = music.cover
         fun again() {
             rule.activityRule.scenario.run { moveToState(Lifecycle.State.CREATED); moveToState(Lifecycle.State.RESUMED) }
-            repeat(3) { rest(); Thread.sleep(50) }
+            repeat(3) { pass(); rest() }
         }
         again()
         assertNotNull(cover)
@@ -104,7 +104,7 @@ class PlayerTest : Rig() {
     fun `no more come than there is room for`() {
         start()
         shadowOf(player).executeOnPlaybackStateChanged(plays("A", "B", "C", "D"))
-        rest()
+        pass()
         shot("many")
         find("C").assertExists()
         find("D").assertDoesNotExist()
@@ -114,7 +114,7 @@ class PlayerTest : Rig() {
     @Test
     fun `every button stands above an icon of the dock`() {
         start()
-        rest()
+        pass()
         fun check() {
             assertEquals(column("Browser"), column("Shuffle"), 1.5f)
             assertEquals(column("Widgets"), column("Next"), 1.5f)
@@ -133,7 +133,7 @@ class PlayerTest : Rig() {
         check()
         assertTrue(column("Next") < wide - 20)
         rule.onRoot().performTouchInput { up() }
-        rest()
+        pass()
         assertEquals(wide, column("Next"), 1.5f)
     }
 
