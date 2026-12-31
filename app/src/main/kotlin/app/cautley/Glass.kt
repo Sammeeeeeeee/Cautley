@@ -98,10 +98,14 @@ private fun RuntimeShader.look(stage: Stage, colours: Colours, seen: Boolean) {
     val menu = stage.menu
     set("menu", if (motion.menu > .01f) menu else Rect(menu.center, 0f))
     val pills = stage.pills
+    // They stand in a row, except for the one that is held.
+    val row = pills.sortedBy(Rect::height).getOrNull(pills.size / 2)
+    val odd = row?.let { pills.maxBy { one -> kotlin.math.abs(one.height - it.height) } }
     fun middle(i: Int) = pills.getOrNull(i)?.center?.x ?: -1e5f
     fun half(i: Int) = pills.getOrNull(i)?.let { it.width / 2 } ?: 0f
     for (i in 0 until PILLS step 2) setFloatUniform("pills${i / 2}", middle(i), half(i), middle(i + 1), half(i + 1))
-    setFloatUniform("row", pills.firstOrNull()?.center?.y ?: 0f, pills.firstOrNull()?.let { it.height / 2 } ?: 0f)
+    setFloatUniform("row", row?.center?.y ?: 0f, row?.let { it.height / 2 } ?: 0f)
+    if (row != null && odd != null) setFloatUniform("hop", odd.center.x, odd.center.y - row.center.y, (odd.height - row.height) / 2) else setFloatUniform("hop", 0f, 0f, 0f)
     setFloatUniform("menuBend", minOf(26 * stage.dp, menu.minDimension / 2))
     setFloatUniform("dp", stage.dp)
     setFloatUniform("dark", colours.run { lerp(if (home.dark) 1f else 0f, if (list.dark) 1f else 0f, stage.paged) })
@@ -133,6 +137,7 @@ uniform float4 pills1;
 uniform float4 pills2;
 uniform float4 pills3;
 uniform float2 row;
+uniform float3 hop;
 uniform float photo;
 uniform float milk;
 uniform float frost;
@@ -161,7 +166,8 @@ float2 closest(float x) {
 }
 
 float pill(float2 p, float2 one) {
-    return pill(p, float4(one.x, row.x, one.y, row.y), min(row.y, one.y));
+    float2 at = abs(one.x - hop.x) < 0.5 ? row + hop.yz : row;
+    return pill(p, float4(one.x, at.x, one.y, at.y), min(at.y, one.y));
 }
 
 float shape(float2 p, float2 one) {

@@ -289,6 +289,45 @@ class ErrandsTest : Rig() {
     }
 
     @Test
+    fun `whatever is held can be put away, until there is something new or for good`() {
+        val now = Visit().now
+        fun hold(what: String, then: String) {
+            find("$what, Messages").performTouchInput { longClick() }
+            settle()
+            shot("pill held")
+            rule.onNode(hasText(then)).performClick()
+            rest()
+            assertNull("nothing is opened", shadowOf(app).nextStartedActivity)
+        }
+        begin(says("Robin", at = now - 1_200_000), says("Dad", at = now - 1_800_000))
+        hold("Robin", "Dismiss")
+        find("Robin, Messages").assertDoesNotExist()
+        find("Dad, Messages").assertIsDisplayed()
+        assertFalse("nor in the list", "Robin" in names())
+        comes(says("Robin", at = now - 600_000))
+        find("Robin, Messages").assertIsDisplayed()
+
+        hold("Robin", "Never show")
+        find("Robin, Messages").assertDoesNotExist()
+        rule.onNode(hasText("Undo")).performClick()
+        rest()
+        find("Robin, Messages").assertIsDisplayed()
+
+        hold("Robin", "Never show")
+        comes(says("Robin", at = now - 1000))
+        find("Robin, Messages").assertDoesNotExist()
+        restart()
+        rule.waitUntil(20_000) { settle(); "Dad" in names() }
+        rest()
+        assertFalse("${names()}", "Robin" in names())
+        // Switched on again, all may ask again.
+        done { apps.plan(false) }
+        done { apps.plan(true) }
+        rest()
+        assertTrue("${names()}", "Robin" in names())
+    }
+
+    @Test
     fun `what is hidden is neither shown nor written down`() {
         before("Robin", List(12) { true })
         begin(says("Robin"))

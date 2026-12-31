@@ -217,6 +217,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     val lift = remember { Lift(scope) }
     val carry = remember(stage) { Carry(scope, stage, apps, lift, feel) }
     var held by remember { mutableStateOf<Held?>(null) }
+    var refused by remember { mutableStateOf<Errand?>(null) }
     var chosen by remember { mutableStateOf(Page()) }
     val away by remember { derivedStateOf { !chosen.sheet && motion.settings >= .001f } }
     var opening by remember { mutableStateOf<Opening?>(null) }
@@ -270,7 +271,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             open = { app, from -> open(app, if (motion.listOpen || motion.lettersOpen || app.home == null) app.list else app.home, from) },
             hold = { app, from ->
                 feel.lift()
-                lift.pop(app)
+                lift.pop(app.id)
                 keyboard?.hide()
                 scope.launch {
                     val offers = apps.shortcuts(app)
@@ -279,6 +280,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     // By now it may be on its way along the dock instead.
                     if (carry.app != null) return@launch
                     held = Held(app, offers, archivable, locked)
+                    refused = null
+                    stage.pilled = false
                     stage.held = from
                     motion.moveMenu(true)
                 }
@@ -360,6 +363,15 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
     LaunchedEffect(choices.suggests, choices.errands) { Night.plan(context) }
     fun start(it: Errand, from: Rect) {
         if (apps.open(it, from.pixels(), view.opening(from))) visit.gone = true
+    }
+    fun hold(it: Errand, from: Rect) {
+        feel.lift()
+        lift.pop(it.id)
+        held = null
+        refused = it
+        stage.pilled = true
+        stage.held = from
+        motion.moveMenu(true)
     }
     val hits = rememberCatch(apps, choices.smart, visit, query.text, if (sure) found.size else 0, ::start)
     Each({ visit.covered }) { if (!visit.covered) motion.rise() }
@@ -717,12 +729,12 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
             Settled(air, stage)
             TopApps(top, true, { apps.latest }, sought, list, stretch, carry, lift, stage, colours)
             Letters(stage, page)
-            Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, stage, palette, ::start)
+            Hints({ if (lesson == null) apps.certain(visit.now) else emptyList() }, { apps.leaving }, stage, palette, lift, ::start, ::hold)
             if (!motion.listOpen && !motion.lettersOpen && !motion.lookOpen) DockTargets(top, pressed, stage, taps, carry)
             Search(query, field, stage, page, if (typed && !sure) query.text.toString() else null, elsewhere) {
                 hits.go(if (atWork) apps.work.firstOrNull() else found.firstOrNull()?.app, Rect(Offset(stage.column, stage.first), ICON / 2 * stage.dp), taps)
             }
-            Shelf({ apps.errands }, typed, stage, page, ::start)
+            Shelf({ apps.errands }, apps, typed, stage, page, lift, ::start, ::hold)
             SearchTarget(stage, feel)
             if (apps.work.isNotEmpty()) Door(stage, page, !typed, news)
             if (widgets.editing != null) Box(Modifier.fillMaxSize().clickable(null, null) { widgets.edit(null) })
@@ -759,6 +771,10 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
         }, { chosen = Page(it); motion.moveSettings(true) }) { app, instead ->
             motion.moveMenu(false)
             scope.launch { apps.favourite(app, instead) }
+        }
+        Refuse(refused, stage, if (motion.listOpen) page else palette) { it, ever ->
+            scope.launch { apps.dismiss(it, ever) }
+            if (ever) told = Note("Won’t show again", { scope.launch { apps.welcome(it) } })
         }
         Settings(apps, choices, pictures, music, widgets, { visit.arrivals }, chosen, stage, colours.page, home, night, files, { told = it }, {
             touched = false

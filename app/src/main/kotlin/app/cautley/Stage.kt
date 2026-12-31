@@ -177,8 +177,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The pills float above the search bar, which they come out of. They make way for whatever is typed, and for work. */
     var shelved by mutableStateOf(false)
     var stocked by mutableStateOf({ 0f })
-    /** The middle of each, and half its width. */
-    var lined by mutableStateOf({ emptyList<Offset>() })
+    /** Where each is, from the middle of the row. The one that is held is a little bigger and higher. */
+    var lined by mutableStateOf({ emptyList<Rect>() })
     val chip = with(density) { max(44 * dp, 15.sp.toPx() * 1.7f + 8 * dp) }
     val tier = chip + 10 * dp
     val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
@@ -187,20 +187,21 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** What is likeliest stands above the dock, as long as nothing else is open, and the clock makes room for it. */
     var hints by mutableStateOf(false)
     var hinted by mutableStateOf({ 0f })
-    /** The middle of each from where the dock begins, and half its width. */
-    var stood by mutableStateOf({ emptyList<Offset>() })
-    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
+    /** The same, from where the dock begins. */
+    var stood by mutableStateOf({ emptyList<Rect>() })
+    /** Whether the menu is that of a pill. It leaves them where they are, and that of an app needs the room. */
+    var pilled by mutableStateOf(false)
+    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (if (pilled) 1f else 1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
     val hintY get() = glass.top - 12 * dp * above - chip / 2 * lerp(.7f, 1f, above) + (1 - above.coerceAtMost(1f)) * 30 * dp
 
     /** All of them that can be seen. */
     val pills: List<Rect>
         get() {
-            fun pill(x: Float, y: Float, half: Size) = Rect(x - half.width, y - half.height, x + half.width, y + half.height)
-            if (above > .01f) return lerp(.7f, 1f, above).let { by -> stood().map { pill(side + it.x * by, hintY, Size(it.y, chip / 2) * by) } }.filter { it.width >= chip / 2 }
+            if (above > .01f) return lerp(.7f, 1f, above).let { by -> stood().map { Rect(it.left * by, it.top * by, it.right * by, it.bottom * by).translate(side, hintY) } }.filter { it.width >= chip / 2 }
             if (shelf < .01f * tier) return emptyList()
             // At first none of them reaches further than the search bar.
             val edge = lerp(bar.left, -200 * dp, shelf / tier)
-            return lined().map { pill(it.x, shelfY, Size(it.y, chip / 2)) }.map { it.copy(left = max(it.left, edge), right = min(it.right, size.width - edge)) }
+            return lined().map { it.translate(0f, shelfY) }.map { it.copy(left = max(it.left, edge), right = min(it.right, size.width - edge)) }
                 .filter { it.right > 0 && it.left < size.width && it.width >= chip / 2 }.take(PILLS)
         }
     /** Figures reach behind the dock, but not behind so small a thing. */
@@ -233,7 +234,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var menuSize by mutableStateOf(Size.Zero)
     val menuOpen: Rect
         get() {
-            val left = (held.center.x - 36 * dp).coerceIn(SIDE * dp, max(SIDE * dp, size.width - SIDE * dp - menuSize.width))
+            val left = (if (pilled) held.left else held.center.x - 36 * dp).coerceIn(SIDE * dp, max(SIDE * dp, size.width - SIDE * dp - menuSize.width))
             val top = if (held.center.y < size.height * .45f) held.bottom + 14 * dp else min(held.top, glass.top + 12 * dp) - 22 * dp - menuSize.height
             return Rect(Offset(left, top), menuSize)
         }

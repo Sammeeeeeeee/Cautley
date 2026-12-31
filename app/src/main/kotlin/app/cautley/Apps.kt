@@ -365,17 +365,37 @@ class Apps(private val context: Context, private val choices: Choices) {
         val mine = named.filter(::fits).groupBy(App::owner)
         done.learn(named.map(App::owner).toSet() - mine.keys, ::deeds)
         val calls = Notices.calls.filter { it.owner in mine }.sortedByDescending(Call::at).distinctBy(Call::id)
-        val chances = done.chances(calls.associate { it.id to it.at }).entries.sortedByDescending { it.value }.map { it.key }.take(3 * TOP)
         val waiting = calls.associateBy(Call::id)
+        val chances = done.chances(calls.associate { it.id to it.at }).entries.sortedByDescending { it.value }.map { it.key }.filterNot { id -> done.away(id, waiting[id]?.at) }.take(3 * TOP)
         val offers = withContext(Dispatchers.IO) {
             val known = (chances - waiting.keys).groupBy { it.substringBefore('|') }.flatMap { (owner, ids) -> mine[owner].orEmpty().take(1).flatMap { offered(it, ids.map { it.substringAfter('|') }) } }.associateBy(Errand::id)
-            val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting } }
+            val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting && !done.away(it) } }
             chances.mapNotNull { id -> known[id] ?: waiting[id]?.let { Errand(id, mine.getValue(it.owner).first(), it.name, call = it) } }.flatMap { listOf(it) + it.hints() } + more
         }
         val now = System.currentTimeMillis()
         val code = Notices.code?.takeIf { it.owner in mine && now - it.at < LATELY }?.let { Errand("code", mine.getValue(it.owner).first(), "Copy ${it.number}", code = it) }
-        errands = listOfNotNull(context.meeting(now, choices), code) + offers.distinctBy(Errand::id).take(3 * TOP)
+        errands = listOfNotNull(context.meeting(now, choices), code).filterNot(done::away) + offers.distinctBy(Errand::id).filterNot(done::away).take(3 * TOP)
         odds = done.odds()
+    }
+
+    /** On its way out. It shrinks before the others close up. */
+    var leaving by mutableStateOf<String?>(null)
+        private set
+    fun away(errand: Errand) = done.away(errand)
+
+    /** Puts [errand] away until there is something new, or for good. */
+    suspend fun dismiss(errand: Errand, ever: Boolean) {
+        done.put(errand, ever)
+        leaving = errand.id
+        delay(260)
+        errands = errands.filterNot(done::away)
+        leaving = null
+        plan()
+    }
+
+    suspend fun welcome(errand: Errand) {
+        done.bring(errand)
+        plan()
     }
 
     /** What the phone makes of a message, such as the way to an address in it. */

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -75,8 +76,7 @@ fun Menu(
     val motion = stage.motion
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val shown by remember { derivedStateOf { motion.menuOpen || motion.menu > .01f } }
-    if (held == null || !shown) return
+    if (held == null || !motion.popped()) return
     var swapping by remember(held) { mutableStateOf(false) }
     val app = held.app
     val pinned = app.id in choices.favourites
@@ -97,24 +97,8 @@ fun Menu(
         }
     }
     val across = if (deeds.size > if (LocalDensity.current.fontScale < 1.3f) 6 else 4) (deeds.size + 1) / 2 else deeds.size
-    if (motion.menuOpen) Box(Modifier.fillMaxSize().clickable(null, null) { motion.moveMenu(false) })
-    Column(
-        Modifier
-            .offset { stage.menuOpen.topLeft.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
-            .onSizeChanged { stage.menuSize = it.toSize() }
-            .graphicsLayer {
-                val whole = stage.menuOpen
-                val now = stage.menu
-                transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = now.width / whole.width.coerceAtLeast(1f)
-                scaleY = now.height / whole.height.coerceAtLeast(1f)
-                translationX = now.left - whole.left
-                translationY = now.top - whole.top
-                alpha = smooth(.3f, .9f, motion.menu)
-            }
-            .width(min(if (swapping) 224f else if (across > 5) 340f else 316f, stage.size.width / stage.dp - 2 * SIDE).dp),
-    ) {
-        if (swapping) return@Column Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Popup(stage, if (swapping) 224f else if (across > 5) 340f else 316f) {
+        if (swapping) return@Popup Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             apps.dock.forEach { old ->
                 Canvas(
                     Modifier.weight(1f).height(72.dp).semantics { contentDescription = "Replace ${old.name}" }
@@ -139,6 +123,49 @@ fun Menu(
             }
         }
     }
+}
+
+/** What can be done with the pill being held. */
+@Composable
+fun Refuse(errand: Errand?, stage: Stage, palette: Palette, dismiss: (Errand, Boolean) -> Unit) {
+    if (errand == null || !stage.motion.popped()) return
+    fun act(ever: Boolean) {
+        stage.motion.moveMenu(false)
+        dismiss(errand, ever)
+    }
+    Popup(stage, 200f) {
+        Row(Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 6.dp)) {
+            Act("Dismiss", palette, { cross(it, .3f) }) { act(false) }
+            Act("Never show", palette, { eye(it, shut = true) }) { act(true) }
+        }
+    }
+}
+
+@Composable
+private fun Motion.popped() = remember { derivedStateOf { menuOpen || menu > .01f } }.value
+
+/** The glass opens out of what is held. A tap beside it closes it. */
+@Composable
+private fun Popup(stage: Stage, wide: Float, what: @Composable ColumnScope.() -> Unit) {
+    val motion = stage.motion
+    if (motion.menuOpen) Box(Modifier.fillMaxSize().clickable(null, null) { motion.moveMenu(false) })
+    Column(
+        Modifier
+            .offset { stage.menuOpen.topLeft.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+            .onSizeChanged { stage.menuSize = it.toSize() }
+            .graphicsLayer {
+                val whole = stage.menuOpen
+                val now = stage.menu
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = now.width / whole.width.coerceAtLeast(1f)
+                scaleY = now.height / whole.height.coerceAtLeast(1f)
+                translationX = now.left - whole.left
+                translationY = now.top - whole.top
+                alpha = smooth(.3f, .9f, motion.menu)
+            }
+            .width(min(wide, stage.size.width / stage.dp - 2 * SIDE).dp),
+        content = what,
+    )
 }
 
 @Composable
