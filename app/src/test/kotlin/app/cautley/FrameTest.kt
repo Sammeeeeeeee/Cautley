@@ -2,6 +2,7 @@ package app.cautley
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.graphics.drawable.Icon
 import android.os.Process
@@ -67,7 +68,8 @@ class FrameTest : Rig() {
         File(app.filesDir, "errands").writeText((1..12).joinToString("\n") { (NOON - it * 7_200_000L).let { at -> "came\t$at\t$at\t0\t$owner%7CRobin\ndid\t${at + 120_000}\t${at + 150_000}\t60\t$owner%7CRobin" } })
         choices.errands = true
         val ears = Robolectric.buildService(Notices::class.java).create().get()
-        val says = Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle("Robin").setCategory(Notification.CATEGORY_MESSAGE).setWhen(visit.now).build()
+        val says = Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle("Robin").setCategory(Notification.CATEGORY_MESSAGE).setWhen(visit.now)
+            .addAction(Notification.Action.Builder(null, "Reply", null).addRemoteInput(RemoteInput.Builder("says").build()).build()).build()
         shadowOf(ears).addActiveNotification(@Suppress("DEPRECATION") StatusBarNotification("app.messages", "app.messages", 1, null, 10_100, 0, 0, says, Process.myUserHandle(), visit.now))
         start()
         ears.onListenerConnected()

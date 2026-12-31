@@ -36,7 +36,7 @@ def replayed(net, who, i):
     """At which place of the dock and of what follows it each of the moments [i] would have been, and how much changed in the dock each time. As in Habits.kt, what is there stays unless something is clearly likelier."""
     places, moved, dock = [], 0, set()
     for part in i.split(128):
-        scores, known = net(who, part)
+        scores, known = net(who, part, 2000)
         chances = scores / scores.sum(1, keepdim=True) if net is most else scores.softmax(1) * known
         for k, chance in zip(part.tolist(), chances.tolist()):
             more = .05 if who["at"][k] - who["at"][k - 1] < 600 / 86400 else .02

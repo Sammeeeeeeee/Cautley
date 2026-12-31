@@ -36,6 +36,8 @@ class Habits(private val context: Context) {
     private var known = emptyList<Moment>()
     private var own = emptyList<Moment>()
     private var showed = ""
+    /** Whether what is written down is from before 0.11, which took every change from app to app for an opening from here. */
+    private var mixed = false
     /** Since when the home screen is there. */
     private var here = System.currentTimeMillis()
     /** By when whatever was open before is over. Android has the home screen back a little before it is told here, and looking only from then on would miss that. */
@@ -47,6 +49,7 @@ class Habits(private val context: Context) {
     suspend fun wake() {
         val now = System.currentTimeMillis()
         known = withContext(disk) {
+            mixed = file.exists() && file.useLines { it.firstOrNull() } != HEAD
             all().filter { now - it.at in 0..LONG }.takeLast(MANY).also(::write)
                 // The first time is slow, so it is not left to the moment when the home screen comes.
                 .also { foresee(hunch, it, Moment("", now)) }
@@ -82,23 +85,27 @@ class Habits(private val context: Context) {
         showed += "$here\t$id\t${(dock + next).indexOf(id) + 1}\t${dock.joinToString(" ")}\n"
     }
 
-    /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. */
+    /** Writes down what is over. If Android has [seen] what there was since some time, that is worth more than what was opened from here. What is [mixed] is made again, as far as Android remembers. */
     suspend fun learn(seen: (Long) -> List<Moment>?) = withContext(NonCancellable) {
         if (!on) return@withContext
-        val since = known.lastOrNull()?.until ?: 0
+        val since = if (mixed) 0 else known.lastOrNull()?.until ?: 0
         val over = own.filter { it.until != OPEN }
         val stood = showed.also { showed = "" }
-        val new = withContext(disk) {
+        val (old, new) = withContext(disk) {
             val all = seen(since)?.ifEmpty { null }?.map {
                 // An app can have several icons, and only here it is known which it was.
                 val mine = over.find { own -> own.id.substringBefore('/') == it.id.substringBefore('/') && abs(own.at - it.at) < 5000 }
                 if (mine == null) it else Moment(mine.id, it.at, it.until, it.home, it.ahead)
             }
             runCatching { shown.appendText(stood) }
-            (all ?: over).filter { it.at >= since }.also { runCatching { file.appendText(it.joinToString("", transform = ::line)) } }
+            if (mixed && all != null) {
+                mixed = false
+                val told = all.map(Moment::id).toSet()
+                (known.filter { it.at < all.first().at || it.id !in told } + all).sortedBy(Moment::at).also(::write) to emptyList()
+            } else known to (all ?: over).filter { it.at >= since }.also { runCatching { file.appendText(it.joinToString("", transform = ::line)) } }
         }
         if (!on) return@withContext
-        known = (known + new).takeLast(MANY)
+        known = (old + new).takeLast(MANY)
         // Android can be a little late, and then the last one is still to come.
         own = own.filter { it !in over || it.until - 1000 > (known.lastOrNull()?.until ?: 0) }
     }
@@ -136,7 +143,7 @@ class Habits(private val context: Context) {
     private fun write(all: List<Moment>) {
         val new = File(file.path + ".new")
         runCatching {
-            new.writeText(all.joinToString("", transform = ::line))
+            new.writeText(all.joinToString("", if (mixed) "" else "$HEAD\n", transform = ::line))
             new.renameTo(file)
         }
     }
@@ -145,7 +152,8 @@ class Habits(private val context: Context) {
         /** Until when an app is in use that still is. */
         const val OPEN = Long.MAX_VALUE
         val LONG = TimeUnit.DAYS.toMillis(56)
-        const val MANY = 2000
+        const val MANY = 6000
+        const val HEAD = "2"
         const val FEW = 20
     }
 }
@@ -153,13 +161,15 @@ class Habits(private val context: Context) {
 /**
  * What Android has seen, one app after the other. What is none of these [ids], by their packages, only ends the one before.
  * Android can be late to say that the home screen is back. So whatever is still open was left by the time it [came].
+ * What the phone came with often shows itself whenever somebody goes home or changes from app to app. So another home screen than [mine] only counts as one until that was there, or not at all if it was [before].
  */
-fun UsageEvents.moments(homes: Set<String>, ids: Map<String, String>, came: Long = 0): List<Moment> = buildList {
+fun UsageEvents.moments(homes: Set<String>, ids: Map<String, String>, mine: String, before: Boolean, came: Long = 0): List<Moment> = buildList {
     val event = UsageEvents.Event()
     var front = ""
     var since = 0L
     /** When the home screen came from which it was opened. */
     var home = 0L
+    var met = before
     fun left(at: Long) = ids[front]?.let { add(Moment(it, if (home > 0) home else since, at, home > 0)) }
     while (getNextEvent(event)) {
         val next = when (event.eventType) {
@@ -172,8 +182,9 @@ fun UsageEvents.moments(homes: Set<String>, ids: Map<String, String>, came: Long
         // Some apps only pass on to another.
         if (front in homes || front == "" || now - since >= 1000) {
             left(now)
-            home = if (front in homes && next !in homes) since else 0
+            home = if (front in homes && next !in homes && (front == mine || !met)) since else 0
         }
+        if (next == mine) met = true
         front = next
         since = now
     }
@@ -200,11 +211,12 @@ fun foresee(hunch: Hunch, past: List<Moment>, now: Moment): Map<String, Float> {
     }
 }
 
-/** What was opened around this time on the last days of a kind: on how many of them, and how seldom otherwise. All of that is 1. */
+/** What was opened around this time on three days of a kind or more: on how many of the last ones, and how seldom otherwise. All of that is 1. */
 private fun List<Moment>.habits(now: Moment, weekend: Boolean): Map<String, Float> {
     val ever = HashMap<String, Float>()
     val here = HashMap<String, Float>()
     val due = HashMap<String, Float>()
+    val times = HashMap<String, Int>()
     val seen = HashSet<Pair<String, Long>>()
     var day = Long.MIN_VALUE
     var days = 0
@@ -222,9 +234,11 @@ private fun List<Moment>.habits(now: Moment, weekend: Boolean): Map<String, Floa
             weight = half(days++ / 3f)
             sum += weight
         }
-        if (seen.add(it.id to day)) due.merge(it.id, weight, Float::plus)
+        if (!seen.add(it.id to day)) continue
+        due.merge(it.id, weight, Float::plus)
+        times.merge(it.id, 1, Int::plus)
     }
-    return due.mapValues { (id, it) -> it / sum * here.getValue(id) / ever.getValue(id) }
+    return due.filterKeys { times.getValue(it) >= 3 }.mapValues { (id, it) -> it / sum * here.getValue(id) / ever.getValue(id) }
 }
 
 /** The likeliest first. What is in the [dock] only goes for something clearly likelier, in one [sitting] more so than after a break, or twice as likely. */

@@ -659,7 +659,7 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                     motion.drag(-over / stage.travel)
                     tracker.addPointerInputChange(start)
                     var opens = motion.past
-                    verticalDrag(start.id) {
+                    val mine = verticalDrag(start.id) {
                         tracker.addPointerInputChange(it)
                         motion.drag(-it.positionChange().y / stage.travel)
                         it.consume()
@@ -667,7 +667,8 @@ fun Launcher(apps: Apps, choices: Choices, pictures: Pictures, music: Music, wid
                         opens = motion.past
                         feel.step()
                     }
-                    motion.settle(-tracker.calculateVelocity().y / stage.travel)
+                    // Android takes the finger away for its home gesture, which is about to bring up search itself. With the list on its way already, it would put that away.
+                    if (mine) motion.settle(-tracker.calculateVelocity().y / stage.travel) else motion.move(false)
                 }
             },
     ) {
