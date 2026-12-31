@@ -1,4 +1,5 @@
 """Makes app/src/main/res/raw/hunch and nudge, which say how likely each app is to be opened next, and each thing to be done in one. Hunch.kt runs them, and goes on teaching them.
+The hunch in there is still the one of 0.9.1, which learnt from LiveLab alone (git show 35e05a8:tools/hunch.py). On a real phone it is as good as the later ones, and leaves the dock alone more often.
 
     pip install torch
     python3 tools/hunch.py data app/src/main/res/raw

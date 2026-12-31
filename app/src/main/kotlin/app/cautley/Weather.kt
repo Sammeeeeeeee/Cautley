@@ -142,7 +142,7 @@ data class Town(val name: String, val north: Double, val east: Double) {
         }
 
         /** The city that the phone's time zone is named after. It takes no permission to know that. */
-        fun usual(context: Context) = TimeZone.getDefault().id.let { zone -> context.city(zone)?.let { (north, east) -> Town(zone.substringAfterLast('/').replace('_', ' '), north, east) } }
+        fun usual(context: Context) = TimeZone.getDefault().id.let { zone -> context.city(zone)?.let { (north, east) -> Town(called(zone), north, east) } }
     }
 }
 
@@ -195,13 +195,18 @@ class Forecast(private val context: Context, private val choices: Choices) {
     }.getOrNull()
 
     /** Places with this [name], the likeliest first, or null if there is no way to know. */
-    suspend fun find(name: String): List<Town>? = withContext(Dispatchers.IO) {
+    suspend fun find(name: String) = find(name) { says, it -> Town(says, it.getDouble("latitude"), it.getDouble("longitude")) }
+
+    /** The same, for the time there. */
+    suspend fun abroad(name: String) = find(name) { says, it -> Abroad.of(says, it.optString("timezone")) }
+
+    private suspend fun <T : Any> find(name: String, read: (String, JSONObject) -> T?): List<T>? = withContext(Dispatchers.IO) {
         if (name.isBlank()) return@withContext emptyList()
         runCatching {
             val all = JSONObject(ask("$NAMES?count=5&language=${Locale.getDefault().language}&name=${URLEncoder.encode(name.trim(), "UTF-8")}")).optJSONArray("results") ?: JSONArray()
-            List(all.length()) { all.getJSONObject(it) }.map {
+            List(all.length()) { all.getJSONObject(it) }.mapNotNull {
                 val more = listOf("admin1", "country").map { key -> it.optString(key) }.filter(String::isNotEmpty)
-                Town((listOf(it.getString("name")) + more).distinct().joinToString(", "), it.getDouble("latitude"), it.getDouble("longitude"))
+                read((listOf(it.getString("name")) + more).distinct().joinToString(), it)
             }
         }.getOrNull()
     }

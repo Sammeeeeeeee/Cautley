@@ -1,15 +1,20 @@
 package app.cautley
 
+import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 /** However the home screen comes back, the dock ends up as wide as it was, and where it was. */
@@ -59,6 +64,28 @@ class ReturnTest : Rig() {
         pass(2000)
         assertEquals(rest, dock())
     }
+
+    /** Android watches the finger too. Once it knows the home gesture it takes the finger away, and asks for home when that lifts. */
+    @Test
+    fun `a swipe up from the very bottom brings up search, however late Android takes it over`() {
+        begin()
+        for (steps in 0..6) {
+            rule.onRoot().performTouchInput {
+                down(Offset(centerX, height - 20f))
+                repeat(steps) { moveBy(Offset(0f, -60f), 16) }
+                cancel()
+            }
+            pass(48)
+            rule.runOnUiThread { home() }
+            pass(1500)
+            rule.onNode(home).assertDoesNotExist()
+            rule.runOnUiThread { home() }
+            pass(1500)
+            rule.onNode(home).assertExists()
+        }
+    }
+
+    private fun home() = ReflectionHelpers.callInstanceMethod<Unit>(rule.activity, "onNewIntent", ReflectionHelpers.ClassParameter.from(Intent::class.java, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)))
 
     @OptIn(ExperimentalTestApi::class)
     @Test

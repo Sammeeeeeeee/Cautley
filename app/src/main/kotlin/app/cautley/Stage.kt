@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -115,18 +116,27 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val rail: Rect
         get() {
             val x = side(28 * dp - (1 - motion.out) * 70 * dp)
-            val tall = (letters.size - 1) * gap / 2 + 22 * dp
             val wide = 17 * dp * (1 + motion.pulse * .06f)
-            return Rect(x - wide, railY - tall, x + wide, railY + tall)
+            return Rect(x - wide, letterAside(0) - 22 * dp, x + wide, letterAside(letters.lastIndex) + 22 * dp)
         }
+    /** Where the round end of its upper half and that of the lower one have their middles. As long as it is whole, that is the same place. */
+    val halves: Offset
+        get() = rail.run {
+            val apart = split(motion.free) * (DROP * dp + AIR * dp + width / 2)
+            Offset(max(motion.drop - apart, top + width / 2), min(motion.drop + apart, bottom - width / 2))
+        }
+    private fun split(free: Float) = ((free - .3f) / .7f).coerceAtLeast(0f)
 
     val drop: Rect
         get() {
             val unfolded = motion.lateOut(.05f).coerceAtLeast(0f)
-            val away = 28 * dp + (unfolded - 1) * 70 * dp + 64 * dp * unfolded * (1 - motion.free)
-            val size = lerp(38f, 23f, motion.free) * dp * unfolded * (1 + motion.pulse * .13f)
+            // When it swings too far, the edge of the screen is close.
+            val aside = (1 - motion.free).let { if (it > 0) 64 * it else 14 * it }
+            val away = 28 * dp + (unfolded - 1) * 70 * dp + aside * dp * unfolded
+            val size = lerp(38f, DROP, motion.free) * dp * unfolded * (1 + motion.pulse * .13f)
             val rush = (abs(motion.dropSpeed) / (2600 * dp)).coerceAtMost(.2f)
-            val half = Size(size * (1 - rush * .7f), size * (1 + rush))
+            val fall = (abs(motion.freeSpeed) * .022f).coerceAtMost(.16f)
+            val half = Size(size * (1 - rush * .7f) * (1 + fall), size * (1 + rush) * (1 - fall * .8f))
             return Rect(Offset(side(away) - half.width, motion.drop - half.height), Size(half.width * 2, half.height * 2))
         }
 
@@ -134,11 +144,13 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     val gap get() = min(30 * dp, (dockY - 38 * dp - statusBar - 84 * dp) / max(letters.size - 1, 1))
 
     fun letterY(i: Int) = railY + (i - (letters.size - 1) / 2f) * gap
-    /** The same, moved over for the drop when that is in line with them. */
+    /** The same, moved over for the drop when that is in line with them. The closest jump first. */
     fun letterAside(i: Int): Float {
         val y = letterY(i)
         val n = (y - motion.drop) / gap
-        return y + motion.free * 15 * dp * 2 * n / (1 + n * n)
+        val far = (abs(n) - 1).coerceAtLeast(0f)
+        val room = ((DROP + AIR + 15) * dp - gap).coerceAtLeast(0f)
+        return y + split(motion.lateFree((far * .009f).coerceAtMost(.12f))) * room * n.coerceIn(-1f, 1f) * exp(-far / 5)
     }
     fun letterAt(y: Float) = letters.indices.minBy { abs(letterAside(it) - y) }
 
@@ -165,8 +177,8 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** The pills float above the search bar, which they come out of. They make way for whatever is typed, and for work. */
     var shelved by mutableStateOf(false)
     var stocked by mutableStateOf({ 0f })
-    /** The middle of each, and half its width. */
-    var lined by mutableStateOf({ emptyList<Offset>() })
+    /** Where each is, from the middle of the row. The one that is held is a little bigger and higher. */
+    var lined by mutableStateOf({ emptyList<Rect>() })
     val chip = with(density) { max(44 * dp, 15.sp.toPx() * 1.7f + 8 * dp) }
     val tier = chip + 10 * dp
     val shelf get() = stocked().coerceAtLeast(0f) * tier * smooth(.5f, 1f, motion.open) * (1 - motion.gathered.coerceIn(0f, 1f)) * (1 - motion.worked.coerceIn(0f, 1f))
@@ -175,20 +187,21 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     /** What is likeliest stands above the dock, as long as nothing else is open, and the clock makes room for it. */
     var hints by mutableStateOf(false)
     var hinted by mutableStateOf({ 0f })
-    /** The middle of each from where the dock begins, and half its width. */
-    var stood by mutableStateOf({ emptyList<Offset>() })
-    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
+    /** The same, from where the dock begins. */
+    var stood by mutableStateOf({ emptyList<Rect>() })
+    /** Whether the menu is that of a pill. It leaves them where they are, and that of an app needs the room. */
+    var pilled by mutableStateOf(false)
+    val above get() = hinted().coerceAtLeast(0f) * (1 - away) * (if (pilled) 1f else 1 - smooth(0f, .3f, motion.menu)) * (1 - smooth(0f, .3f, motion.look))
     val hintY get() = glass.top - 12 * dp * above - chip / 2 * lerp(.7f, 1f, above) + (1 - above.coerceAtMost(1f)) * 30 * dp
 
     /** All of them that can be seen. */
     val pills: List<Rect>
         get() {
-            fun pill(x: Float, y: Float, half: Size) = Rect(x - half.width, y - half.height, x + half.width, y + half.height)
-            if (above > .01f) return lerp(.7f, 1f, above).let { by -> stood().map { pill(side + it.x * by, hintY, Size(it.y, chip / 2) * by) } }.filter { it.width >= chip / 2 }
+            if (above > .01f) return lerp(.7f, 1f, above).let { by -> stood().map { Rect(it.left * by, it.top * by, it.right * by, it.bottom * by).translate(side, hintY) } }.filter { it.width >= chip / 2 }
             if (shelf < .01f * tier) return emptyList()
             // At first none of them reaches further than the search bar.
             val edge = lerp(bar.left, -200 * dp, shelf / tier)
-            return lined().map { pill(it.x, shelfY, Size(it.y, chip / 2)) }.map { it.copy(left = max(it.left, edge), right = min(it.right, size.width - edge)) }
+            return lined().map { it.translate(0f, shelfY) }.map { it.copy(left = max(it.left, edge), right = min(it.right, size.width - edge)) }
                 .filter { it.right > 0 && it.left < size.width && it.width >= chip / 2 }.take(PILLS)
         }
     /** Figures reach behind the dock, but not behind so small a thing. */
@@ -221,7 +234,7 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
     var menuSize by mutableStateOf(Size.Zero)
     val menuOpen: Rect
         get() {
-            val left = (held.center.x - 36 * dp).coerceIn(SIDE * dp, max(SIDE * dp, size.width - SIDE * dp - menuSize.width))
+            val left = (if (pilled) held.left else held.center.x - 36 * dp).coerceIn(SIDE * dp, max(SIDE * dp, size.width - SIDE * dp - menuSize.width))
             val top = if (held.center.y < size.height * .45f) held.bottom + 14 * dp else min(held.top, glass.top + 12 * dp) - 22 * dp - menuSize.height
             return Rect(Offset(left, top), menuSize)
         }
@@ -229,6 +242,10 @@ class Stage(val motion: Motion, density: Density, private val keyboard: () -> In
 
     private fun side(inset: Float) = if (motion.side > 0) size.width - inset else inset
 }
+
+/** How big the drop is in line with the letters, and the air on both sides of it. */
+private const val DROP = 24f
+private const val AIR = 5f
 
 /** A floor with one row on it. */
 const val ROOM = 86

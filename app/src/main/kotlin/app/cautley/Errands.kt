@@ -23,6 +23,9 @@ import java.io.File
 /** Something to be done next, in one tap: a chat, or whatever else an [app] offers. It has the [icon] of that app, unless it has one of its own. What only matters around a certain time says when that is [at]. */
 class Errand(val id: String, val app: App?, val name: String, val icon: Icon? = null, val shortcut: ShortcutInfo? = null, val call: Call? = null, val intent: PendingIntent? = null, val link: Uri? = null, val code: Code? = null, val at: Long? = call?.at ?: code?.at)
 
+/** What "never" goes by. The phone makes the same of every message with an address in it, whoever sent it. */
+private val Errand.kind get() = if (intent != null) "|$name" else id
+
 /** Somebody waits for an answer: they have written, or called. */
 class Call(val key: String, val id: String, val owner: String, val name: String, val at: Long, val open: PendingIntent?, val offers: List<Notification.Action>, val answered: Boolean, val group: Boolean) {
     companion object {
@@ -31,9 +34,13 @@ class Call(val key: String, val id: String, val owner: String, val name: String,
             val chat = rank?.conversationShortcutInfo
             if (chat == null && category != Notification.CATEGORY_MESSAGE && category != Notification.CATEGORY_MISSED_CALL) return null
             fun said(vararg names: String) = names.firstNotNullOfOrNull { extras.getCharSequence(it)?.trim()?.ifEmpty { null } }?.toString()
+            // Whoever cannot be answered, such as a shop, does not wait for that.
+            if (category != Notification.CATEGORY_MISSED_CALL && actions.orEmpty().none { !it.remoteInputs.isNullOrEmpty() }) return null
             val name = chat?.shortLabel?.trim()?.ifEmpty { null }?.toString()
                 // The title of a missed call only says that it is one.
                 ?: (if (category == Notification.CATEGORY_MISSED_CALL) said(Notification.EXTRA_TEXT, Notification.EXTRA_TITLE) else said(Notification.EXTRA_CONVERSATION_TITLE, Notification.EXTRA_TITLE)) ?: return null
+            // A bare number is nobody that is known here.
+            if (name.any(Char::isDigit) && name.none(Char::isLetter)) return null
             val owner = Notices.owner(it.packageName, it.user)
             // What the phone itself makes of the message, such as the way to an address in it.
             Call(it.key, "$owner|${chat?.id ?: name}", owner, name, `when`.takeIf { at -> at in 1..it.postTime } ?: it.postTime, contentIntent, rank?.smartActions.orEmpty().filter { !it.title.isNullOrBlank() && it.actionIntent != null },
@@ -64,7 +71,7 @@ class Code(val key: String, val owner: String, val number: String, val at: Long)
     }
 }
 
-/** The odds of somebody new, and what it takes to stand above the dock. Much of what is said in a group needs no answer, so there it takes three in a row, or nearly always. */
+/** The odds of somebody new in a new app, and what it takes to stand above the dock. Much of what is said in a group needs no answer, so there it takes three in a row, or nearly always. */
 const val STRANGER = .75f
 const val LIKELY = .6f
 const val LIKELIER = .85f
@@ -79,6 +86,9 @@ class Errands(private val context: Context) {
     /** What has happened since that was written down. */
     private var fresh = Diary()
     private var looked = 0L
+    /** What has been put away, and up to when. */
+    private var shut = emptyMap<String, Long>()
+    private val away = File(context.filesDir, "away")
     private val on get() = context.cautley.choices.errands
 
     fun did(id: String, at: Long = System.currentTimeMillis()) {
@@ -98,17 +108,44 @@ class Errands(private val context: Context) {
     fun again() {
         looked = System.currentTimeMillis()
         file.setLastModified(looked)
+        shut = emptyMap()
+        away.delete()
     }
 
-    /** Writes down what is new, and what Android has [seen] since. Whatever is not of these [owners] is forgotten. */
-    suspend fun learn(owners: Set<String>, seen: (Long) -> List<Moment>) = turn.withLock { withContext(NonCancellable) {
+    /** Whoever has been put away comes back with something new, and anything else half a day later. */
+    fun away(id: String, at: Long?) = shut[id]?.let { until -> (at ?: System.currentTimeMillis()) <= until } == true
+    fun away(it: Errand) = away(it.id, it.at) || away(it.kind, it.at)
+
+    suspend fun put(it: Errand, ever: Boolean) {
+        shut += if (ever) it.kind to Long.MAX_VALUE else it.id to (it.at ?: (System.currentTimeMillis() + 43_200_000))
+        keep()
+    }
+
+    suspend fun bring(it: Errand) {
+        shut -= it.kind
+        keep()
+    }
+
+    private suspend fun keep() {
+        val all = shut
+        withContext(disk) { runCatching { away.writeText(all.entries.joinToString("") { "${it.value}\t${Uri.encode(it.key)}\n" }) } }
+    }
+
+    /** Writes down what is new, and what Android has [seen] since. Whatever is of these [hidden] owners is forgotten. */
+    suspend fun learn(hidden: Set<String>, seen: (Long) -> List<Moment>) = turn.withLock { withContext(NonCancellable) {
         val new = fresh
         val now = System.currentTimeMillis()
         val old = known
+        if (old == null) shut += withContext(disk) { runCatching { away.readLines() }.getOrDefault(emptyList()).mapNotNull { line -> line.split('\t').takeIf { it.size == 2 }?.let { (until, id) -> until.toLongOrNull()?.let { Uri.decode(id) to it } } } }
+        shut.filterKeys { it.substringBefore('|') !in hidden }.let {
+            if (it.size == shut.size) return@let
+            shut = it
+            keep()
+        }
         known = withContext(disk) {
             val before = old ?: all()
             val more = seen(maxOf(looked, file.lastModified()))
-            Diary(before.did + new.did + more, before.came + new.came).kept { it.id.substringBefore('|') in owners && it.at <= now }.also { if (old == null || it.size != before.size || new.size + more.size > 0) write(it) }
+            Diary(before.did + new.did + more, before.came + new.came).kept { it.id.substringBefore('|') !in hidden && it.at <= now }.also { if (old == null || it.size != before.size || new.size + more.size > 0) write(it) }
         }
         looked = now
         fresh = Diary(fresh.did.drop(new.did.size), fresh.came.drop(new.came.size))
@@ -167,7 +204,7 @@ class Diary(val did: List<Moment> = emptyList(), val came: List<Moment> = emptyL
     }
 
     /**
-     * How often each was the very next thing done, of the last ten times that they had waited a minute. It starts from three times out of four, as in the Copenhagen data.
+     * How often each was the very next thing done, of the last ten times that they had waited a minute. It starts from how often that is so in the same app, and that from three times out of four, as in the Copenhagen data.
      * There, whoever waits and is at least [LIKELY] is the next one 80 times in 100, and 90 times if anything at all is done within the hour.
      */
     fun odds(): Map<String, Float> {
@@ -186,7 +223,9 @@ class Diary(val did: List<Moment> = emptyList(), val came: List<Moment> = emptyL
             if (answer > next && did[answer - 1].id == it.id || !counted.add(it.id)) continue
             right.getOrPut(it.id) { ArrayList() } += did[answer].id == it.id
         }
-        return right.mapValues { (_, all) -> all.takeLast(10).let { (it.count { it } + 3) / (it.size + 4f) } }
+        fun List<Boolean>.from(odds: Float) = (count { it } + 4 * odds) / (size + 4)
+        val apps = right.entries.groupBy({ it.key.substringBefore('|') }) { it.value }.mapValues { it.value.flatten().from(STRANGER) }
+        return apps + right.mapValues { (id, all) -> all.takeLast(10).from(apps.getValue(id.substringBefore('|'))) }
     }
 
     private companion object {

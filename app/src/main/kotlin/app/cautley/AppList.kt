@@ -217,7 +217,7 @@ fun AppRow(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val lift = taps.lift
-    val scale by animateFloatAsState(if (pressed && lift.app !== app) .96f else 1f, spring(.6f, 900f))
+    val scale by animateFloatAsState(if (pressed && lift.held != app.id) .96f else 1f, spring(.6f, 900f))
     val place = remember { Place() }
     Row(
         modifier
@@ -250,7 +250,7 @@ fun AppRow(
                 scaleX = lift.size(app)
                 scaleY = scaleX
                 translationY = -lift.hop(app) * size.height
-                rotationZ = lift.turn(app)
+                rotationZ = lift.turn(app.id)
             },
         ) {
             val here = come()
@@ -371,7 +371,7 @@ fun rememberTop(apps: List<App>, pressed: List<MutableInteractionSource>, taps: 
     val scales = pressed.mapIndexed { i, source ->
         val down by source.collectIsPressedAsState()
         val app = apps.getOrNull(i)
-        val to = { if (down && taps.lift.app !== app) .86f else 1f }
+        val to = { if (down && taps.lift.held != app?.id) .86f else 1f }
         remember { Animatable(1f) }.also { Each(to) { it.move(to(), 900f, .5f) } }
     }
     val counts = List(TOP) { rememberCount(apps.getOrNull(it), taps.counting) }
@@ -419,7 +419,7 @@ fun TopApps(
         val y = still - lift.hop(it.app) * icon
         val here = 1 - stage.turned(rest)
         if (y < -stage.row) continue
-        val turn = lift.turn(it.app)
+        val turn = lift.turn(it.app.id)
         fun draw() = stand(it.standing, x, y, icon, palette, smooth(.1f, .5f, here)) { size -> icon(it.app.home, it.app.list, open, x, y, size * lerp(.7f, 1f, here), palette) }
         fun icon() = if (turn == 0f) draw() else rotate(turn, Offset(x, y)) { draw() }
         fun count(shown: Float) = it.count.text()?.let { text -> bubble(text, x + icon * .36f, y - icon * .34f, it.count.grown() * shown * stage.landed(i), it.app.tint(palette)) }

@@ -363,7 +363,7 @@ class Looks(private val app: Cautley) {
         private const val LEAST = 4_096L
         private val WORDS = setOf(NAME, CHOICES, Look.WIDGETS, WALLS)
         /** What a look does not decide. Widgets have a list of their own. */
-        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "place", "since", "errands", "smart")
+        private val OWN = setOf("guided", "asked", "widgets", "lost", "others", "hourly", "hour", "place", "world", "since", "errands", "smart")
         /** What one from before 0.9 leaves as it is. None of it was there yet. */
         private val FIRST = listOf("weather", "sun", "tilt", "suggests").associateWith { "false" } + ("kinds" to Element.entries.joinToString(" "))
         /** Which app is where in the dock. */

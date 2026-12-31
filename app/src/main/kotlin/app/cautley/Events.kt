@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +68,8 @@ import androidx.core.net.toUri
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -165,7 +169,7 @@ suspend fun Context.meeting(now: Long, choices: Choices): Errand? = withContext(
 /** Where people meet: Meet, Zoom, Teams, Webex, Whereby and Jitsi. */
 private val CALLS = Regex("https://(meet\\.google\\.com|([\\w-]+\\.)?zoom\\.us/(j|my|w)|teams\\.microsoft\\.com/(l/meetup-join|meet)|teams\\.live\\.com/meet|[\\w-]+\\.webex\\.com|whereby\\.com|meet\\.jit\\.si)/[^\\s<>\"]+")
 
-/** One small line that goes with the clock: the date, what is going on, the next alarm, and the next things to be at or to do. */
+/** One small line that goes with the clock: the date, the time in another town, what is going on, the next alarm, and the next things to be at or to do. */
 @Composable
 fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, palette: () -> Palette) {
     val context = LocalContext.current
@@ -178,11 +182,17 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
         if (choices.alarm) context.getSystemService(AlarmManager::class.java).nextAlarmClock?.takeIf { it.triggerTime - now in 0..TimeUnit.DAYS.toMillis(1) } else null
     }
     val date = if (choices.day == Day.Line) context.date(now, "EEEdMMM") else null
-    if (next.isEmpty() && lives.isEmpty() && alarm == null && date == null || stage.size.height == 0f) return
+    val world = choices.world?.takeIf { it.differs(now) }
+    if (next.isEmpty() && lives.isEmpty() && alarm == null && date == null && world == null || stage.size.height == 0f) return
     val own = Modifier.graphicsLayer { alpha = if (stage.posing) 0f else 1f }
     Layout(
         {
             if (date != null) Part(date, null, stage, palette, visit.air) { context.go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
+            // Once with the name of the town, and once without.
+            world?.let {
+                val time = context.at(now, it.zone)
+                for (town in listOf(it.town, null)) Part(time, town, stage, palette, visit.air, own.semantics { contentDescription = "$time, ${it.town}" }, sign = DrawScope::globe) { context.go(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+            }
             for (it in lives.take(2)) key(it.key) {
                 val image = rememberSign(it.sign, it)
                 Part(it.first(now), it.title, stage, palette, visit.air, own, ticks = it.ticks, sign = image?.let { image -> { colour, more -> badge(image, colour, more) } }, act = it::open)
@@ -198,19 +208,30 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
             }
         },
         Modifier.graphicsLayer { stage.withClock(this) },
-    ) { parts, room ->
+    ) { all, room ->
         val rest = stage.rest()
         val words = Rect(stage.spot(rest.words.topLeft), stage.spot(rest.words.bottomRight))
         val gap = (16 * stage.dp).toInt()
         val piled = stage.form.rest.piled == 1f
+        val least = 10.9f * stage.text
+        /** How many of [some] there is room for. */
+        fun fit(some: List<Measurable>): Int {
+            var x = 0
+            return some.count { (x == 0 || words.width.toInt() - x >= least).also { fits -> if (fits) x += it.maxIntrinsicWidth(room.maxHeight) + gap } }
+        }
+        val named = if (date == null) 0 else 1
+        // The name of the town goes if that makes room for something else.
+        val spare = if (world == null) null else all[if (!piled && fit(all - all[named]) > fit(all - all[named + 1])) named else named + 1]
+        val parts = if (spare == null) all else all - spare
         var x = 0
         // Each takes what it needs. One that would be cut to nothing waits its turn.
         val placed = (if (piled) parts.take(3) else parts).mapIndexedNotNull { i, part ->
             val left = words.width.toInt() - if (piled) 0 else x
-            if (!piled && i > 0 && left < 10.9f * stage.text) return@mapIndexedNotNull null
+            if (!piled && i > 0 && left < least) return@mapIndexedNotNull null
             val it = part.measure(Constraints(maxWidth = left.coerceAtLeast(0)))
             (it to x).also { _ -> x += it.width + gap }
         }
+        val away = spare?.measure(Constraints())
         // The whole screen, for a layer lets nothing be seen outside it that has to be cut off.
         layout(room.maxWidth, room.maxHeight) {
             val long = placed.maxOfOrNull { (it, x) -> x + it.width } ?: 0
@@ -220,6 +241,8 @@ fun Events(visit: Visit, lives: List<Live>, choices: Choices, stage: Stage, pale
                 val up = (placed.lastIndex - i) * 2.2f * stage.text * rest.piled
                 it.place((from + x * (1 - rest.piled)).roundToInt(), (words.top - it[FirstBaseline] - up).roundToInt())
             }
+            // Out of sight, or the weather would still land where it was.
+            away?.place(-3 * room.maxWidth, 0)
         }
     }
 }
@@ -289,6 +312,23 @@ private fun DrawScope.bell(colour: Color, more: Float) {
     drawPath(Path().apply { moveTo(wide * .5f, wide * .36f); lineTo(wide * .5f, wide * .56f); lineTo(wide * .62f, wide * .64f) }, colour, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
     drawLine(colour, at(.06f, .2f), at(.22f, .07f), line, StrokeCap.Round)
     drawLine(colour, at(.94f, .2f), at(.78f, .07f), line, StrokeCap.Round)
+}
+
+/** The world, by its middle and one line round it. */
+private fun DrawScope.globe(colour: Color, more: Float) {
+    val wide = size.width
+    val line = Stroke(wide * .1f + more)
+    drawCircle(colour, wide * .42f, style = line)
+    drawOval(colour, center - Offset(wide * .18f, wide * .42f), Size(wide * .36f, wide * .84f), style = line)
+    drawLine(colour, center - Offset(wide * .42f, 0f), center + Offset(wide * .42f, 0f), line.width)
+}
+
+/** What time it is [now] in another [zone], and what day if it is not the same as here. */
+fun Context.at(now: Long, zone: ZoneId): String {
+    val there = Calendar.getInstance(TimeZone.getTimeZone(zone)).apply { timeInMillis = now }
+    val clock = DateFormat.getTimeFormat(this).apply { timeZone = there.timeZone }.format(now)
+    val here = Calendar.getInstance().apply { timeInMillis = now }
+    return if (there[Calendar.DAY_OF_WEEK] == here[Calendar.DAY_OF_WEEK]) clock else "${DateFormat.format("EEE", there)} $clock"
 }
 
 fun Context.at(time: Long): String {

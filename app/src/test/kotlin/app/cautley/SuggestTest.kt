@@ -241,11 +241,20 @@ class SuggestTest : Rig() {
         for ((at, name) in listOf(0 to "desk", 5 to "maps", 65 to "notes", 90 to "desk", 91 to "camera", 91 to "browser", 120 to "", 300 to "browser", 310 to "desk", 400 to "phone")) {
             if (name.isEmpty()) event(NOW + at * 1000, "android", UsageEvents.Event.SCREEN_NON_INTERACTIVE) else event(NOW + at * 1000, "app.$name")
         }
-        fun seen(came: Long) = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk"), listOf("maps", "notes", "camera", "browser", "phone").associate { "app.$it" to it }, came)
+        fun seen(came: Long) = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk"), listOf("maps", "notes", "camera", "browser", "phone").associate { "app.$it" to it }, "app.desk", false, came)
             .map { "${it.id} from ${(it.at - NOW) / 1000} to ${(it.until - NOW) / 1000}${if (it.home) " home" else ""}" }
         val over = listOf("maps from 0 to 65 home", "notes from 65 to 90", "browser from 90 to 120 home", "browser from 300 to 310")
         assertEquals("the last one may still be in use", over, seen(NOW + 305_000))
         assertEquals("until the home screen is back", over + "phone from 310 to 500 home", seen(NOW + 500_000))
+    }
+
+    @Test
+    fun `another home screen only counts until this one was there`() {
+        for ((at, name) in listOf(0 to "other", 5 to "maps", 20 to "desk", 25 to "notes", 40 to "other", 41 to "camera", 60 to "other", 61 to "desk", 65 to "phone", 80 to "desk")) event(NOW + at * 1000, "app.$name")
+        fun opened(before: Boolean) = app.getSystemService(UsageStatsManager::class.java).queryEvents(NOW, NOW + HOUR).moments(setOf("app.desk", "app.other"), listOf("maps", "notes", "camera", "phone").associate { "app.$it" to it }, "app.desk", before)
+            .also { assertEquals(4, it.size) }.filter(Moment::home).map(Moment::id)
+        assertEquals(listOf("maps", "notes", "phone"), opened(false))
+        assertEquals(listOf("notes", "phone"), opened(true))
     }
 
     @Test
@@ -257,11 +266,32 @@ class SuggestTest : Rig() {
         back(NOW + 120_000)
         assertEquals(1, written("notes"))
         // By now it does, and that it was back a moment before it said so here.
-        event(NOW + 119_960, "app.desk")
+        event(NOW + 119_960, app.packageName)
         event(NOW + 130_000, "app.camera")
         back(NOW + 180_000)
         assertEquals(1, written("notes"))
         assertTrue("it was opened from the home screen", file.readLines().last().run { "\t1\t" in this && "app.camera" in this })
+        // The one the phone came with only shows what is open.
+        event(NOW + 179_960, app.packageName)
+        event(NOW + 181_000, "app.maps")
+        event(NOW + 190_000, "app.desk")
+        event(NOW + 192_000, "app.radio")
+        back(NOW + 240_000)
+        assertEquals(listOf("app.maps 1", "app.radio 0"), file.readLines().takeLast(2).map { it.split('\t').run { "${last().substringBefore('/')} ${get(2)}" } })
+    }
+
+    @Test
+    fun `what an older version has mixed up is made again, as far as Android remembers`() {
+        val old = listOf(-9 * DAY to "maps", -2 * DAY + 5 * HOUR to "maps", -2 * DAY + 6 * HOUR to "later").joinToString("") { (at, name) -> "${NOW + at}\t${NOW + at + 1000}\t1\t60\tapp.$name/.Main0\n" }
+        file.writeText(old)
+        begin()
+        suggest(true)
+        val now = file.readLines()
+        assertTrue("$now", old.lines()[0] in now && old.lines()[1] !in now && old.lines()[2] in now)
+        assertEquals(4, written("maps"))
+        back(NOW + 60_000)
+        assertEquals("only once", now, file.readLines())
+        assertTrue("it learns from that at once", File(app.filesDir, "hunch.own").exists())
     }
 
     @Test

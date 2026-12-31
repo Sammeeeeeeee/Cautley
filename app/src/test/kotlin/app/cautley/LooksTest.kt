@@ -30,7 +30,6 @@ class LooksTest : Rig() {
         rule.onNode(hasText("Looks")).performScrollTo().performClick()
         settle()
     }
-    private fun until(what: () -> Boolean) = rule.waitUntil(20_000) { settle(); what() }
     private fun ask(vararg said: Pair<String, String>) {
         app.sendBroadcast(Intent(Looks.CHANGE).setPackage(app.packageName).apply { for ((key, value) in said) putExtra(key, value) })
         settle()

@@ -54,7 +54,7 @@ class SettingsTest : Rig() {
     fun `it all fits on one screen, and every page leads back`() {
         choices.weather = true
         settings()
-        for (room in listOf("Weather options", "Widgets", "Looks", "Search", "Hide and lock", "Gestures", "Permissions", "About")) {
+        for (room in listOf("Weather options", "World time", "Widgets", "Looks", "Search", "Hide and lock", "Gestures", "Permissions", "About")) {
             shows(room)
             press(room)
             shot(room)

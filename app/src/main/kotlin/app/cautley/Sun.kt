@@ -30,6 +30,9 @@ fun daylight(day: Int, latitude: Double, longitude: Double): ClosedFloatingPoint
 fun Context.city(zone: String) = resources.openRawResource(R.raw.places).bufferedReader().useLines { all -> all.find { it.startsWith("$zone ") } }
     ?.split(' ')?.let { (_, north, east) -> north.toDouble() to east.toDouble() }
 
+/** What that city is called. */
+fun called(zone: String) = zone.substringAfterLast('/').replace('_', ' ')
+
 /** The sun over the town chosen for the weather, or else the city that the phone's time zone is named after. Close enough, and it asks for no permission. */
 class Sky(private val context: Context, private val choices: Choices) {
     private var zone = ""

@@ -326,7 +326,9 @@ class Apps(private val context: Context, private val choices: Choices) {
         learning.withLock {
             habits.forget(choices.hidden + named.filterNot(::fits).map(App::id))
             // To save the battery it is content with what was opened from here. Android remembers the rest for some days.
-            if (!usageAllowed || !Thrift.on) habits.learn { seen(max(it, choices.since)) }
+            val again = (!usageAllowed || !Thrift.on) && habits.learn { seen(max(it, choices.since), it > 0) }
+            // What it had learnt before went with the mix, so it does not wait for the night.
+            if (again) context.cautley.run { work.launch { hunch.learn(habits.all()) } }
         }
     }
 
@@ -359,27 +361,48 @@ class Apps(private val context: Context, private val choices: Choices) {
             odds = emptyMap()
             return
         }
-        val mine = all.filter(::fits).groupBy(App::owner)
-        done.learn(mine.keys, ::deeds)
+        // It can be known who is there before that is sorted, and an app that is brought up to date is gone for a moment. Neither is a reason to forget.
+        val mine = named.filter(::fits).groupBy(App::owner)
+        done.learn(named.map(App::owner).toSet() - mine.keys, ::deeds)
         val calls = Notices.calls.filter { it.owner in mine }.sortedByDescending(Call::at).distinctBy(Call::id)
-        val chances = done.chances(calls.associate { it.id to it.at }).entries.sortedByDescending { it.value }.map { it.key }.take(3 * TOP)
         val waiting = calls.associateBy(Call::id)
+        val chances = done.chances(calls.associate { it.id to it.at }).entries.sortedByDescending { it.value }.map { it.key }.filterNot { id -> done.away(id, waiting[id]?.at) }.take(3 * TOP)
         val offers = withContext(Dispatchers.IO) {
             val known = (chances - waiting.keys).groupBy { it.substringBefore('|') }.flatMap { (owner, ids) -> mine[owner].orEmpty().take(1).flatMap { offered(it, ids.map { it.substringAfter('|') }) } }.associateBy(Errand::id)
-            val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting } }
+            val more = if (known.size + calls.size >= 2 * TOP) emptyList() else (dock + next + used).distinctBy(App::id).filter(::fits).take(2 * TOP).mapNotNull { app -> offered(app).firstOrNull { it.id !in known && it.id !in waiting && !done.away(it) } }
             chances.mapNotNull { id -> known[id] ?: waiting[id]?.let { Errand(id, mine.getValue(it.owner).first(), it.name, call = it) } }.flatMap { listOf(it) + it.hints() } + more
         }
         val now = System.currentTimeMillis()
         val code = Notices.code?.takeIf { it.owner in mine && now - it.at < LATELY }?.let { Errand("code", mine.getValue(it.owner).first(), "Copy ${it.number}", code = it) }
-        errands = listOfNotNull(context.meeting(now, choices), code) + offers.distinctBy(Errand::id).take(3 * TOP)
+        errands = listOfNotNull(context.meeting(now, choices), code).filterNot(done::away) + offers.distinctBy(Errand::id).filterNot(done::away).take(3 * TOP)
         odds = done.odds()
+    }
+
+    /** On its way out. It shrinks before the others close up. */
+    var leaving by mutableStateOf<String?>(null)
+        private set
+    fun away(errand: Errand) = done.away(errand)
+
+    /** Puts [errand] away until there is something new, or for good. */
+    suspend fun dismiss(errand: Errand, ever: Boolean) {
+        done.put(errand, ever)
+        leaving = errand.id
+        delay(260)
+        errands = errands.filterNot(done::away)
+        leaving = null
+        plan()
+    }
+
+    suspend fun welcome(errand: Errand) {
+        done.bring(errand)
+        plan()
     }
 
     /** What the phone makes of a message, such as the way to an address in it. */
     private fun Errand.hints() = call?.offers.orEmpty().map { Errand("$id|${it.title}", app, "${it.title}", it.getIcon(), intent = it.actionIntent) }
 
     /** What is likely enough to stand above the dock: a call that begins, a code that has come in, and then whoever waits for an answer, unless they seldom get one. The latest first. */
-    fun certain(now: Long) = errands.filter { it.at != null && now - it.at in -SOON..<(if (it.call == null) LATELY else WAITING) && it.at != joined && (it.call == null || (odds[it.id] ?: STRANGER) >= if (it.call.group) LIKELIER else LIKELY) }
+    fun certain(now: Long) = errands.filter { it.at != null && now - it.at in -SOON..<(if (it.call == null) LATELY else WAITING) && it.at != joined && (it.call == null || (odds[it.id] ?: odds[it.call.owner] ?: STRANGER) >= if (it.call.group) LIKELIER else LIKELY) }
         .sortedWith(compareBy<Errand> { it.call != null }.thenByDescending(Errand::at))
 
     /** What [app] offers: these [ids], or else what it would show first itself. Only the home app may ask. */
@@ -437,11 +460,11 @@ class Apps(private val context: Context, private val choices: Choices) {
     /** Android has one of its own for when there is no other. */
     private fun homes() = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).filter { it.priority >= 0 }.map { it.activityInfo.packageName }.toSet()
 
-    /** Which apps were in use [since] then, as far as Android remembers and may tell. */
-    private fun seen(since: Long): List<Moment>? = if (!usageAllowed) null else runCatching {
+    /** Which apps were in use [since] then, as far as Android remembers and may tell. Cautley may have been the home screen [before]. */
+    private fun seen(since: Long, before: Boolean): List<Moment>? = if (!usageAllowed) null else runCatching {
         val homes = homes()
         val ids = named.filter { fits(it) && it.packageName !in homes }.associate { it.packageName to it.id }
-        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids, habits.left)
+        context.getSystemService(UsageStatsManager::class.java).queryEvents(since, System.currentTimeMillis()).moments(homes, ids, context.packageName, before, habits.left)
     }.getOrNull()
 
     private fun deeds(since: Long): List<Moment> = if (!usageAllowed) emptyList() else runCatching {

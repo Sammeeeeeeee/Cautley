@@ -34,11 +34,11 @@ class StandingTest : Rig() {
         ReflectionHelpers.getStaticField<List<Pair<LauncherApps.Callback, Handler>>>(ShadowLauncherApps::class.java, "callbacks").toList().forEach {
             if (on) it.first.onPackagesSuspended(names, user) else it.first.onPackagesUnsuspended(names, user)
         }
-        until { says() == if (on) "Paused" else null }
+        soon { says() == if (on) "Paused" else null }
         pass()
     }
 
-    private fun until(what: () -> Boolean) = rule.waitUntil(20_000) {
+    private fun soon(what: () -> Boolean) = rule.waitUntil(20_000) {
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
         settle()
         what()
@@ -54,14 +54,14 @@ class StandingTest : Rig() {
 
     private fun reach(id: Int, much: Float) {
         shadowOf(stores).setSessionProgress(id, much)
-        until { Apps.coming.values.singleOrNull() == much }
+        soon { Apps.coming.values.singleOrNull() == much }
         pass()
     }
 
     private fun work(id: Int, on: Boolean) {
         ReflectionHelpers.setField(stores.getSessionInfo(id), "active", on)
         shadowOf(stores).setSessionActiveState(id, on)
-        until { Apps.coming.isNotEmpty() == on }
+        soon { Apps.coming.isNotEmpty() == on }
     }
 
     private fun says() = find("Browser").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
@@ -113,7 +113,7 @@ class StandingTest : Rig() {
         reach(id, .9f)
         // As on a phone, it is still on Android's list when Android says that it is done.
         shadowOf(stores).run { stores.openSession(id); setSessionFails(id) }
-        until { Apps.coming.isEmpty() }
+        soon { Apps.coming.isEmpty() }
         pass()
         assertNotNull(stores.getSessionInfo(id))
         assertNull(says())
@@ -139,11 +139,11 @@ class StandingTest : Rig() {
     @Test
     fun `nothing is asked of the stores while the launcher is out of sight`() {
         start()
-        until { shadowOf(stores).allSessionCallbacks.size == 1 }
+        soon { shadowOf(stores).allSessionCallbacks.size == 1 }
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        until { shadowOf(stores).allSessionCallbacks.isEmpty() }
+        soon { shadowOf(stores).allSessionCallbacks.isEmpty() }
         download()
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        until { says() == "Downloading" }
+        soon { says() == "Downloading" }
     }
 }

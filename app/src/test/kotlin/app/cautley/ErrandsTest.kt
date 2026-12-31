@@ -12,6 +12,7 @@ import android.content.ClipDescription
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Person
 import android.app.job.JobScheduler
 import android.app.usage.UsageEvents
@@ -75,11 +76,12 @@ class ErrandsTest : Rig() {
         app.getSharedPreferences("home", 0).edit().putBoolean("errands", true).commit()
     }
 
-    private fun says(who: String, text: String = "Hi", from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false, group: Boolean = false) = StatusBarNotification(
+    private fun says(who: String, text: String = "Hi", from: String = "Messages", id: Int = who.hashCode(), at: Long = Visit().now, mine: Boolean = false, group: Boolean = false, reply: Boolean = true) = StatusBarNotification(
         "app.${from.lowercase()}", "app.${from.lowercase()}", id, null, 10_100, 0, 0,
         Notification.Builder(app, "a").setSmallIcon(Icon.createWithResource(app, R.drawable.ic_c)).setContentTitle(who).setContentText(text).setCategory(Notification.CATEGORY_MESSAGE).setWhen(at)
             .setContentIntent(PendingIntent.getActivity(app, id, Intent("open.$who"), PendingIntent.FLAG_IMMUTABLE)).apply {
                 if (mine) setStyle(Notification.MessagingStyle(Person.Builder().setName("Me").build()).addMessage("Hi", at - 60_000, Person.Builder().setName(who).build()).addMessage("Ho", at, null as Person?))
+                if (reply) addAction(Notification.Action.Builder(null, "Reply", null).addRemoteInput(RemoteInput.Builder("says").build()).build())
                 if (group) addExtras(Bundle().apply { putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true) })
             }.build(),
         Process.myUserHandle(), minOf(at, Visit().now),
@@ -242,12 +244,87 @@ class ErrandsTest : Rig() {
         before("Robin", List(4) { it == 0 })
         before("Dad", List(4) { it > 0 }, 1)
         before("Family", List(4) { it > 0 }, 2)
-        before("Friends", List(4) { true }, 3)
+        before("Friends", List(5) { true }, 3)
         begin(says("Robin"))
         comes(says("Dad", at = NOON - 1000))
         for (it in listOf("Family", "Friends", "Neighbours")) comes(says(it, at = NOON - 2000, group = true))
         assertTrue("${names()}", names().containsAll(listOf("Robin", "Family", "Neighbours")))
         assertEquals(listOf("Dad", "Friends"), apps.certain(NOON).map(Errand::name))
+    }
+
+    @Test
+    fun `whoever cannot be answered or is only a number does not wait for an answer`() {
+        begin(says("Robin"))
+        comes(says("Shop", reply = false))
+        comes(says("+44 7700 900123"))
+        assertEquals(listOf("Robin"), Notices.calls.map(Call::name))
+    }
+
+    @Test
+    fun `somebody new has the odds of the others in the same app`() {
+        before("Robin", List(8) { it == 0 })
+        before("Dad", List(8) { it == 1 }, 1)
+        begin(says("Shop"), says("Kim", from = "Phone"))
+        assertEquals(listOf("Kim"), apps.certain(NOON).map(Errand::name))
+    }
+
+    @Test
+    fun `it still knows who gets an answer after Android has ended it, and after an update`() {
+        begin()
+        // With an intelligent dock as well there is more to read first.
+        done { apps.suggest(true) }
+        File(app.filesDir, "habits").writeText((2000 downTo 1).joinToString("") { "${NOON - it * 60_000L}\t${NOON - it * 60_000L + 30_000}\t1\t60\tapp.${if (it % 3 == 0) "maps" else "phone"}/.Main0\n" })
+        before("Robin", List(6) { it % 2 == 0 })
+        val had = file.readLines().toSet()
+        restart()
+        rule.waitUntil(20_000) { settle(); apps.dock.isNotEmpty() }
+        rest()
+        assertTrue(file.readText(), file.readLines().containsAll(had))
+        // While an app is brought up to date it is gone for a moment.
+        gone = setOf(ComponentName("app.messages", "app.messages.Main"))
+        shadowOf(app.getSystemService(LauncherApps::class.java)).notifyPackageAdded("app.messages")
+        rule.waitUntil(20_000) { settle(); apps.all.none { it.name == "Messages" } }
+        rest()
+        assertTrue(file.readText(), file.readLines().containsAll(had))
+    }
+
+    @Test
+    fun `whatever is held can be put away, until there is something new or for good`() {
+        val now = Visit().now
+        fun hold(what: String, then: String) {
+            find("$what, Messages").performTouchInput { longClick() }
+            settle()
+            shot("pill held")
+            rule.onNode(hasText(then)).performClick()
+            rest()
+            assertNull("nothing is opened", shadowOf(app).nextStartedActivity)
+        }
+        begin(says("Robin", at = now - 1_200_000), says("Dad", at = now - 1_800_000))
+        hold("Robin", "Dismiss")
+        find("Robin, Messages").assertDoesNotExist()
+        find("Dad, Messages").assertIsDisplayed()
+        assertFalse("nor in the list", "Robin" in names())
+        comes(says("Robin", at = now - 600_000))
+        find("Robin, Messages").assertIsDisplayed()
+
+        hold("Robin", "Never show")
+        find("Robin, Messages").assertDoesNotExist()
+        rule.onNode(hasText("Undo")).performClick()
+        rest()
+        find("Robin, Messages").assertIsDisplayed()
+
+        hold("Robin", "Never show")
+        comes(says("Robin", at = now - 1000))
+        find("Robin, Messages").assertDoesNotExist()
+        restart()
+        rule.waitUntil(20_000) { settle(); "Dad" in names() }
+        rest()
+        assertFalse("${names()}", "Robin" in names())
+        // Switched on again, all may ask again.
+        done { apps.plan(false) }
+        done { apps.plan(true) }
+        rest()
+        assertTrue("${names()}", "Robin" in names())
     }
 
     @Test
@@ -274,6 +351,11 @@ class ErrandsTest : Rig() {
         val did = file.readLines().filter { it.startsWith("did") }
         assertEquals("$did", 2, did.size)
         assertTrue("$did", did.any { "Dad" in it } && did.any { "Robin" in it })
+        // Read in the app itself, which then takes it away.
+        comes(says("Alex"))
+        ears.onNotificationRemoved(says("Alex"), null, NotificationListenerService.REASON_APP_CANCEL)
+        back(NOON + 90_000)
+        assertTrue(file.readLines().any { it.startsWith("did") && "Alex" in it })
         // Swept away is not answered.
         comes(says("Kim"))
         ears.onNotificationRemoved(says("Kim"), null, NotificationListenerService.REASON_CANCEL)

@@ -52,7 +52,8 @@ class Notices : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(it: StatusBarNotification, ranks: RankingMap?, why: Int) {
-        if (why == REASON_CLICK) asking[it.key]?.let { cautley.errands.did(it.id) }
+        // An app takes it away itself once it has been read there.
+        if (why == REASON_CLICK || why == REASON_APP_CANCEL || why == REASON_APP_CANCEL_ALL) asking[it.key]?.let { cautley.errands.did(it.id) }
         super.onNotificationRemoved(it, ranks, why)
     }
 

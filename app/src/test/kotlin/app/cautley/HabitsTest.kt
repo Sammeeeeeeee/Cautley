@@ -44,6 +44,14 @@ class HabitsTest {
     fun `once is no habit`() = assertEquals(0, maps(at(31, 8), listOf(at(30, 8))))
 
     @Test
+    fun `on a new phone, what was opened yesterday is no habit yet`() {
+        val now = at(1, 8)
+        val past = listOf("Twitter", "WhatsApp", "Twitter", "Mail", "Twitter", "WhatsApp", "Notes", "Twitter").mapIndexed { i, id -> opened(id, at(0, 10 + i)) }
+        fun chance(id: String) = foresee(hunch, (listOf(opened("Maps", at(0, 8))) + past), now).getValue(id)
+        assertTrue(chance("Twitter") > chance("Maps"))
+    }
+
+    @Test
     fun `an old habit survives the weekend`() = assertTrue(maps(at(28, 8), (14..25).filter { it % 7 < 5 }.map { at(it, 8) }) >= 18)
 
     @Test

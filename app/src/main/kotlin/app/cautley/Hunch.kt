@@ -293,7 +293,7 @@ class Hunch(private val all: FloatArray) {
         val LEAST = exp(-12f)
         val MOST = exp(12f)
         /** How many apps back it looks. */
-        const val LONG = 1000
+        const val LONG = 2000
         const val RARE = .02f
         const val MINUTE = 1 / 1440f
         /** How many moments it learns from at a time, and how fast. */

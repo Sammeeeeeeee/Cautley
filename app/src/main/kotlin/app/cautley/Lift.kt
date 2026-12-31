@@ -15,9 +15,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** An icon held long enough jumps off its place, and wobbles there until it is let go, or to save the battery only for a moment. */
+/** An icon or a pill held long enough jumps off its place, and wobbles there until it is let go, or to save the battery only for a moment. */
 class Lift(private val scope: CoroutineScope) {
-    var app by mutableStateOf<App?>(null)
+    /** The id of what is held. */
+    var held by mutableStateOf<String?>(null)
         private set
     private val up = Animatable(0f)
     /** How far it leans to each side, in degrees, and how much of the way there and back is behind it. */
@@ -25,14 +26,15 @@ class Lift(private val scope: CoroutineScope) {
     private val swing = Animatable(0f)
     private var swinging: Job? = null
 
-    fun size(app: App) = if (app.id == this.app?.id) 1 + .2f * up.value else 1f
+    fun up(id: String) = if (id == held) up.value else 0f
+    fun size(app: App) = 1 + .2f * up(app.id)
     /** How far above its place, as a part of its size. */
-    fun hop(app: App) = if (app.id == this.app?.id) .12f * up.value else 0f
+    fun hop(app: App) = .12f * up(app.id)
     /** In degrees. */
-    fun turn(app: App) = if (app.id == this.app?.id) lean.value * sin(swing.value * 2 * PI.toFloat()) else 0f
+    fun turn(id: String) = if (id == held) lean.value * sin(swing.value * 2 * PI.toFloat()) else 0f
 
-    fun pop(app: App) {
-        this.app = app
+    fun pop(id: String) {
+        held = id
         // From a little below its place, where the finger pressed it.
         scope.launch { up.snapTo(-.5f); up.animateTo(1f, spring(.3f, 520f), 9f) }
         scope.launch { lean.snapTo(6.5f); lean.animateTo(if (Thrift.on) 0f else 2.4f, tween(700)) }
@@ -47,12 +49,12 @@ class Lift(private val scope: CoroutineScope) {
     }
 
     fun let() {
-        val app = app ?: return
+        val id = held ?: return
         scope.launch { lean.animateTo(0f, spring(1f, 300f)) }
         scope.launch {
             up.animateTo(0f, spring(.42f, 480f))
-            if (this@Lift.app !== app) return@launch
-            this@Lift.app = null
+            if (held != id) return@launch
+            held = null
             swinging?.cancel()
         }
     }
